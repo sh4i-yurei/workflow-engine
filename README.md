@@ -11,8 +11,27 @@ The OpenRig team files, the code that lays the teams out in herdr, and two tools
   file. `agents/owner` is the old project owner kind, kept unchanged until every seat launched from
   it has been replaced, because a restored seat reads its spec from here.
 
-Bring a stopped team back with `rig up <team> --existing`, and check a team file with
-`rig spec validate rigs/<team>.yaml`. How the pieces fit is in [ARCHITECTURE.md](ARCHITECTURE.md).
+Check a team file with `rig spec validate rigs/<team>.yaml`. How the pieces fit is in
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Creating a seat at first use
+
+A team file lists every seat its team can have, but a seat is created only when work first
+arrives for it (Workflow engine decision 49, 2026-12-01). Never bring a whole team file up with
+`rig up rigs/<team>.yaml`: that starts every seat in it at once.
+
+- In a team that has a seat running, create the seat with `rig expand <team> <fragment>`, where
+  the fragment is that seat's pod block from the team file. It creates the seat and starts it.
+- In a team with no seat running, or one that doesn't exist yet, run
+  `rig import <one-pod spec> --materialize-only` (with `--target-rig <rig id>` for an existing
+  team) and then `rig launch <team> <pod.member>` straight away. The one-pod spec is the team
+  file with only that seat's pod.
+- When the seat's work is done, stop it with `rig seat stop <address>`. A stopped seat stays down
+  after a restore, and `rig launch` starts it again for its next work.
+
+A recorded seat that has never started is the one thing to avoid. A restore, `rig start --last`
+after a reboot included, starts every recorded seat that wasn't stopped on purpose, and OpenRig
+0.7.19 can't mark a never-started seat to stay down.
 
 ## Database backup
 
