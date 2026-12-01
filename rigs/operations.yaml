@@ -3,6 +3,8 @@ name: operations
 summary: The Operations project, and for now the Infrastructure service owner (Workflow engine decision 49)
 managed_blocks:
   claude-code: CLAUDE.local.md
+# Seats are created one at a time at first use, never by `rig up` of this whole file (Workflow
+# engine decision 49, 2026-12-01; README, "Creating a seat at first use").
 # Claude seats run in auto mode (OpenRig team note, decided 2026-11-20). Existing seats also got
 # `rig seat set-permissions <seat> --mode auto`, which overrides this line from then on. To change
 # the policy later, edit this line AND run `rig seat set-permissions <seat> --mode inherit` (or set

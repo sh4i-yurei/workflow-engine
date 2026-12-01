@@ -19,7 +19,8 @@ decision 49, Work system decision 28): Operator, the program manager, the projec
 service owner for seats, and the builder, reviewer, investigator and specialist for workers. Each
 folder holds the kind's agent spec, its role text and its own Claude settings file. A spec can hold
 several profiles, so the program manager has one per program and the service owner one per domain.
-OpenRig reads these files when a team is brought up; nothing in this repository runs them.
+OpenRig reads a team file when one of its seats is created, which happens at first use, one seat at a
+time (README, "Creating a seat at first use"); nothing in this repository runs them.
 
 This diagram shows how the team files become running seats. OpenRig's daemon reads them when a
 team is brought up, launches each seat as Claude Code in its own tmux session, and records the
