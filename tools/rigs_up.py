@@ -146,7 +146,7 @@ def main(argv=None):
     if seats is None or down_seats(seats, "other"):
         if seats is not None:
             full_result = subprocess.run(
-                FULL_PS, stdin=subprocess.DEVNULL, capture_output=True, text=True
+                FULL_PS, stdin=subprocess.DEVNULL, capture_output=True
             )
             full_seats = []
             if full_result.returncode:

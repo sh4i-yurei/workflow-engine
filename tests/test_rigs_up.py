@@ -60,7 +60,7 @@ def fake_rig(tmp_path, monkeypatch):
         "elif args == ['ps', '--nodes', '-A', '--json', '--full']:\n"
         "    code = int(os.environ.get('FAKE_FULL_RC', '0'))\n"
         "    if code == 0:\n"
-        "        print((folder / 'full').read_text() if (folder / 'full').exists() else '[]')\n"
+        "        sys.stdout.buffer.write((folder / 'full').read_bytes() if (folder / 'full').exists() else b'[]')\n"
         "    sys.exit(code)\n"
         "elif args == ['daemon', 'start', '--wait-for-kernel']:\n"
         "    print('daemon started')\n"
@@ -117,7 +117,10 @@ def fake_rig(tmp_path, monkeypatch):
 @pytest.fixture
 def fake_full(fake_rig, tmp_path):
     def set_full(text):
-        (tmp_path / "full").write_text(text)
+        if isinstance(text, bytes):
+            (tmp_path / "full").write_bytes(text)
+        else:
+            (tmp_path / "full").write_text(text)
 
     return set_full
 
@@ -900,8 +903,18 @@ FRESH_OWNER = ["up", "workflow-engine", "--existing", "--fresh", "openrig-team.o
 def run_restore(fake_rig, fake_full, capfd, first, full, *later, kernel_stderr=False):
     responses, calls, _ = fake_rig
     responses(first, *(later or (ALL_UP,)))
-    fake_full(full if isinstance(full, str) else json.dumps(full))
-    assert rigs_up.main(ARGS) == 0
+    fake_full(full if isinstance(full, (str, bytes)) else json.dumps(full))
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, b"y\n")
+    os.close(write_fd)
+    old_fd = os.dup(0)
+    try:
+        os.dup2(read_fd, 0)
+        os.close(read_fd)
+        assert rigs_up.main(ARGS) == 0
+    finally:
+        os.dup2(old_fd, 0)
+        os.close(old_fd)
     out, err = capfd.readouterr()
     if kernel_stderr:
         assert err == "  advisor.lead: awaiting-decision — no session started.\n"
@@ -1085,7 +1098,8 @@ def test_stopped_seat_is_restopped(fake_rig, fake_full, capfd):
         ],
         ["start", "--last"],
     ]
-    assert (raw[3]["tty"], raw[3]["stdin"]) == (False, "")
+    assert [(call["tty"], call["stdin"]) for call in raw[2:4]] == [(False, "")] * 2
+    assert "stopped" not in lines
     assert (
         lines.index(
             "rigs-up: step 1 of 4: restoring workflow-engine with work-system.owner started fresh (rig up workflow-engine --existing --fresh)"
@@ -1095,6 +1109,33 @@ def test_stopped_seat_is_restopped(fake_rig, fake_full, capfd):
         )
         < lines.index(RESTORING)
     )
+
+
+def test_rig_with_nothing_fresh_leaves_later_rigs_restored(fake_rig, fake_full, capfd):
+    calls, _, _ = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        D(OWNER, "backups-owner@platform"),
+        [F("workflow-engine", "openrig-team.owner", 300000)],
+    )
+    assert calls[2] == [
+        "up",
+        "workflow-engine",
+        "--existing",
+        "--fresh",
+        "openrig-team.owner",
+    ]
+
+
+def test_size_read_that_is_not_text_carries_on(fake_rig, fake_full, capfd):
+    calls, lines, _ = run_restore(fake_rig, fake_full, capfd, D(OWNER), b"\xff\xfe[")
+    assert (
+        "rigs-up: step 1 of 4: couldn't read the seats' context sizes "
+        "(rig ps --nodes -A --json --full printed no seat list); "
+        "no seat is started fresh for its size"
+    ) in lines
+    assert calls[:3] == [PS_ARGS, FULL_ARGS, ["start", "--last"]]
 
 
 def test_big_and_stopped_seats_are_sorted(fake_rig, fake_full, capfd):
