@@ -178,6 +178,28 @@ description and carries across the decisions that still bind it, and updates Wor
 you, and its open work has come to you. If anything is missing, say so on a row to that manager
 before its note is archived.
 
+## Pacing the weekly allowance
+
+Every Claude seat shares one weekly allowance. It ran out on 2026-11-27 and stalled every seat for
+four days, and most of what a seat spends is its context written to the cache again (Token baseline
+decision 12). These rules keep it:
+
+1. **Keep your context small.** Hand over to a fresh occupant from a packet at about 120K tokens.
+   Claude Code compacts every session at 150K, but compaction is only the backstop: it is lossy,
+   and it is itself a call over the whole context. After a compaction, read back about 10% of the
+   window as claude-compaction-restore says, about 18K tokens, or 37K for a lead. The skill's 100K
+   and 200K figures assume a 1M window and would compact you again straight away.
+2. **Don't wake a seat idle over an hour** unless the work can't wait, because its cache has expired
+   and a wake writes its whole context again. Put everything for one seat in one wake, and set
+   reminders and wake-after timers in hours, not minutes.
+3. **Past the week's line, start only rows the user marked urgent. Past 85% of the week, finish the
+   step you're in and park.** Both apply once the meter reports the week's total to Operator.
+4. **Hands-on work goes to Codex and to short headless jobs,** each at the tier in the build loop's
+   table (Token baseline decision 13). A standing seat keeps the decisions. A Claude stand-in builds
+   only while the week is under its line; otherwise the build waits for Codex.
+5. **After a reboot, a seat over 100K tokens starts fresh** and rebuilds itself from "On start"
+   instead of resuming its conversation (Token baseline decision 15).
+
 ## Reporting to Operator
 
 Report everything on the queue row: a note on the row you're working on, or a new row to
