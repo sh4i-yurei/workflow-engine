@@ -3,6 +3,11 @@ name: services
 summary: The service owners, one per domain (Workflow engine decision 49)
 managed_blocks:
   claude-code: CLAUDE.local.md
+# Every seat declares its model and effort (Token baseline decision 13, 2026-12-02): Opus 5.5
+# for Operator and project managers, Sonnet 5.5 for program managers and service owners, all at
+# medium effort and never above high. Existing seats got `rig seat set-model` and
+# `rig seat set-effort`, whose saved choice overrides these lines from then on, as with
+# permissions: change both together.
 # Seats are created one at a time at first use, never by `rig up` of this whole file (Workflow
 # engine decision 49, 2026-12-01; README, "Creating a seat at first use").
 # Claude seats run in auto mode (OpenRig team note, decided 2026-11-20). Existing seats also got
@@ -43,6 +48,8 @@ pods:
         label: Service owner
         agent_ref: "local:../agents/service-owner"
         runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
         profile: ai-and-data
         env:
           AGENT_NAME: ai-and-data-owner
@@ -88,6 +95,8 @@ pods:
         label: Service owner
         agent_ref: "local:../agents/service-owner"
         runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
         profile: security
         env:
           AGENT_NAME: security-owner
@@ -133,6 +142,8 @@ pods:
         label: Service owner
         agent_ref: "local:../agents/service-owner"
         runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
         profile: websites
         env:
           AGENT_NAME: websites-owner
