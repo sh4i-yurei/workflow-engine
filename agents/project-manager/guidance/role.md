@@ -135,9 +135,10 @@ These three rules come from runs on the laptop on 2026-11-26 (Workflow engine de
      run it from that folder, because Claude finds a session only from the folder it was started in:
      `cd <your working folder> && env -u OPENRIG_SESSION_NAME claude -p --resume <that id>
      --fork-session --output-format json "<the task>"`. The fork gets its own session and leaves
-     yours untouched. It doesn't touch the queue: whether a fork can claim and close a row as your
-     seat isn't proven yet (Workflow engine decision 49). Read its answer from its output, and close
-     or note the row yourself.
+     yours untouched. It doesn't touch the queue, because the command unsets `OPENRIG_SESSION_NAME`.
+     With that variable set to your address, a fork can claim and close a row as your seat, and the
+     queue records your seat as the actor (Workflow engine decision 49, run on 2026-12-01). Leave it
+     unset here: read the fork's answer from its output, and close or note the row yourself.
    - For a task that needs several turns, use a seat fork:
      `rig fork <your address> --rig <rig> --pod <pod> --member <clone name>`. Its first message must
      be exactly: "You are a fork of <your address>. Run rig whoami and work only as the address it
