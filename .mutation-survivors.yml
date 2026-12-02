@@ -51,19 +51,31 @@
   reason: >-
     The code returned beside a good seat list is never read: every caller
     checks the list for None first and uses the code only when it is None.
-- mutant: tools.rigs_up.x_main__mutmut_70
+- mutant: tools.rigs_up.x_main__mutmut_80
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "XXotherXX" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_71
+- mutant: tools.rigs_up.x_main__mutmut_81
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_112
+- mutant: tools.rigs_up.x_main__mutmut_99
+  reason: >-
+    An empty string and None both fail the list check on the next line, which
+    prints the same "printed no seat list" line and sets the list to empty.
+- mutant: tools.rigs_up.x_main__mutmut_136
+  reason: >-
+    down_seats treats every value other than "kernel" as "the rigs outside the
+    kernel", so "XXotherXX" selects the same seats as "other".
+- mutant: tools.rigs_up.x_main__mutmut_137
+  reason: >-
+    down_seats treats every value other than "kernel" as "the rigs outside the
+    kernel", so "OTHER" selects the same seats as "other".
+- mutant: tools.rigs_up.x_main__mutmut_299
   reason: >-
     False and None are both false in the only test of waiting_announced, and it
     is set to True right after the waiting line prints.
-- mutant: tools.rigs_up.x_main__mutmut_162
+- mutant: tools.rigs_up.x_main__mutmut_349
   reason: >-
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
     nanosecond. The run reads the real clock, so no input through the command

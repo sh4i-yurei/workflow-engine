@@ -26,11 +26,12 @@ arrives for it (Workflow engine decision 49, 2026-12-01). Never bring a whole te
   `rig import <one-pod spec> --materialize-only` (with `--target-rig <rig id>` for an existing
   team) and then `rig launch <team> <pod.member>` straight away. The one-pod spec is the team
   file with only that seat's pod.
-- When the seat's work is done, stop it with `rig seat stop <address>`. A stopped seat stays down
-  after a restore, and `rig launch` starts it again for its next work.
+- When the seat's work is done, stop it with `rig seat stop <address>`. A restore brings a stopped
+  seat back, but after a reboot rigs-up stops it again at once (OpenRig team decision 21), and
+  `rig launch` starts it again for its next work.
 
 A recorded seat that has never started is the one thing to avoid. A restore, `rig start --last`
-after a reboot included, starts every recorded seat that wasn't stopped on purpose, and OpenRig
+after a reboot included, starts every recorded seat, even one stopped on purpose, and OpenRig
 0.7.19 can't mark a never-started seat to stay down.
 
 ## Database backup
