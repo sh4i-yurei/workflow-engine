@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/rigs_up"
 ALL_UP = json.loads((FIXTURES / "rig-ps-nodes-all-up.json").read_text())
 NEVER = json.loads((FIXTURES / "rig-ps-never-started-seat.json").read_text())
+FULL = json.loads((FIXTURES / "rig-ps-full-seat.json").read_text())
 DAEMON_DOWN = {"error": True}
 ARGS = ["--wait-seconds", "2", "--poll-seconds", "0"]
 STOPPED = "advisor-lead@kernel"
@@ -56,6 +57,20 @@ def fake_rig(tmp_path, monkeypatch):
         "        sys.stderr.write((folder / 'daemon-error').read_text())\n"
         "        sys.exit(1)\n"
         "    print(json.dumps(response))\n"
+        "elif args == ['ps', '--nodes', '-A', '--json', '--full']:\n"
+        "    code = int(os.environ.get('FAKE_FULL_RC', '0'))\n"
+        "    if code == 0:\n"
+        "        print((folder / 'full').read_text() if (folder / 'full').exists() else '[]')\n"
+        "    sys.exit(code)\n"
+        "elif args == ['daemon', 'start', '--wait-for-kernel']:\n"
+        "    print('daemon started')\n"
+        "    sys.exit(int(os.environ.get('FAKE_DAEMON_RC', '0')))\n"
+        "elif args[:1] == ['up'] and '--fresh' in args:\n"
+        "    print('restored')\n"
+        "    sys.exit(int(os.environ.get('FAKE_FRESH_RC', '0')))\n"
+        "elif args[:2] == ['seat', 'stop']:\n"
+        "    print('stopped')\n"
+        "    sys.exit(int(os.environ.get('FAKE_STOP_RC', '0')))\n"
         "elif args == ['start', '--last']:\n"
         "    print('Daemon and kernel are up.')\n"
         "    sys.exit(int(os.environ.get('FAKE_START_RC', '0')))\n"
@@ -97,6 +112,14 @@ def fake_rig(tmp_path, monkeypatch):
         )
 
     return set_responses, calls, execs
+
+
+@pytest.fixture
+def fake_full(fake_rig, tmp_path):
+    def set_full(text):
+        (tmp_path / "full").write_text(text)
+
+    return set_full
 
 
 @pytest.fixture
@@ -277,6 +300,9 @@ def test_reboot_does_not_answer_advisor(fake_rig, capsys, monkeypatch):
     set_responses, calls, execs = fake_rig
     set_responses(
         DAEMON_DOWN,
+        changed(
+            {"kernel", "platform"}, sessionStatus="exited", intentionallyStopped=False
+        ),
         changed({"kernel"}, sessionStatus="exited", intentionallyStopped=False),
         changed({"backups-owner@platform"}, startupStatus="pending"),
         ALL_UP,
@@ -295,6 +321,9 @@ def test_reboot_does_not_answer_advisor(fake_rig, capsys, monkeypatch):
     actual = calls()
     assert [call["args"][:2] for call in actual] == [
         ["ps", "--nodes"],
+        ["daemon", "start"],
+        ["ps", "--nodes"],
+        ["ps", "--nodes"],
         ["start", "--last"],
         ["ps", "--nodes"],
         ["up", "kernel"],
@@ -303,10 +332,11 @@ def test_reboot_does_not_answer_advisor(fake_rig, capsys, monkeypatch):
         ["config", "get"],
         ["queue", "create"],
     ]
-    assert [(call["tty"], call["stdin"]) for call in actual] == [(False, "")] * 8
+    assert [(call["tty"], call["stdin"]) for call in actual] == [(False, "")] * 11
     assert execs == [["herdr"]]
     assert printed(capsys) == (
         [
+            "rigs-up: step 1 of 4: starting OpenRig's daemon (rig daemon start --wait-for-kernel)",
             "rigs-up: step 1 of 4: restoring the rigs that were running (rig start --last)",
             "rigs-up: step 2 of 4: bringing the kernel back (rig up kernel --existing)",
             "rigs-up: rig up kernel --existing exited 1; checking the seats anyway",
@@ -324,12 +354,15 @@ def test_daemon_never_answers(fake_rig, capsys):
     assert rigs_up.main(ARGS) == 1
     assert [x["args"] for x in calls()] == [
         ["ps", "--nodes", "-A", "--json"],
+        ["daemon", "start", "--wait-for-kernel"],
+        ["ps", "--nodes", "-A", "--json"],
         ["start", "--last"],
         ["ps", "--nodes", "-A", "--json"],
     ]
     assert printed(capsys) == (
         [
-            "rigs-up: step 1 of 4: restoring the rigs that were running (rig start --last)"
+            "rigs-up: step 1 of 4: starting OpenRig's daemon (rig daemon start --wait-for-kernel)",
+            "rigs-up: step 1 of 4: restoring the rigs that were running (rig start --last)",
         ],
         "rigs-up: failed at step 1: OpenRig's daemon isn't answering (rig ps --nodes -A --json exited 1)\n",
     )
@@ -435,6 +468,7 @@ def test_platform_restores(fake_rig, capsys, monkeypatch, start_rc):
     set_responses(changed({"platform"}, sessionStatus="exited"), ALL_UP)
     assert rigs_up.main(ARGS) == 0
     assert [x["args"][:2] for x in calls()] == [
+        ["ps", "--nodes"],
         ["ps", "--nodes"],
         ["start", "--last"],
         ["ps", "--nodes"],
@@ -826,3 +860,365 @@ def test_help_lines_name_their_options(fake_rig, capsys):
         "--poll-seconds POLL_SECONDS how often to check the seats, in seconds (default: 5)"
         in output
     )
+
+
+def F(rig, lid, tokens):
+    return dict(
+        FULL,
+        rigName=rig,
+        logicalId=lid,
+        contextUsage=dict(FULL["contextUsage"], totalInputTokens=tokens),
+    )
+
+
+def D(*names):
+    return changed(
+        set(names),
+        sessionStatus="exited",
+        startupStatus="ready",
+        lifecycleState="detached",
+    )
+
+
+def S(seats, name):
+    result = json.loads(json.dumps(seats))
+    for seat in result:
+        if seat["canonicalSessionName"] == name:
+            seat.update(intentionallyStopped=True, sessionStatus="exited")
+    return result
+
+
+RESTORING = (
+    "rigs-up: step 1 of 4: restoring the rigs that were running (rig start --last)"
+)
+PS_ARGS = ["ps", "--nodes", "-A", "--json"]
+FULL_ARGS = PS_ARGS + ["--full"]
+OWNER = "openrig-team-owner@workflow-engine"
+FRESH_OWNER = ["up", "workflow-engine", "--existing", "--fresh", "openrig-team.owner"]
+
+
+def run_restore(fake_rig, fake_full, capfd, first, full, *later, kernel_stderr=False):
+    responses, calls, _ = fake_rig
+    responses(first, *(later or (ALL_UP,)))
+    fake_full(full if isinstance(full, str) else json.dumps(full))
+    assert rigs_up.main(ARGS) == 0
+    out, err = capfd.readouterr()
+    if kernel_stderr:
+        assert err == "  advisor.lead: awaiting-decision — no session started.\n"
+    else:
+        assert err == ""
+    return [call["args"] for call in calls()], out.splitlines(), calls()
+
+
+def test_big_seat_restores_fresh(fake_rig, fake_full, capfd):
+    calls, lines, raw = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        D(OWNER),
+        [
+            F("workflow-engine", "openrig-team.owner", 100001),
+            F("workflow-engine", "workflow-engine.owner", 500000),
+            F("workflow-engine", "openrig-team.owner", 5),
+        ],
+    )
+    assert calls[:4] == [PS_ARGS, FULL_ARGS, FRESH_OWNER, ["start", "--last"]]
+    for call in raw[1:3]:
+        assert (call["tty"], call["stdin"]) == (False, "")
+    assert lines.index(
+        "rigs-up: step 1 of 4: restoring workflow-engine with openrig-team.owner started fresh (rig up workflow-engine --existing --fresh)"
+    ) < lines.index(RESTORING)
+
+
+def test_exact_threshold_is_not_fresh(fake_rig, fake_full, capfd):
+    calls, lines, _ = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        D(OWNER),
+        [F("workflow-engine", "openrig-team.owner", 100000)],
+    )
+    assert calls[:3] == [PS_ARGS, FULL_ARGS, ["start", "--last"]]
+    assert not any("started fresh" in line for line in lines)
+
+
+def test_fresh_rigs_and_ids_are_sorted(fake_rig, fake_full, capfd):
+    calls, lines, _ = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        D(
+            "token-baseline-and-quick-wins-owner@workflow-engine",
+            OWNER,
+            "backups-owner@platform",
+        ),
+        [
+            F("workflow-engine", "token-baseline-and-quick-wins.owner", 200000),
+            F("workflow-engine", "openrig-team.owner", 150000),
+            F("platform", "backups.owner", 120000),
+        ],
+    )
+    assert calls[:5] == [
+        PS_ARGS,
+        FULL_ARGS,
+        ["up", "platform", "--existing", "--fresh", "backups.owner"],
+        [
+            "up",
+            "workflow-engine",
+            "--existing",
+            "--fresh",
+            "openrig-team.owner",
+            "token-baseline-and-quick-wins.owner",
+        ],
+        ["start", "--last"],
+    ]
+    assert (
+        "rigs-up: step 1 of 4: restoring workflow-engine with openrig-team.owner, token-baseline-and-quick-wins.owner started fresh (rig up workflow-engine --existing --fresh)"
+        in lines
+    )
+
+
+def test_unusable_sizes_and_other_runtime_are_not_fresh(fake_rig, fake_full, capfd):
+    seats = D(
+        "backups-owner@platform",
+        "operations-owner@operations",
+        OWNER,
+        "workflow-upkeep-rules@tooling",
+        "workflow-upkeep-owner@tooling",
+    )
+    next(
+        seat
+        for seat in seats
+        if seat["canonicalSessionName"] == "backups-owner@platform"
+    )["runtime"] = "codex"
+    records = [
+        F("platform", "backups.owner", 300000),
+        dict(
+            F("operations", "operations.owner", 300000),
+            contextUsage=dict(
+                FULL["contextUsage"], availability="unknown", totalInputTokens=None
+            ),
+        ),
+        F("workflow-engine", "openrig-team.owner", True),
+        F("tooling", "workflow-upkeep.owner", 300000.0),
+        "not a seat",
+        {
+            "logicalId": "workflow-upkeep.rules",
+            "contextUsage": {"totalInputTokens": 300000},
+        },
+    ]
+    calls, _, _ = run_restore(fake_rig, fake_full, capfd, seats, records)
+    assert calls[:3] == [PS_ARGS, FULL_ARGS, ["start", "--last"]]
+
+
+def test_kernel_size_does_not_join_fresh_restore(fake_rig, fake_full, capfd):
+    seats = D(OWNER)
+    next(seat for seat in seats if seat["canonicalSessionName"] == STOPPED).update(
+        intentionallyStopped=False, sessionStatus="exited"
+    )
+    calls, _, _ = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        seats,
+        [
+            F("kernel", "advisor.lead", 300000),
+            F("workflow-engine", "openrig-team.owner", 300000),
+        ],
+        seats,
+        ALL_UP,
+        kernel_stderr=True,
+    )
+    assert [c for c in calls if "--fresh" in c] == [FRESH_OWNER]
+    assert ["up", "kernel", "--existing"] in calls
+
+
+@pytest.mark.parametrize(
+    "full, rc, warning",
+    [
+        ("[]", "1", "exited 1"),
+        ("{}", "0", "printed no seat list"),
+        ("not json", "0", "printed no seat list"),
+    ],
+)
+def test_size_read_failure_carries_on(
+    fake_rig, fake_full, capfd, monkeypatch, full, rc, warning
+):
+    monkeypatch.setenv("FAKE_FULL_RC", rc)
+    calls, lines, _ = run_restore(fake_rig, fake_full, capfd, D(OWNER), full)
+    assert calls[:3] == [PS_ARGS, FULL_ARGS, ["start", "--last"]]
+    assert (
+        f"rigs-up: step 1 of 4: couldn't read the seats' context sizes (rig ps --nodes -A --json --full {warning}); no seat is started fresh for its size"
+        in lines
+    )
+
+
+def test_failed_fresh_restore_carries_on(fake_rig, fake_full, capfd, monkeypatch):
+    monkeypatch.setenv("FAKE_FRESH_RC", "2")
+    calls, lines, _ = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        D(OWNER),
+        [F("workflow-engine", "openrig-team.owner", 100001)],
+    )
+    assert calls[:4] == [PS_ARGS, FULL_ARGS, FRESH_OWNER, ["start", "--last"]]
+    assert (
+        "rigs-up: step 1 of 4: rig up workflow-engine --existing --fresh exited 2; carrying on"
+        in lines
+    )
+
+
+def test_stopped_seat_is_restopped(fake_rig, fake_full, capfd):
+    seats = S(D(OWNER), "work-system-owner@workflow-engine")
+    calls, lines, raw = run_restore(fake_rig, fake_full, capfd, seats, "[]")
+    assert calls[:5] == [
+        PS_ARGS,
+        FULL_ARGS,
+        ["up", "workflow-engine", "--existing", "--fresh", "work-system.owner"],
+        [
+            "seat",
+            "stop",
+            "work-system-owner@workflow-engine",
+            "--reason",
+            "rigs-up: stopped on purpose before the restart",
+        ],
+        ["start", "--last"],
+    ]
+    assert (raw[3]["tty"], raw[3]["stdin"]) == (False, "")
+    assert (
+        lines.index(
+            "rigs-up: step 1 of 4: restoring workflow-engine with work-system.owner started fresh (rig up workflow-engine --existing --fresh)"
+        )
+        < lines.index(
+            "rigs-up: step 1 of 4: stopped work-system-owner@workflow-engine again, as it was before the restart"
+        )
+        < lines.index(RESTORING)
+    )
+
+
+def test_big_and_stopped_seats_are_sorted(fake_rig, fake_full, capfd):
+    seats = S(
+        S(D(OWNER), "work-system-owner@workflow-engine"),
+        "token-baseline-and-quick-wins-owner@workflow-engine",
+    )
+    calls, _, _ = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        seats,
+        [F("workflow-engine", "openrig-team.owner", 300000)],
+    )
+    assert calls[2:6] == [
+        [
+            "up",
+            "workflow-engine",
+            "--existing",
+            "--fresh",
+            "openrig-team.owner",
+            "token-baseline-and-quick-wins.owner",
+            "work-system.owner",
+        ],
+        [
+            "seat",
+            "stop",
+            "token-baseline-and-quick-wins-owner@workflow-engine",
+            "--reason",
+            "rigs-up: stopped on purpose before the restart",
+        ],
+        [
+            "seat",
+            "stop",
+            "work-system-owner@workflow-engine",
+            "--reason",
+            "rigs-up: stopped on purpose before the restart",
+        ],
+        ["start", "--last"],
+    ]
+
+
+def test_stopped_seat_in_other_rig_is_left_alone(fake_rig, fake_full, capfd):
+    calls, _, _ = run_restore(
+        fake_rig, fake_full, capfd, S(D(OWNER), "backups-owner@platform"), "[]"
+    )
+    assert calls[:3] == [PS_ARGS, FULL_ARGS, ["start", "--last"]]
+
+
+def test_failed_restop_is_reported(fake_rig, fake_full, capfd, monkeypatch):
+    monkeypatch.setenv("FAKE_FRESH_RC", "2")
+    monkeypatch.setenv("FAKE_STOP_RC", "1")
+    calls, lines, _ = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        S(D(OWNER), "work-system-owner@workflow-engine"),
+        "[]",
+    )
+    assert calls[2][:2] == ["up", "workflow-engine"]
+    assert calls[3][:2] == ["seat", "stop"]
+    assert calls[4] == ["start", "--last"]
+    assert (
+        "rigs-up: step 1 of 4: couldn't stop work-system-owner@workflow-engine again (rig seat stop exited 1); stop it by hand"
+        in lines
+    )
+
+
+def test_daemon_starts_before_size_read(fake_rig, fake_full, capfd):
+    calls, lines, raw = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        DAEMON_DOWN,
+        [F("workflow-engine", "openrig-team.owner", 250000)],
+        D(OWNER),
+        ALL_UP,
+    )
+    assert calls[:6] == [
+        PS_ARGS,
+        ["daemon", "start", "--wait-for-kernel"],
+        PS_ARGS,
+        FULL_ARGS,
+        FRESH_OWNER,
+        ["start", "--last"],
+    ]
+    assert (raw[1]["tty"], raw[1]["stdin"]) == (False, "")
+    assert (
+        lines[0]
+        == "rigs-up: step 1 of 4: starting OpenRig's daemon (rig daemon start --wait-for-kernel)"
+    )
+    assert "daemon started" in lines and "restored" in lines
+    assert "stopped" not in lines and "[]" not in lines
+
+
+def test_daemon_exit_code_does_not_hide_running_seats(
+    fake_rig, fake_full, capfd, monkeypatch
+):
+    monkeypatch.setenv("FAKE_DAEMON_RC", "1")
+    calls, lines, _ = run_restore(fake_rig, fake_full, capfd, DAEMON_DOWN, "[]", ALL_UP)
+    assert calls[:2] == [PS_ARGS, ["daemon", "start", "--wait-for-kernel"]]
+    assert calls[2] == PS_ARGS
+    assert FULL_ARGS not in calls and ["start", "--last"] not in calls
+    assert "rigs-up: step 1 of 4: every rig is already running" in lines
+
+
+def test_never_started_stopped_seat_is_not_restored(fake_rig, fake_full, capfd):
+    never = dict(NEVER, rigName="workflow-engine", intentionallyStopped=True)
+    calls, _, _ = run_restore(
+        fake_rig, fake_full, capfd, D(OWNER) + [never], "[]", ALL_UP + [never]
+    )
+    assert calls[:3] == [PS_ARGS, FULL_ARGS, ["start", "--last"]]
+
+
+def test_running_pending_seat_is_not_fresh(fake_rig, fake_full, capfd):
+    seats = D(OWNER)
+    next(seat for seat in seats if seat["canonicalSessionName"] == OWNER).update(
+        sessionStatus="running", startupStatus="pending"
+    )
+    calls, _, _ = run_restore(
+        fake_rig,
+        fake_full,
+        capfd,
+        seats,
+        [F("workflow-engine", "openrig-team.owner", 300000)],
+    )
+    assert calls[:3] == [PS_ARGS, FULL_ARGS, ["start", "--last"]]

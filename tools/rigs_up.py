@@ -12,8 +12,11 @@ import time
 
 
 PS = ["rig", "ps", "--nodes", "-A", "--json"]
+FULL_PS = [*PS, "--full"]
+DAEMON = ["rig", "daemon", "start", "--wait-for-kernel"]
 START = ["rig", "start", "--last"]
 KERNEL = ["rig", "up", "kernel", "--existing"]
+FRESH_ABOVE = 100000
 
 
 def positive_seconds(value):
@@ -133,7 +136,116 @@ def main(argv=None):
         return 0
 
     seats, code = read_seats()
+    if seats is None:
+        progress(
+            "step 1 of 4: starting OpenRig's daemon (rig daemon start --wait-for-kernel)"
+        )
+        sys.stdout.flush()
+        subprocess.run(DAEMON, stdin=subprocess.DEVNULL)
+        seats, code = read_seats()
     if seats is None or down_seats(seats, "other"):
+        if seats is not None:
+            full_result = subprocess.run(
+                FULL_PS, stdin=subprocess.DEVNULL, capture_output=True, text=True
+            )
+            full_seats = []
+            if full_result.returncode:
+                progress(
+                    "step 1 of 4: couldn't read the seats' context sizes "
+                    f"(rig ps --nodes -A --json --full exited {full_result.returncode}); "
+                    "no seat is started fresh for its size"
+                )
+            else:
+                try:
+                    full_seats = json.loads(full_result.stdout)
+                except ValueError:
+                    full_seats = None
+                if not isinstance(full_seats, list):
+                    progress(
+                        "step 1 of 4: couldn't read the seats' context sizes "
+                        "(rig ps --nodes -A --json --full printed no seat list); "
+                        "no seat is started fresh for its size"
+                    )
+                    full_seats = []
+            first_records = {}
+            for record in full_seats:
+                if (
+                    isinstance(record, dict)
+                    and "rigName" in record
+                    and "logicalId" in record
+                ):
+                    first_records.setdefault(
+                        (record["rigName"], record["logicalId"]), record
+                    )
+            down = down_seats(seats, "other")
+            for rig in sorted({seat["rigName"] for seat in down}):
+                stopped = sorted(
+                    (
+                        seat
+                        for seat in seats
+                        if seat["rigName"] == rig
+                        and seat["sessionStatus"] is not None
+                        and seat["intentionallyStopped"]
+                    ),
+                    key=lambda seat: seat["canonicalSessionName"],
+                )
+                big = []
+                for seat in down:
+                    if (
+                        seat["rigName"] != rig
+                        or seat["sessionStatus"] == "running"
+                        or seat["runtime"] != "claude-code"
+                    ):
+                        continue
+                    record = first_records.get((rig, seat["logicalId"]), {})
+                    usage = record.get("contextUsage")
+                    tokens = (
+                        usage.get("totalInputTokens")
+                        if isinstance(usage, dict)
+                        else None
+                    )
+                    if isinstance(tokens, int) and tokens > FRESH_ABOVE:
+                        big.append(seat["logicalId"])
+                fresh = sorted(set(big) | {seat["logicalId"] for seat in stopped})
+                if not fresh:
+                    continue
+                progress(
+                    f"step 1 of 4: restoring {rig} with {', '.join(fresh)} "
+                    f"started fresh (rig up {rig} --existing --fresh)"
+                )
+                sys.stdout.flush()
+                result = subprocess.run(
+                    ["rig", "up", rig, "--existing", "--fresh", *fresh],
+                    stdin=subprocess.DEVNULL,
+                )
+                if result.returncode:
+                    progress(
+                        f"step 1 of 4: rig up {rig} --existing --fresh exited "
+                        f"{result.returncode}; carrying on"
+                    )
+                for seat in stopped:
+                    name = seat["canonicalSessionName"]
+                    result = subprocess.run(
+                        [
+                            "rig",
+                            "seat",
+                            "stop",
+                            name,
+                            "--reason",
+                            "rigs-up: stopped on purpose before the restart",
+                        ],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                    )
+                    if result.returncode:
+                        progress(
+                            f"step 1 of 4: couldn't stop {name} again "
+                            f"(rig seat stop exited {result.returncode}); stop it by hand"
+                        )
+                    else:
+                        progress(
+                            f"step 1 of 4: stopped {name} again, as it was before the restart"
+                        )
         progress("step 1 of 4: restoring the rigs that were running (rig start --last)")
         result = subprocess.run(START, stdin=subprocess.DEVNULL)
         if result.returncode:
