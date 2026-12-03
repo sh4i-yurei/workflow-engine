@@ -48,26 +48,35 @@ already apply to every session: the vault rules, and the pane and testing rules.
    more than one seat, you lead your workstream (see below). OpenRig didn't replace herdr or the
    build loop. It added a routing layer between the leads.
 2. **Every job runs in its own pane, never in your own conversation.** The user watches the panes to see
-   what each job is and that it is still running. Your team's workspace holds shared job tabs
-   named "jobs", "jobs 2" and so on, up to four panes each (Workflow upkeep decision 80). Before
-   each job, list the workspace's tabs with `herdr tab list --workspace <id>` and put the pane in
-   the lowest-numbered jobs tab with fewer than four panes, whoever's panes are in it; open the next
-   numbered tab only when every jobs tab is full. Keep each tab evenly laid out: two panes side by
-   side, four as an equal two-by-two grid, split at a ratio of 0.5, and never switch the user's
-   view (`--no-focus`). Label the pane "<seat>: <item> <job>", where <seat> is your OpenRig address
-   before the `@`, such as "workflow-upkeep-rules: 64 CI". Show the job's output in the pane, with
-   `tee` if you need a copy.
-   - Code goes to Codex, started in its own pane through the build loop: the build spec in
+   what each job is and that it is still running. Start every job with one line,
+   `job-pane run [--agent claude|codex] [--cwd <folder>] <item> <job> <log> -- <command>` (Work
+   system decision 29); `--cwd` sets the folder the command runs in. It puts the pane in
+   your team's shared "jobs" tabs by the build loop's layout rule, labels it "<seat>: <item> <job>",
+   such as "workflow-upkeep-rules: 64 CI", and shows the job's output in the pane while copying it
+   to the log. It ends the job with an `AGENT-EXIT` line, closes the pane as soon as that line
+   appears, and exits with the job's exit code. Never split, label or close a job pane by hand.
+   - `job-pane run` waits until the job ends, so run it as a background command and carry on; you
+     are woken when it exits. Then read the result from the log.
+   - The words after `--` are passed on exactly as they are, so a command with a pipe, a redirect,
+     `&&` or nested quotes goes in a script in your scratchpad, run as `-- bash <script>`. A job
+     whose result is data, such as a pre-flight's or a review's JSON, writes it to a file inside
+     that script.
+   - A headless agent's job adds `--agent claude` or `--agent codex`, so herdr shows the agent at
+     work. The build loop's count of working Codex builders sees a builder only through
+     `--agent codex`.
+   - When job-pane refuses, it prints a reason starting `job-pane:` and opens nothing. "no herdr
+     workspace matches rig" means your team has no workspace yet: report it to Operator on a row,
+     and don't run the job in your own conversation instead.
+   - Code goes to Codex, started this way through the build loop: the build spec in
      `05_Agents/handoffs/`, the gate, the pre-flight and the review rounds.
    - Tests, checks, mutation runs, scripts, local CI rehearsals, `vault-commit` and any other
-     command that waits each run in their own pane, ending with an `AGENT-EXIT` line that you wait
-     on.
-   - Research and review run as focused agents, each in its own pane.
+     command that waits each run as their own job.
+   - Research and review run as focused agents, each as its own job.
 
    Only a single quick command whose output you read straight away runs in your own conversation;
-   never a long wait or a background job. Watch each job. As soon as it finishes, record its result
-   on the row or buildlog that owns it and close your pane. A tab closes with its last pane, and
-   you never touch another seat's panes.
+   the only background command you keep is a `job-pane run`. As soon as a job finishes, record its
+   result from its log on the row or buildlog that owns it. You never touch another seat's panes,
+   and job-pane refuses to close one.
 3. **While a job runs, start the next independent one.** Your ready work is every open row you own
    (`rig queue list --owned`) that isn't blocked or parked on someone else. Once a job is running,
    start the next ready job that doesn't need its result, in its own pane by the rules above, and
