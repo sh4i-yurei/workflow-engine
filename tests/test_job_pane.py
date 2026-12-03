@@ -146,6 +146,7 @@ def wait_limited(handle_value, timeout=8):
         text=True,
         timeout=timeout,
         env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent)},
+        cwd=str(Path(__file__).parent.parent),
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -885,6 +886,7 @@ def test_module_entry_uses_sys_argv(fake):
         capture_output=True,
         text=True,
         env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent)},
+        cwd=str(Path(__file__).parent.parent),
     )
     assert result.returncode == 2
     assert result.stdout == ""
@@ -942,9 +944,11 @@ def test_two_starts_share_the_lock(fake, monkeypatch):
             "-m",
             "tools.job_pane",
             "start",
+            "--cwd",
+            str(Path.cwd()),
             "oq8",
             "checks",
-            f"job{i}.log",
+            str(Path.cwd() / f"job{i}.log"),
             "--",
             "true",
         ]
@@ -952,7 +956,12 @@ def test_two_starts_share_the_lock(fake, monkeypatch):
     ]
     processes = [
         subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+            cwd=str(Path(__file__).parent.parent),
         )
         for command in commands
     ]
@@ -1030,3 +1039,369 @@ def test_run_requires_seat_before_herdr(fake, capsys, monkeypatch):
         == "job-pane: no seat: set OPENRIG_SESSION_NAME or pass --seat <name>@<rig>\n"
     )
     assert calls(fake) == []
+
+
+# ---- round 1 proof ----
+
+SEEDED = {
+    "pane_id": "wK:pVQ",
+    "token": "ae3d183063e6",
+    "label": "work-system-owner: oq8 checks",
+    "log": "job.log",
+    "started_at": "2026-12-02T23:05:00Z",
+    "agent": None,
+}
+BAD_HANDLE = "job-pane: bad handle; expected the JSON line job-pane start printed\n"
+
+
+def limited(args, timeout=8):
+    from tools import job_pane
+
+    stdout, stderr, result = io.StringIO(), io.StringIO(), {}
+
+    def invoke():
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            result["code"] = job_pane.main(args)
+
+    thread = threading.Thread(target=invoke, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    assert not thread.is_alive(), "job-pane exceeded the test deadline"
+    return SimpleNamespace(
+        returncode=result["code"], stdout=stdout.getvalue(), stderr=stderr.getvalue()
+    )
+
+
+def seeded(**changes):
+    value = {**SEEDED, "log": str(Path.cwd() / "job.log"), **changes}
+    return {k: v for k, v in value.items() if v is not KeyError}
+
+
+@pytest.mark.parametrize("verb", ["wait", "close"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        lambda: "not json",
+        lambda: "[]",
+        lambda: json.dumps(seeded(token=KeyError)),
+        lambda: json.dumps(seeded(pane_id=7)),
+        lambda: json.dumps(seeded(agent="gemini")),
+        lambda: json.dumps(seeded(pane_id="wK:gone", agent="gemini")),
+    ],
+)
+def test_r1_a6_bad_handles(fake, verb, value):
+    out = limited([verb, value()])
+    assert (out.returncode, out.stdout, out.stderr) == (2, "", BAD_HANDLE)
+    assert calls(fake) == []
+
+
+@pytest.mark.parametrize("verb", ["wait", "close"])
+def test_r1_codex_handle(fake, capsys, verb):
+    assert start(["--agent", "codex"], command=("true",) if verb == "wait" else ("sleep", "30")) == 0
+    result = handle(capsys)
+    out = limited([verb, json.dumps(result)])
+    assert out.returncode == 0, out.stderr
+    if verb == "wait":
+        assert json.loads(out.stdout) == {"outcome": "finished", "rc": 0}
+    else:
+        pane = result["pane_id"]
+        assert [c["args"] for c in calls(fake)[-4:]] == [
+            ["pane", "get", pane],
+            ["pane", "report-agent", pane, "--source", "work-system-owner", "--agent", "codex", "--state", "idle"],
+            ["pane", "release-agent", pane, "--source", "work-system-owner", "--agent", "codex"],
+            ["pane", "close", pane],
+        ]
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        b"\xff\nAGENT-EXIT-ae3d183063e6 rc=5\n",
+        b"AGENT-EXIT-ae3d183063e6 rc=5 \n",
+        b"AGENT-EXIT-ae3d183063e6 rc=5X\n",
+    ],
+)
+def test_r1_a4_log_lines(fake, contents):
+    (Path.cwd() / "job.log").write_bytes(contents)
+    out = limited(["wait", json.dumps(seeded(pane_id="wK:gone"))])
+    assert (out.returncode, out.stderr) == (0, "")
+    assert json.loads(out.stdout) == {"outcome": "pane_gone"}
+
+
+def test_r1_a1_a2_wait_calls(fake, capsys):
+    assert start(command=("sleep", "30")) == 0
+    first = handle(capsys)
+    assert limited(["wait", "--timeout-seconds", "1", json.dumps(first)]).returncode == 0
+    regex = f"AGENT-EXIT-{first['token']} rc=[0-9]+"
+    assert calls(fake)[-1]["args"] == [
+        "pane", "wait-output", first["pane_id"], "--regex", regex,
+        "--source", "recent-unwrapped", "--timeout", "1000",
+    ]
+    assert start(command=("true",)) == 0
+    second = handle(capsys)
+    out = limited(["wait", json.dumps(second)])
+    assert json.loads(out.stdout) == {"outcome": "finished", "rc": 0}
+    assert calls(fake)[-1]["args"] == [
+        "pane", "wait-output", second["pane_id"], "--regex",
+        f"AGENT-EXIT-{second['token']} rc=[0-9]+", "--source", "recent-unwrapped",
+    ]
+
+
+def test_r1_a10_wait_default_shape(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_SHAPE", "pane wait-output")
+    out = limited(["wait", json.dumps(seeded())])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        1, "", "job-pane: herdr pane wait-output answered in a shape job-pane doesn't know\n"
+    )
+
+
+def test_r1_c1_close_calls(fake, capsys):
+    assert start(["--agent", "claude"], command=("sleep", "30")) == 0
+    result = handle(capsys)
+    pane = result["pane_id"]
+    out = limited(["close", json.dumps(result)])
+    assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
+    assert [c["args"] for c in calls(fake)[-4:]] == [
+        ["pane", "get", pane],
+        ["pane", "report-agent", pane, "--source", "work-system-owner", "--agent", "claude", "--state", "idle"],
+        ["pane", "release-agent", pane, "--source", "work-system-owner", "--agent", "claude"],
+        ["pane", "close", pane],
+    ]
+
+
+def test_r1_close_get_shape(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_SHAPE", "pane get")
+    out = limited(["close", json.dumps(seeded())])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        1, "", "job-pane: herdr pane get answered in a shape job-pane doesn't know\n"
+    )
+    assert ["pane", "close"] not in [c["args"][:2] for c in calls(fake)]
+
+
+def test_r1_s2_empty_seat(fake, monkeypatch):
+    monkeypatch.setenv("OPENRIG_SESSION_NAME", "")
+    out = limited(["start", "oq8", "checks", "job.log", "--", "true"])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        2, "", "job-pane: no seat: set OPENRIG_SESSION_NAME or pass --seat <name>@<rig>\n"
+    )
+    assert calls(fake) == []
+
+
+@pytest.mark.parametrize("through", ["env", "flag"])
+@pytest.mark.parametrize(
+    "value", ["work-system-owner", "a@b@c", "@workflow-engine", "work-system-owner@"]
+)
+def test_r1_s3_bad_seat(fake, monkeypatch, through, value):
+    extra = []
+    if through == "env":
+        monkeypatch.setenv("OPENRIG_SESSION_NAME", value)
+    else:
+        extra = ["--seat", value]
+    out = limited(["start", *extra, "oq8", "checks", "job.log", "--", "true"])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        2, "", f'job-pane: bad seat "{value}": expected <name>@<rig>\n'
+    )
+    assert calls(fake) == []
+
+
+def test_r1_s5_close_bad_seat(fake):
+    out = limited(["close", "--seat", "a@b@c", json.dumps(seeded())])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        2, "", 'job-pane: bad seat "a@b@c": expected <name>@<rig>\n'
+    )
+    assert calls(fake) == []
+
+
+def test_r1_s4_seat_flag(fake, capsys):
+    value = state(fake)
+    value["workspaces"].append({**value["workspaces"][0], "workspace_id": "wP", "label": "Platform"})
+    value["tabs"].append({"tab_id": "wP:t1", "workspace_id": "wP", "label": "Jobs", "number": 1, "pane_count": 1})
+    pane = {**value["panes"][0], "pane_id": "wP:p1", "tab_id": "wP:t1", "workspace_id": "wP", "label": "x"}
+    pane["scroll"] = {**pane["scroll"], "viewport_rows": 30}
+    value["panes"].append(pane)
+    seed(fake, value)
+    from tools import job_pane
+
+    assert job_pane.main(["start", "--seat", "backups-owner@platform", "oq8", "restore", "job.log", "--", "true"]) == 0
+    result = handle(capsys)
+    assert result["label"] == "backups-owner: oq8 restore"
+    new = next(p for p in state(fake)["panes"] if p["pane_id"] == result["pane_id"])
+    assert (new["tab_id"], new["label"]) == ("wP:t1", "backups-owner: oq8 restore")
+    split = next(c["args"] for c in calls(fake) if c["args"][:2] == ["pane", "split"])
+    assert split == ["pane", "split", "wP:p1", "--direction", "right", "--ratio", "0.5", "--cwd", str(Path.cwd()), "--no-focus"]
+
+
+def test_r1_t5_full_tabs(fake, capsys, monkeypatch):
+    from tools import job_pane
+
+    monkeypatch.setenv("FAKE_LOCK_FILE", job_pane.__file__)
+    (Path.cwd() / "d").mkdir()
+    d = str(Path.cwd() / "d")
+    value = state(fake)
+    value["tabs"] = [value["tabs"][0]]
+    value["panes"] = [p for p in value["panes"] if p["tab_id"] == "wK:t2"]
+    for index, label in enumerate(["Jobs", "Jobs 5"]):
+        tab_id = f"wK:tJ{index}"
+        value["tabs"].append({"tab_id": tab_id, "workspace_id": "wK", "label": label, "pane_count": 4, "number": 1})
+        for n in range(4):
+            value["panes"].append({**value["panes"][0], "pane_id": f"wK:pJ{index}{n}", "tab_id": tab_id})
+    seed(fake, value)
+    assert job_pane.main(["start", "--cwd", d, "oq8", "checks", "job.log", "--", "true"]) == 0
+    result = handle(capsys)
+    got = calls(fake)
+    assert ["pane", "split"] not in [c["args"][:2] for c in got]
+    create = next(c for c in got if c["args"][:2] == ["tab", "create"])
+    assert create["args"] == ["tab", "create", "--workspace", "wK", "--label", "Jobs 6", "--cwd", d, "--no-focus"]
+    assert create["locked"] is True
+    after = state(fake)
+    new_tab = next(t for t in after["tabs"] if t["label"] == "Jobs 6")
+    new = next(p for p in after["panes"] if p["pane_id"] == result["pane_id"])
+    assert (new["tab_id"], new["label"]) == (new_tab["tab_id"], "work-system-owner: oq8 checks")
+
+
+def test_r1_p2_no_prompt_line(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_PROMPT_DELAY", "never")
+    monkeypatch.setenv("FAKE_TIME_SCALE", "0.01")
+    out = limited(["start", "oq8", "checks", "job.log", "--", "true"])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        1, "", "job-pane: no shell prompt in pane wK:pNEW1 after 30 seconds; pane closed\n"
+    )
+    assert len(state(fake)["panes"]) == 7
+    assert ["pane", "run"] not in [c["args"][:2] for c in calls(fake)]
+
+
+def test_r1_j3_start_returns_quickly(fake):
+    out = limited(["start", "oq8", "checks", "job.log", "--", "sleep", "30"], timeout=10)
+    assert out.returncode == 0
+    result = json.loads(out.stdout)
+    timed = limited(["wait", "--timeout-seconds", "1", json.dumps(result)])
+    assert json.loads(timed.stdout) == {"outcome": "timed_out"}
+    assert any(p["pane_id"] == result["pane_id"] for p in state(fake)["panes"])
+
+
+def test_r1_j4_no_agent(fake, capsys):
+    (Path.cwd() / "d").mkdir()
+    from tools import job_pane
+
+    assert job_pane.main(["start", "--cwd", "d", "oq8", "builder", "job.log", "--", "true"]) == 0
+    result = handle(capsys)
+    assert result["agent"] is None
+    assert result["label"] == "work-system-owner: oq8 builder"
+    assert ["pane", "report-agent"] not in [c["args"][:2] for c in calls(fake)]
+
+
+def test_r1_h1_private_folder_lifetime(fake, capsys):
+    import glob
+
+    folder = Path.cwd() / "plan dir"
+    folder.mkdir()
+    script = folder / "apply plan.sh"
+    script.write_text("sleep 1\necho applying\nexit 4\n")
+    import hashlib
+
+    digest = hashlib.sha256(script.read_bytes()).hexdigest().upper()
+    before = set(glob.glob("/tmp/job-pane-*"))
+    from tools import job_pane
+
+    assert job_pane.main(["start", "--expect-sha256", digest, "oq8", "checks", "job.log", "--", str(script)]) == 0
+    result = handle(capsys)
+    assert len(set(glob.glob("/tmp/job-pane-*")) - before) == 1
+    typed = next(c["args"][3] for c in calls(fake) if c["args"][:2] == ["pane", "run"])
+    assert str(script) not in typed
+    out = limited(["wait", json.dumps(result)])
+    assert json.loads(out.stdout) == {"outcome": "finished", "rc": 4}
+    assert set(glob.glob("/tmp/job-pane-*")) - before == set()
+
+
+def test_r1_h2_refusal_line(fake):
+    import glob
+
+    script = Path.cwd() / "apply.sh"
+    script.write_text("echo one\n")
+    old = "0cb42bbdf016ecafd6c21ac6c4b1760bf5b346c70c4f96ba890ef3d74883c8c2"
+    script.write_text("echo two\n")
+    new = "7d97a50c9b1eb3b6a49320a5238fd08280240d28befc12465e493d17d8bc8d56"
+    before = set(glob.glob("/tmp/job-pane-*"))
+    out = limited(["start", "--expect-sha256", old, "oq8", "checks", "job.log", "--", str(script)])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        3, "", f"job-pane: refused: {script} has sha256 {new}, expected {old}; no pane opened\n"
+    )
+    assert set(glob.glob("/tmp/job-pane-*")) == before
+    assert calls(fake) == []
+
+
+def test_r1_whole_refusal_lines(fake):
+    c = Path.cwd()
+    cases = [
+        (["start", "--cwd", "nowhere", "oq8", "checks", "job.log", "--", "true"], 2, f"job-pane: no folder {c}/nowhere\n"),
+        (["start", "oq8", "checks", "gone/x.log", "--", "true"], 2, f"job-pane: no folder {c}/gone for the log {c}/gone/x.log\n"),
+        (["start", "--expect-sha256", "xyz", "oq8", "checks", "job.log", "--", "true"], 2, 'job-pane: bad sha256 "xyz": expected 64 hex digits\n'),
+        (["start", "--expect-sha256", "0" * 64, "oq8", "checks", "job.log", "--", "one", "two"], 2, "job-pane: --expect-sha256 takes exactly one script after --\n"),
+    ]
+    for args, code, line in cases:
+        out = limited(args)
+        assert (out.returncode, out.stdout, out.stderr) == (code, "", line)
+    assert calls(fake) == []
+
+
+@pytest.mark.parametrize(
+    "pane_id,seat,label,name",
+    [
+        ("wK:pVQ", "work-system@workflow-engine", "work-system-owner: oq8 capture-fixtures", "work-system"),
+        ("wK:pTK", None, "openrig-team: 14 reply vault-commit", "work-system-owner"),
+    ],
+)
+def test_r1_c3_whole_line(fake, pane_id, seat, label, name):
+    extra = ["--seat", seat] if seat else []
+    out = limited(["close", *extra, json.dumps(seeded(pane_id=pane_id))])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        2, "", f'job-pane: refused: pane {pane_id} is labelled "{label}", not one of {name}\'s\n'
+    )
+    assert ["pane", "close"] not in [c["args"][:2] for c in calls(fake)]
+
+
+def test_r1_h4_h5_whole_lines(fake, monkeypatch):
+    import glob, hashlib
+
+    script = Path.cwd() / "apply.sh"
+    script.write_text("echo applying\n")
+    digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    before = set(glob.glob("/tmp/job-pane-*"))
+    out = limited(["start", "--seat", "owner@services", "--expect-sha256", digest, "oq8", "checks", "job.log", "--", str(script)])
+    assert (out.returncode, out.stdout, out.stderr) == (2, "", "job-pane: no herdr workspace matches rig services\n")
+    monkeypatch.setenv("FAKE_FAIL", "pane run")
+    out = limited(["start", "--expect-sha256", digest, "oq8", "checks", "job.log", "--", str(script)])
+    assert (out.returncode, out.stdout, out.stderr) == (1, "", "job-pane: herdr pane run failed: injected failure in pane run\n")
+    assert set(glob.glob("/tmp/job-pane-*")) == before
+
+
+def test_r1_a8_wait_herdr_failure(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_FAIL", "pane wait-output")
+    out = limited(["wait", json.dumps(seeded())])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        1, "", "job-pane: herdr pane wait-output failed: injected failure in pane wait-output\n"
+    )
+
+
+@pytest.mark.parametrize("words,code", [("pane split", "pane_not_found"), ("pane run", "timeout")])
+def test_r1_f9_codes_are_plain_failures(fake, monkeypatch, words, code):
+    monkeypatch.setenv("FAKE_FAIL", words)
+    monkeypatch.setenv("FAKE_FAIL_CODE", code)
+    out = limited(["start", "oq8", "checks", "job.log", "--", "true"])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        1, "", f"job-pane: herdr {words} failed: injected failure in {words}\n"
+    )
+
+
+def test_r1_f8_cleanup_failure(fake, monkeypatch):
+    from tools import job_pane
+
+    monkeypatch.setenv("FAKE_LOCK_FILE", job_pane.__file__)
+    monkeypatch.setenv("FAKE_FAIL", "pane rename,pane close")
+    out = limited(["start", "oq8", "checks", "job.log", "--", "true"])
+    assert (out.returncode, out.stdout, out.stderr) == (
+        1, "", "job-pane: herdr pane rename failed: injected failure in pane rename\n"
+    )
+    assert len(state(fake)["panes"]) == 8
+    last = calls(fake)[-1]
+    assert last["args"][:2] == ["pane", "close"] and last["locked"] is True

@@ -333,7 +333,7 @@ def _log_rc(handle):
                 match = pattern.fullmatch(line.rstrip("\n"))
                 if match:
                     return int(match.group(1))
-    except OSError:
+    except (OSError, ValueError):
         pass
     return None
 

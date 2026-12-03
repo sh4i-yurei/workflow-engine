@@ -80,3 +80,52 @@
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
     nanosecond. The run reads the real clock, so no input through the command
     line can make them equal; a test would have to pin the clock inside the module.
+- mutant: tools.job_pane.x__positive__mutmut_3
+  reason: >-
+    argparse rejects the value and exits 2 whichever message the type function
+    raises. The message changes only the wording of argparse's own error line,
+    which the spec does not give, so a test could kill this only by pinning
+    wording nobody asked for.
+- mutant: tools.job_pane.x__positive__mutmut_4
+  reason: >-
+    argparse rejects the value and exits 2 whichever message the type function
+    raises. The message changes only the wording of argparse's own error line,
+    which the spec does not give, so a test could kill this only by pinning
+    wording nobody asked for.
+- mutant: tools.job_pane.x__positive__mutmut_5
+  reason: >-
+    argparse rejects the value and exits 2 whichever message the type function
+    raises. The message changes only the wording of argparse's own error line,
+    which the spec does not give, so a test could kill this only by pinning
+    wording nobody asked for.
+- mutant: tools.job_pane.x__positive__mutmut_8
+  reason: >-
+    argparse rejects the value and exits 2 whichever message the type function
+    raises. The message changes only the wording of argparse's own error line,
+    which the spec does not give, so a test could kill this only by pinning
+    wording nobody asked for.
+- mutant: tools.job_pane.x__positive__mutmut_9
+  reason: >-
+    argparse rejects the value and exits 2 whichever message the type function
+    raises. The message changes only the wording of argparse's own error line,
+    which the spec does not give, so a test could kill this only by pinning
+    wording nobody asked for.
+- mutant: tools.job_pane.x__positive__mutmut_10
+  reason: >-
+    argparse rejects the value and exits 2 whichever message the type function
+    raises. The message changes only the wording of argparse's own error line,
+    which the spec does not give, so a test could kill this only by pinning
+    wording nobody asked for.
+- mutant: tools.job_pane.x__log_rc__mutmut_7
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tests and CI run (Python's UTF-8 mode and locale
+    coercion), so the log is read the same way.
+- mutant: tools.job_pane.x__log_rc__mutmut_9
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tests and CI run (Python's UTF-8 mode and locale
+    coercion), so the log is read the same way.
+- mutant: tools.job_pane.x__log_rc__mutmut_13
+  reason: >-
+    "UTF-8" names the same codec as "utf-8", so the log is read the same way.
