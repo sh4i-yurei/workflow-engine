@@ -97,7 +97,10 @@ def make_pane(state, tab_id, cwd, rows=15):
 
 def record(state):
     with open(ROOT / "calls", "a") as file:
-        file.write(json.dumps({"args": ARGS, "locked": locked()}) + "\n")
+        entry = {"args": ARGS, "locked": locked()}
+        if os.environ.get("FAKE_READ_STDIN"):
+            entry["stdin"] = sys.stdin.read()
+        file.write(json.dumps(entry) + "\n")
 
 
 def first(state, key, value):

@@ -80,42 +80,6 @@
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
     nanosecond. The run reads the real clock, so no input through the command
     line can make them equal; a test would have to pin the clock inside the module.
-- mutant: tools.job_pane.x__positive__mutmut_3
-  reason: >-
-    argparse rejects the value and exits 2 whichever message the type function
-    raises. The message changes only the wording of argparse's own error line,
-    which the spec does not give, so a test could kill this only by pinning
-    wording nobody asked for.
-- mutant: tools.job_pane.x__positive__mutmut_4
-  reason: >-
-    argparse rejects the value and exits 2 whichever message the type function
-    raises. The message changes only the wording of argparse's own error line,
-    which the spec does not give, so a test could kill this only by pinning
-    wording nobody asked for.
-- mutant: tools.job_pane.x__positive__mutmut_5
-  reason: >-
-    argparse rejects the value and exits 2 whichever message the type function
-    raises. The message changes only the wording of argparse's own error line,
-    which the spec does not give, so a test could kill this only by pinning
-    wording nobody asked for.
-- mutant: tools.job_pane.x__positive__mutmut_8
-  reason: >-
-    argparse rejects the value and exits 2 whichever message the type function
-    raises. The message changes only the wording of argparse's own error line,
-    which the spec does not give, so a test could kill this only by pinning
-    wording nobody asked for.
-- mutant: tools.job_pane.x__positive__mutmut_9
-  reason: >-
-    argparse rejects the value and exits 2 whichever message the type function
-    raises. The message changes only the wording of argparse's own error line,
-    which the spec does not give, so a test could kill this only by pinning
-    wording nobody asked for.
-- mutant: tools.job_pane.x__positive__mutmut_10
-  reason: >-
-    argparse rejects the value and exits 2 whichever message the type function
-    raises. The message changes only the wording of argparse's own error line,
-    which the spec does not give, so a test could kill this only by pinning
-    wording nobody asked for.
 - mutant: tools.job_pane.x__log_rc__mutmut_7
   reason: >-
     Without an encoding, open uses the locale's preferred encoding, which is
@@ -129,3 +93,40 @@
 - mutant: tools.job_pane.x__log_rc__mutmut_13
   reason: >-
     "UTF-8" names the same codec as "utf-8", so the log is read the same way.
+- mutant: tools.job_pane.x__herdr__mutmut_16
+  reason: >-
+    subprocess.run already uses check=False by default, so dropping the
+    argument leaves the call unchanged and a failed herdr still returns its
+    result instead of raising.
+- mutant: tools.job_pane.x__copy_script__mutmut_37
+  reason: >-
+    hashlib looks digest names up without regard to case, so "SHA256" names
+    the same algorithm as "sha256" and the copy is hashed the same way.
+- mutant: tools.job_pane.x__herdr__mutmut_11
+  reason: >-
+    subprocess.run only tests check for truth, so check=None behaves as
+    check=False and a failed herdr still returns its result.
+- mutant: tools.job_pane.x__herdr__mutmut_27
+  reason: >-
+    The herdr error code is only ever compared with "timeout" and
+    "pane_not_found", which neither None nor an empty string equals.
+- mutant: tools.job_pane.x__slug__mutmut_21
+  reason: >-
+    The label is lower-cased before it is stripped, so it never holds an
+    upper-case X, and stripping "XX-XX" removes exactly what "-" removes.
+- mutant: tools.job_pane.x__place__mutmut_86
+  reason: >-
+    The match ignores case, so the upper-case pattern matches the same tab
+    labels and captures the same number.
+- mutant: tools.job_pane.x__start__mutmut_35
+  reason: >-
+    The folder is only tested for truth, and None and an empty string are
+    both false, so a start without a hash never removes anything.
+- mutant: tools.job_pane.x__start__mutmut_87
+  reason: >-
+    The pane is only tested for truth, and None and an empty string are both
+    false, so a failure before a pane exists closes nothing either way.
+- mutant: tools.job_pane.x_main__mutmut_7
+  reason: >-
+    The command is only read by start and run, which refuse it when it is
+    false; None and an empty list are both false, so the refusal is the same.

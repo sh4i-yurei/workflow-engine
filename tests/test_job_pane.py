@@ -2,15 +2,18 @@
 
 import json
 from contextlib import redirect_stderr, redirect_stdout
+import glob
 import io
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
 import threading
 from types import SimpleNamespace
+import uuid
 
 import pytest
 
@@ -79,6 +82,11 @@ def fake(tmp_path, monkeypatch):
     for key in list(os.environ):
         if key.startswith("FAKE_") and key != "FAKE_HERDR_DIR":
             monkeypatch.delenv(key, raising=False)
+    # job-pane locks its own file. Each test locks a private copy, so tests running
+    # side by side, as mutation workers do, never see each other's lock.
+    lock = tmp_path / "job-pane"
+    shutil.copyfile(job_pane.__file__, lock)
+    monkeypatch.setattr(job_pane, "__file__", str(lock))
     monkeypatch.chdir(work)
     yield tmp_path
     for pid in json.loads((tmp_path / "state.json").read_text())["pids"].values():
@@ -96,6 +104,25 @@ def seed(fake, value):
     (fake / "state.json").write_text(json.dumps(value))
 
 
+def marked(script, body):
+    """Write body under a line unique to this run, so its private copy is told apart."""
+    script.write_text(f"# {uuid.uuid4().hex}\n{body}")
+    return script
+
+
+def copies(script):
+    """The /tmp/job-pane-* folders holding a copy of script, whoever else is running."""
+    data = script.read_bytes()
+    found = set()
+    for folder in glob.glob("/tmp/job-pane-*"):
+        try:
+            if any(entry.read_bytes() == data for entry in Path(folder).iterdir()):
+                found.add(folder)
+        except OSError:
+            continue
+    return found
+
+
 def calls(fake):
     path = fake / "calls"
     return (
@@ -111,7 +138,7 @@ def start(extra=(), command=("true",)):
     return job_pane.main(["start", *extra, "oq8", "checks", "job.log", "--", *command])
 
 
-def run_limited(command, timeout=8):
+def run_limited(command, timeout=8, extra=()):
     from tools import job_pane
 
     stdout = io.StringIO()
@@ -121,7 +148,7 @@ def run_limited(command, timeout=8):
     def invoke():
         with redirect_stdout(stdout), redirect_stderr(stderr):
             result["code"] = job_pane.main(
-                ["run", "oq8", "checks", "job.log", "--", *command]
+                ["run", *extra, "oq8", "checks", "job.log", "--", *command]
             )
 
     thread = threading.Thread(target=invoke, daemon=True)
@@ -362,6 +389,7 @@ def test_run_exits_with_job_status_and_closes(fake):
         ("HQ (Operator)", "hq"),
         ("Keepbreath.ing", "keepbreath-ing"),
         ("Workflow engine", "workflow-engine"),
+        ("Tooling!", "tooling"),
     ],
 )
 def test_workspace_slug(fake, capsys, label, rig):
@@ -696,6 +724,21 @@ def test_shape_text_and_missing_herdr(fake, capsys, monkeypatch, tmp_path):
         ("tabs", {}),
         ("tabs", [{"tab_id": "wK:t6Y", "label": "Jobs", "pane_count": "two"}]),
         ("panes", {}),
+        ("workspaces", [{"workspace_id": "wK"}]),
+        ("workspaces", [{"label": "Workflow engine"}]),
+        ("tabs", [{"tab_id": "wK:t6Y", "pane_count": 1}]),
+        ("tabs", [{"label": "Jobs", "pane_count": 1}]),
+        ("tabs", [{"tab_id": "wK:t6Y", "label": "Jobs"}]),
+        ("tabs", [{"tab_id": 6, "label": "Jobs", "pane_count": 1}]),
+        ("panes", [{"pane_id": "wK:pTK"}]),
+        ("panes", [{"tab_id": "wK:t6Y"}]),
+        (
+            "panes",
+            [
+                {"tab_id": "wK:t6Y", "pane_id": "wK:pTK"},
+                {"tab_id": "wK:t6Y", "pane_id": "wK:pVQ"},
+            ],
+        ),
     ],
 )
 def test_malformed_herdr_records(fake, capsys, monkeypatch, key, value):
@@ -739,12 +782,9 @@ def test_hash_bad_arity_and_missing_script(fake, capsys):
 
 def test_hash_copy_removed_after_workspace_and_run_failures(fake, capsys, monkeypatch):
     import hashlib
-    import glob
 
-    script = Path.cwd() / "apply.sh"
-    script.write_text("echo applying\n")
+    script = marked(Path.cwd() / "apply.sh", "echo applying\n")
     digest = hashlib.sha256(script.read_bytes()).hexdigest()
-    before = set(glob.glob("/tmp/job-pane-*"))
     assert (
         start(
             ["--seat", "owner@services", "--expect-sha256", digest],
@@ -756,7 +796,7 @@ def test_hash_copy_removed_after_workspace_and_run_failures(fake, capsys, monkey
     monkeypatch.setenv("FAKE_FAIL", "pane run")
     assert start(["--expect-sha256", digest], command=(str(script),)) == 1
     assert "pane run failed" in capsys.readouterr().err
-    assert set(glob.glob("/tmp/job-pane-*")) == before
+    assert copies(script) == set()
 
 
 def test_missing_log_and_multiple_lines(fake, capsys):
@@ -941,8 +981,7 @@ def test_two_starts_share_the_lock(fake, monkeypatch):
     commands = [
         [
             sys.executable,
-            "-m",
-            "tools.job_pane",
+            job_pane.__file__,
             "start",
             "--cwd",
             str(Path.cwd()),
@@ -993,7 +1032,8 @@ def test_main_module_file_rejects_bad_handle(fake, capsys, monkeypatch):
 
     monkeypatch.setattr(sys, "argv", ["job-pane", "wait", "not json"])
     with pytest.raises(SystemExit) as error:
-        runpy.run_path(job_pane.__file__, run_name="__main__")
+        # The fixture points __file__ at a private lock copy; run the module's own file.
+        runpy.run_path(job_pane.__spec__.origin, run_name="__main__")
     assert error.value.code == 2
     assert capsys.readouterr() == (
         "",
@@ -1291,42 +1331,59 @@ def test_r1_j4_no_agent(fake, capsys):
 
 
 def test_r1_h1_private_folder_lifetime(fake, capsys):
-    import glob
-
     folder = Path.cwd() / "plan dir"
     folder.mkdir()
     script = folder / "apply plan.sh"
-    script.write_text("sleep 1\necho applying\nexit 4\n")
+    marked(script, "sleep 1\necho applying\nexit 4\n")
     import hashlib
 
     digest = hashlib.sha256(script.read_bytes()).hexdigest().upper()
-    before = set(glob.glob("/tmp/job-pane-*"))
     from tools import job_pane
 
     assert job_pane.main(["start", "--expect-sha256", digest, "oq8", "checks", "job.log", "--", str(script)]) == 0
     result = handle(capsys)
-    assert len(set(glob.glob("/tmp/job-pane-*")) - before) == 1
+    assert len(copies(script)) == 1
     typed = next(c["args"][3] for c in calls(fake) if c["args"][:2] == ["pane", "run"])
     assert str(script) not in typed
     out = limited(["wait", json.dumps(result)])
     assert json.loads(out.stdout) == {"outcome": "finished", "rc": 4}
-    assert set(glob.glob("/tmp/job-pane-*")) - before == set()
+    assert copies(script) == set()
+
+
+def test_r2_private_copy_in_tmp_and_read_only(fake, capsys, monkeypatch, tmp_path):
+    import hashlib
+    import stat
+    import tempfile
+
+    caller_tmp = tmp_path / "caller-tmp"
+    caller_tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(caller_tmp))
+    script = marked(Path.cwd() / "apply.sh", "sleep 1\necho applying\n")
+    digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    from tools import job_pane
+
+    assert job_pane.main(["start", "--expect-sha256", digest, "oq8", "checks", "job.log", "--", str(script)]) == 0
+    result = handle(capsys)
+    (folder,) = copies(script)
+    assert list(caller_tmp.iterdir()) == []
+    assert stat.S_IMODE((Path(folder) / "apply.sh").stat().st_mode) == 0o400
+    out = limited(["wait", json.dumps(result)])
+    assert json.loads(out.stdout) == {"outcome": "finished", "rc": 0}
+    assert copies(script) == set()
 
 
 def test_r1_h2_refusal_line(fake):
-    import glob
+    import hashlib
 
-    script = Path.cwd() / "apply.sh"
-    script.write_text("echo one\n")
-    old = "0cb42bbdf016ecafd6c21ac6c4b1760bf5b346c70c4f96ba890ef3d74883c8c2"
-    script.write_text("echo two\n")
-    new = "7d97a50c9b1eb3b6a49320a5238fd08280240d28befc12465e493d17d8bc8d56"
-    before = set(glob.glob("/tmp/job-pane-*"))
+    script = marked(Path.cwd() / "apply.sh", "echo one\n")
+    old = hashlib.sha256(script.read_bytes()).hexdigest()
+    marked(script, "echo two\n")
+    new = hashlib.sha256(script.read_bytes()).hexdigest()
     out = limited(["start", "--expect-sha256", old, "oq8", "checks", "job.log", "--", str(script)])
     assert (out.returncode, out.stdout, out.stderr) == (
         3, "", f"job-pane: refused: {script} has sha256 {new}, expected {old}; no pane opened\n"
     )
-    assert set(glob.glob("/tmp/job-pane-*")) == before
+    assert copies(script) == set()
     assert calls(fake) == []
 
 
@@ -1361,18 +1418,16 @@ def test_r1_c3_whole_line(fake, pane_id, seat, label, name):
 
 
 def test_r1_h4_h5_whole_lines(fake, monkeypatch):
-    import glob, hashlib
+    import hashlib
 
-    script = Path.cwd() / "apply.sh"
-    script.write_text("echo applying\n")
+    script = marked(Path.cwd() / "apply.sh", "echo applying\n")
     digest = hashlib.sha256(script.read_bytes()).hexdigest()
-    before = set(glob.glob("/tmp/job-pane-*"))
     out = limited(["start", "--seat", "owner@services", "--expect-sha256", digest, "oq8", "checks", "job.log", "--", str(script)])
     assert (out.returncode, out.stdout, out.stderr) == (2, "", "job-pane: no herdr workspace matches rig services\n")
     monkeypatch.setenv("FAKE_FAIL", "pane run")
     out = limited(["start", "--expect-sha256", digest, "oq8", "checks", "job.log", "--", str(script)])
     assert (out.returncode, out.stdout, out.stderr) == (1, "", "job-pane: herdr pane run failed: injected failure in pane run\n")
-    assert set(glob.glob("/tmp/job-pane-*")) == before
+    assert copies(script) == set()
 
 
 def test_r1_a8_wait_herdr_failure(fake, monkeypatch):
@@ -1405,3 +1460,122 @@ def test_r1_f8_cleanup_failure(fake, monkeypatch):
     assert len(state(fake)["panes"]) == 8
     last = calls(fake)[-1]
     assert last["args"][:2] == ["pane", "close"] and last["locked"] is True
+
+
+def test_r2_prompt_wait_answer_shape(fake, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_SHAPE", "pane wait-output")
+    monkeypatch.setenv("FAKE_SHAPE_TEXT", "not json")
+    assert start() == 1
+    assert capsys.readouterr() == (
+        "",
+        "job-pane: herdr pane wait-output answered in a shape job-pane doesn't know\n",
+    )
+    assert calls(fake)[-1]["args"][:2] == ["pane", "close"]
+    assert len(state(fake)["panes"]) == 7
+
+
+def test_r2_tied_jobs_tabs_keep_herdr_order(fake, capsys):
+    value = state(fake)
+    value["tabs"].insert(
+        1,
+        {"tab_id": "wK:tZ", "workspace_id": "wK", "label": "Jobs 1", "number": 9, "pane_count": 1},
+    )
+    value["panes"].append({**value["panes"][0], "pane_id": "wK:pZ", "tab_id": "wK:tZ", "label": "x"})
+    seed(fake, value)
+    assert start() == 0
+    result = handle(capsys)
+    new = next(p for p in state(fake)["panes"] if p["pane_id"] == result["pane_id"])
+    assert new["tab_id"] == "wK:tZ"
+
+
+def test_r2_herdr_never_reads_the_callers_input(fake, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_READ_STDIN", "1")
+    read_end, write_end = os.pipe()
+    os.write(write_end, b"caller input\n")
+    os.close(write_end)
+    saved = os.dup(0)
+    os.dup2(read_end, 0)
+    os.close(read_end)
+    try:
+        assert start() == 0
+    finally:
+        os.dup2(saved, 0)
+        os.close(saved)
+    handle(capsys)
+    assert {c["stdin"] for c in calls(fake)} == {""}
+
+
+def test_r2_start_time_is_utc(fake, capsys):
+    import time
+    from datetime import datetime, timezone
+
+    saved = os.environ.get("TZ")
+    os.environ["TZ"] = "EST+5"
+    time.tzset()
+    try:
+        before = datetime.now(timezone.utc).replace(microsecond=0)
+        assert start() == 0
+        after = datetime.now(timezone.utc)
+    finally:
+        if saved is None:
+            del os.environ["TZ"]
+        else:
+            os.environ["TZ"] = saved
+        time.tzset()
+    started = datetime.strptime(handle(capsys)["started_at"], "%Y-%m-%dT%H:%M:%SZ")
+    assert before <= started.replace(tzinfo=timezone.utc) <= after
+
+
+@pytest.mark.parametrize("value", ["0", "soon"])
+def test_r2_wait_timeout_must_be_positive(capsys, monkeypatch, value):
+    from tools import job_pane
+
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as error:
+        job_pane.main(["wait", "--timeout-seconds", value, "{}"])
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err.startswith("usage: job-pane wait ")
+    assert output.err.endswith(
+        "job-pane wait: error: argument --timeout-seconds: must be a whole number of 1 or more\n"
+    )
+
+
+def test_r2_verb_required(capsys, monkeypatch):
+    from tools import job_pane
+
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as error:
+        job_pane.main([])
+    assert error.value.code == 2
+    assert capsys.readouterr().err.endswith(
+        "job-pane: error: the following arguments are required: verb\n"
+    )
+
+
+def test_r2_agent_must_be_known(fake, capsys, monkeypatch):
+    monkeypatch.setenv("PYTHON_COLORS", "0")
+    with pytest.raises(SystemExit) as error:
+        start(["--agent", "gpt"])
+    assert error.value.code == 2
+    assert "job-pane start: error: argument --agent: invalid choice: 'gpt'" in capsys.readouterr().err
+    assert calls(fake) == []
+
+
+def test_r2_main_reads_sys_argv(monkeypatch, capsys):
+    from tools import job_pane
+
+    monkeypatch.setattr(sys, "argv", ["job-pane", "wait", "not json"])
+    assert job_pane.main() == 2
+    assert capsys.readouterr() == (
+        "",
+        "job-pane: bad handle; expected the JSON line job-pane start printed\n",
+    )
+
+
+def test_r2_run_closes_as_the_named_seat(fake):
+    out = run_limited(["true"], extra=["--seat", "other-owner@workflow-engine"])
+    assert (out.returncode, out.stderr) == (0, "")
+    assert calls(fake)[-1]["args"][:2] == ["pane", "close"]
+    assert len(state(fake)["panes"]) == 7
