@@ -1,12 +1,16 @@
 """Public command behaviour for the job pane tool."""
 
 import json
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import os
 from pathlib import Path
 import re
 import signal
 import subprocess
 import sys
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -105,6 +109,28 @@ def start(extra=(), command=("true",)):
     from tools import job_pane
 
     return job_pane.main(["start", *extra, "oq8", "checks", "job.log", "--", *command])
+
+
+def run_limited(command, timeout=8):
+    from tools import job_pane
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    result = {}
+
+    def invoke():
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            result["code"] = job_pane.main(
+                ["run", "oq8", "checks", "job.log", "--", *command]
+            )
+
+    thread = threading.Thread(target=invoke, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    assert not thread.is_alive(), "job-pane run exceeded the test deadline"
+    return SimpleNamespace(
+        returncode=result["code"], stdout=stdout.getvalue(), stderr=stderr.getvalue()
+    )
 
 
 def handle(capsys):
@@ -306,16 +332,22 @@ def test_prompt_timeout_closes_pane(fake, capsys, monkeypatch):
     assert calls(fake)[-1]["args"][:2] == ["pane", "close"]
 
 
-def test_run_exits_with_job_status_and_closes(fake, capsys):
-    from tools import job_pane
-
+def test_slow_prompt_keeps_command(fake, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_PROMPT_DELAY", "1.5")
+    assert start(command=("echo", "ran")) == 0
+    result = handle(capsys)
+    assert wait_limited(result) == {"outcome": "finished", "rc": 0}
     assert (
-        job_pane.main(
-            ["run", "oq8", "checks", "job.log", "--", "sh", "-c", "echo hi; exit 3"]
-        )
-        == 3
+        Path(result["log"]).read_text() == f"ran\nAGENT-EXIT-{result['token']} rc=0\n"
     )
-    lines = capsys.readouterr().out.splitlines()
+    assert state(fake)["lost"] == []
+
+
+def test_run_exits_with_job_status_and_closes(fake):
+    completed = run_limited(["sh", "-c", "echo hi; exit 3"])
+    assert completed.returncode == 3
+    assert completed.stderr == ""
+    lines = completed.stdout.splitlines()
     assert len(lines) == 2
     result = json.loads(lines[0])
     assert json.loads(lines[1]) == {"outcome": "finished", "rc": 3}
@@ -834,31 +866,15 @@ def test_wait_bad_shape(fake, capsys, monkeypatch):
     )
 
 
-def test_run_reports_pane_gone(fake, capsys):
-    from tools import job_pane
-
-    assert (
-        job_pane.main(
-            [
-                "run",
-                "oq8",
-                "checks",
-                "job.log",
-                "--",
-                "sh",
-                "-c",
-                'sleep 0.5; herdr pane close "$FAKE_PANE_ID"',
-            ]
-        )
-        == 1
-    )
-    output = capsys.readouterr()
-    lines = output.out.splitlines()
+def test_run_reports_pane_gone(fake):
+    output = run_limited(["sh", "-c", 'sleep 0.5; herdr pane close "$FAKE_PANE_ID"'])
+    assert output.returncode == 1
+    lines = output.stdout.splitlines()
     assert len(lines) == 2
     result = json.loads(lines[0])
     assert json.loads(lines[1]) == {"outcome": "pane_gone"}
     assert (
-        output.err
+        output.stderr
         == f"job-pane: pane {result['pane_id']} closed before the job ended; no end line in {result['log']}\n"
     )
 
@@ -950,16 +966,15 @@ def test_two_starts_share_the_lock(fake, monkeypatch):
     assert len([tab for tab in value["tabs"] if tab["label"] == "Jobs 2"]) == 1
 
 
-def test_run_close_failure_retains_outcome(fake, capsys, monkeypatch):
-    from tools import job_pane
-
+def test_run_close_failure_retains_outcome(fake, monkeypatch):
     monkeypatch.setenv("FAKE_FAIL", "pane get")
-    assert job_pane.main(["run", "oq8", "checks", "job.log", "--", "true"]) == 1
-    output = capsys.readouterr()
-    assert len(output.out.splitlines()) == 2
-    assert json.loads(output.out.splitlines()[1]) == {"outcome": "finished", "rc": 0}
+    output = run_limited(["true"])
+    assert output.returncode == 1
+    assert len(output.stdout.splitlines()) == 2
+    assert json.loads(output.stdout.splitlines()[1]) == {"outcome": "finished", "rc": 0}
     assert (
-        output.err == "job-pane: herdr pane get failed: injected failure in pane get\n"
+        output.stderr
+        == "job-pane: herdr pane get failed: injected failure in pane get\n"
     )
 
 
