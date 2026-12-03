@@ -155,6 +155,18 @@ flowchart TB
   class fail bad
 ```
 
+The third is `job-pane` (Work system decision 29), the one command for a job pane. Every job a seat
+runs, a build, a check, a rehearsal or a commit, runs in a labelled pane in its team's shared
+`jobs` tabs in herdr, and `job-pane` does the eight steps that took by hand: it finds the team's
+workspace from the seat's rig, picks the tab and pane by the build loop's layout rule under a lock
+on its own file, labels the pane `<seat>: <item> <job>`, waits for the shell prompt, and types the
+command through `tee` into a log, ending with an `AGENT-EXIT-<token> rc=<code>` line. `start`
+returns a handle at once, `wait` reports the job finished, the pane gone or the wait timed out, and
+can run again from a new process with the same handle, `close` closes only the caller's own panes,
+and `run` does all three and exits with the job's code. For the engine, `--seat` names the owning
+seat and `--expect-sha256` refuses a script whose private copy doesn't match its hash, before any
+pane opens. Seats and the engine run the installed copy, so they all take the same lock.
+
 ## How work moves between seats
 
 The user talks to one seat, Operator, `main-lead@hq`. Each active project has a project manager,
@@ -166,8 +178,9 @@ and item, and a `rig send` nudge wakes the seat that owns a row. A stopped seat 
 row, so whoever sends it work starts it first with `rig launch`. A manager doesn't do jobs in its
 own session. Each job, whether a Codex build through the build loop, a test run, a CI rehearsal or
 a review, runs in its own labelled pane in the team's shared `jobs` tabs in herdr, and ends with
-an `AGENT-EXIT` line that the manager waits on. The manager records the result on the row, closes
-the pane, and nudges Operator only for a decision, a break, or work done with proof.
+an `AGENT-EXIT` line. Run with `job-pane run`, the pane closes as soon as that line appears, the
+log keeps the whole output, and the manager records the result from it on the row, then nudges
+Operator only for a decision, a break, or work done with proof.
 
 This diagram follows one request from the user to a project manager's job pane and back.
 
@@ -184,7 +197,7 @@ sequenceDiagram
   Ow->>Q: rig queue claim
   Ow->>J: start the job (Codex build, checks, rehearsal, review)
   J-->>Ow: AGENT-EXIT line with the exit code
-  Ow->>Ow: record the result, close the pane
+  Ow->>Ow: job-pane closes the pane; record the result from the log
   Ow->>Q: note on the row, then close or park it
   Ow-->>Op: rig send nudge: a decision, a break, or done with proof
   Op->>U: only what needs the user
@@ -204,6 +217,7 @@ sequenceDiagram
 | `tools/openrig_backup.py` | Copy OpenRig's database, check the copy, compress it, keep it for 48 hours, and remove older copies after a good one | `openrig_backup.py [--db PATH] [--dest DIR] [--keep-hours N]`, run by `/usr/bin/python3` | Python's standard library only (`sqlite3`, `lzma`) | exit 1 with one line on standard error when the database can't be read or the copy fails its check, after deleting its own unfinished files; nothing is pruned after a failure; exit 2 on bad arguments | write to the live database, open it any way but read-only, or delete a file in the copies folder whose name isn't one of its own copies or unfinished files |
 | `systemd/openrig-backup.service`, `.timer` | Run the backup hourly on the host, catching up on a missed hour | systemd user units, installed as copies under `~/.config/systemd/user/` | systemd's user manager, `/usr/bin/python3` | a failed run shows as a failed unit in `systemctl --user status` | run anything but the installed copy of the script |
 | `tools/rigs_up.py` | Bring every OpenRig team back after a reboot, then open herdr unless it is already running | `rigs-up [--wait-seconds N] [--poll-seconds N]`, installed as a copy at `~/.local/bin/rigs-up` and run by `/usr/bin/python3` on the host or in dev | the `rig`, `herdr` and `distrobox` CLIs; Python's standard library | exit 1 with one line naming the step when the daemon doesn't answer or seats aren't up in time, before herdr starts, or when herdr can't be started; exit 2 on bad arguments | leave a seat OpenRig records as stopped on purpose running, attach another client to a running herdr, answer `rig up`'s fresh-session question, hold its own list of teams or seats, or change the team files |
+| `tools/job_pane.py` | Open a labelled job pane in the team's jobs tabs, run one command in it with an end line, wait on it, and close it | `job-pane start\|run [--agent claude\|codex] [--cwd DIR] [--seat NAME@RIG] [--expect-sha256 HEX] ITEM JOB LOG -- COMMAND...`, `job-pane wait [--timeout-seconds N] HANDLE`, `job-pane close [--seat NAME@RIG] HANDLE`, installed as a copy at `~/.local/bin/job-pane` | the `herdr` CLI; Python's standard library | exit 1 with one line when herdr fails, closing any pane it opened; exit 2 on bad input or a refusal; exit 3 when a script's hash doesn't match | create a workspace, close another seat's pane, type a command before the shell prompt, or stop a job when a wait times out |
 | `autostart/rigs-up.desktop` | Run rigs-up at login in a Ghostty window | a desktop autostart entry, installed as a copy in `~/.config/autostart/` | the desktop's autostart, Ghostty (`-e`), `~/.local/bin/rigs-up` | if rigs-up fails, its window shows the failing step; if the entry is missing, nothing starts and `rigs-up` can be typed by hand | run anything but the installed `rigs-up` |
 
 The planner is pure so that every rule about what a team's space should look like can be tested
@@ -223,7 +237,8 @@ without herdr or OpenRig running, and so its mutants can be killed by ordinary t
   session when it is set, and from the team file otherwise, because a running seat only gets a
   newly declared name at its next launch.
 - **Job tabs belong to the seats.** The step never creates, changes or closes the shared tabs
-  named `jobs` or `jobs N`, or any pane in them (Workflow upkeep decision 80).
+  named `jobs` or `jobs N`, or any pane in them (Workflow upkeep decision 80). A seat's `job-pane`
+  may create the next `Jobs N` tab and close that seat's own panes in these tabs, and no one else's.
 - **Seats never get `HERDR_PANE_ID` or `HERDR_WORKSPACE_ID`.** With them, claude-config's
   herdr-name hook would rename every seat after its workspace.
 - **Pinned tools.** Every dependency and CI action is pinned to an exact version or commit.

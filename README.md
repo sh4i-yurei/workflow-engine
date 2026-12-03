@@ -1,6 +1,6 @@
 # workflow-engine
 
-The OpenRig team files, the code that lays the teams out in herdr, and two tools that keep the teams running: a database backup and rigs-up.
+The OpenRig team files, the code that lays the teams out in herdr, and three tools that keep the teams running: a database backup, rigs-up and job-pane.
 
 - `rigs/` holds one RigSpec per team: `hq` for Operator, `platform` and `workflow-engine` for the
   two programs, `tooling`, `operations` and `keepbreath-ing` for projects in no program, and
@@ -63,4 +63,16 @@ At login, the desktop runs rigs-up by itself through an autostart entry. It open
 
 ```bash
 install -D -m 0644 autostart/rigs-up.desktop ~/.config/autostart/rigs-up.desktop
+```
+
+## Running a job in a pane
+
+A seat runs each job with one line, `job-pane run <item> <job> <log> -- <command>`, from its own
+session. It opens a labelled pane in the team's jobs tab, runs the command there, waits for it to
+end, closes the pane, and exits with the command's exit code; the log keeps the whole output.
+`job-pane start` returns at once with a handle for `job-pane wait` and `job-pane close`. Install a
+copy from the merged checkout:
+
+```bash
+install -D -m 0755 tools/job_pane.py ~/.local/bin/job-pane
 ```
