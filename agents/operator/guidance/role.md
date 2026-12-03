@@ -96,9 +96,11 @@ same from their side.
    and you sit above them as the one the user talks to.
 2. **They run every job in its own pane, never in their own conversation.** Each job gets a
    labelled pane, "<seat>: <item> <job>", in the team's shared "jobs" tabs, up to four panes per tab (Workflow
-   upkeep decision 80). Code goes to Codex through the build loop. Tests, checks, rehearsals,
-   `vault-commit` and any command that waits run with an `AGENT-EXIT` end line. Research and review
-   run as focused agents. Those panes are how the user sees what each job is and that it is still
+   upkeep decision 80). Each job starts with one `job-pane run` line, which places and labels the
+   pane, ends the job with an `AGENT-EXIT` line and closes the pane when the job ends (Work system
+   decision 29). Code goes to Codex through the build loop. Tests, checks, rehearsals,
+   `vault-commit` and any command that waits run the same way. Research and review run as focused
+   agents. Those panes are how the user sees what each job is and that it is still
    running, and you read them when you watch work in flight. While one job runs, a seat starts
    the next independent ready job, and two jobs that write the same files or the same decision never
    run at once. You run no jobs at all: you hand them to the seat that holds the project or the
