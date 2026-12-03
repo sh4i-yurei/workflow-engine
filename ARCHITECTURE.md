@@ -228,8 +228,11 @@ without herdr or OpenRig running, and so its mutants can be killed by ordinary t
 - **The CLIs are the authority.** The step changes herdr only through the `herdr` CLI and OpenRig
   only through the `rig` CLI. It never writes herdr's `session.json`, tmux's environment or
   OpenRig's database.
-- **A tile is mapped to its seat from herdr itself.** `herdr pane process-info --pane <id>` shows
-  the tile's attach script, whose arguments carry the seat's session name after `openrig-tile`.
+- **A tile is mapped to its seat from herdr itself.** `herdr pane process-info --pane <id>` lists
+  the tile's foreground processes. A tile showing a seat runs `rig terminal attach <session>` and a
+  tmux client running `attach-session -t =<session>`, and the session name in those arguments is
+  the seat's address. A tile whose seat isn't attached shows only a shell, such as `bash`, so it
+  carries no seat name: the step reports it by its pane id and never guesses its seat.
 - **A team that already has tiles is never reopened.** Once a team's tab has been renamed,
   `rig terminal open <rig>` no longer recognises the view and opens a duplicate workspace. The step
   opens a view only for a team with no tiles at all.
