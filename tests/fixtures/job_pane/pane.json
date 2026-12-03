@@ -1,0 +1,26 @@
+{
+  "id": "cli:pane:get",
+  "result": {
+    "pane": {
+      "agent": "claude",
+      "agent_status": "working",
+      "cwd": "<scratch>",
+      "focused": false,
+      "foreground_cwd": "<scratch>",
+      "label": "work-system-owner: oq8 capture-subject",
+      "pane_id": "wK:pVM",
+      "revision": 5,
+      "scroll": {
+        "max_offset_from_bottom": 0,
+        "offset_from_bottom": 0,
+        "viewport_rows": 15
+      },
+      "tab_id": "wK:t6Y",
+      "terminal_id": "term_661b38f770d2f84",
+      "terminal_title": "<scratch>",
+      "terminal_title_stripped": "<scratch>",
+      "workspace_id": "wK"
+    },
+    "type": "pane_info"
+  }
+}
