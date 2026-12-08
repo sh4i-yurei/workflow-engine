@@ -3,3 +3,7 @@ __pycache__/
 .coverage
 coverage.xml
 mutants/
+node_modules/
+coverage.lcov
+reports/
+.stryker-tmp/
