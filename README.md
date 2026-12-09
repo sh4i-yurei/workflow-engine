@@ -6,10 +6,12 @@ The OpenRig team files, the code that lays the teams out in herdr, and three too
   two programs, `tooling`, `operations` and `keepbreath-ing` for projects in no program, and
   `services` for the service owners (Workflow engine decision 49).
 - `agents/` holds one folder per kind of agent (Work system decision 28): `operator`,
-  `program-manager`, `project-manager` and `service-owner` for seats, and `builder`, `reviewer`,
+  `program-manager`, `project-manager`, `service-owner`, `builder` and `reviewer` for seats, and
   `investigator` and `specialist` for workers. Each has its role text and its own Claude settings
-  file. `agents/owner` is the old project owner kind, kept unchanged until every seat launched from
+  file. The builder and reviewer are pod seats that queued work starts, for the OpenRig trial. `agents/owner` is the old project owner kind, kept unchanged until every seat launched from
   it has been replaced, because a restored seat reads its spec from here.
+- `workflows/` holds OpenRig workflow specs. `build.yaml` takes one slice from its spec through
+  build, review and publish to a merge gate. Check one with `rig workflow validate <file>`.
 
 Check a team file with `rig spec validate rigs/<team>.yaml`. How the pieces fit is in
 [ARCHITECTURE.md](ARCHITECTURE.md).

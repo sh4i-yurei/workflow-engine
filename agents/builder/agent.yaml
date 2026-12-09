@@ -1,6 +1,6 @@
 name: builder
 version: "1.0"
-description: "Builder: a worker started for one task, which writes and tests code (Workflow engine decision 49)"
+description: "Builder: a pod seat that queued work starts, which builds a slice in the build workflow"
 
 defaults:
   runtime: claude-code

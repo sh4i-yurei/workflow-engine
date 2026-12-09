@@ -1,6 +1,6 @@
 name: reviewer
 version: "1.0"
-description: "Reviewer: a worker started for one task, which checks one thing and changes nothing (Workflow engine decision 49)"
+description: "Reviewer: a pod seat that queued work starts, which reviews a slice in the build workflow and changes nothing"
 
 defaults:
   runtime: claude-code

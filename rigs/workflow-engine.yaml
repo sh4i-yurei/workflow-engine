@@ -171,6 +171,73 @@ pods:
             - path: startup/openrig-team.md
               delivery_hint: send_text
               required: true
+      # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to,
+      # for the OpenRig trial. Both start when queued work arrives for them (cold_start) instead
+      # of staying up between slices. Model and effort follow Token baseline decision 13: builds
+      # and reviews run on Sonnet 5.5 at medium. The builder runs on Claude until Codex has
+      # usage again, then moves with `rig seat set-runtime`.
+      # The builder writes code, so its deny list leaves out the code Edit rules every manager
+      # seat carries. It keeps the rules that protect the seat's own permissions and guidance.
+      # The reviewer changes nothing, so it denies every file tool.
+      - id: builder
+        agent_ref: "local:../agents/builder"
+        runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
+        profile: default
+        cold_start: true
+        env:
+          AGENT_NAME: openrig-team-builder
+        claude_permissions:
+          deny:
+            - AskUserQuestion
+            - EnterPlanMode
+            - ExitPlanMode
+            - mcp__claude_ai_Gmail
+            - mcp__claude_ai_Google_Calendar
+            - mcp__claude_ai_Indeed
+            - mcp__claude_ai_Notion
+            - mcp__claude_ai_Claude_Docs
+            - mcp__claude_ai_Google_Drive
+            - Agent
+            - Workflow
+            - "Edit(~/.claude/hooks/**)"
+            - "Edit(~/.claude/settings.json)"
+            - "Edit(~/.claude/settings.local.json)"
+            - "Edit(~/Documents/workflow-engine/rigs/**)"
+            - "Edit(~/Documents/workflow-engine/agents/**)"
+            - "Edit(~/.openrig/*.json)"
+            - "Edit(~/.openrig/workspace/**/.claude/**)"
+            - "Edit(~/.claude/CLAUDE.md)"
+            - "Bash(rig seat set-permissions *)"
+        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/openrig-team-builder"
+      - id: reviewer
+        agent_ref: "local:../agents/reviewer"
+        runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
+        profile: default
+        cold_start: true
+        env:
+          AGENT_NAME: openrig-team-reviewer
+        claude_permissions:
+          deny:
+            - AskUserQuestion
+            - EnterPlanMode
+            - ExitPlanMode
+            - mcp__claude_ai_Gmail
+            - mcp__claude_ai_Google_Calendar
+            - mcp__claude_ai_Indeed
+            - mcp__claude_ai_Notion
+            - mcp__claude_ai_Claude_Docs
+            - mcp__claude_ai_Google_Drive
+            - Agent
+            - Workflow
+            - Edit
+            - Write
+            - NotebookEdit
+            - "Bash(rig seat set-permissions *)"
+        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/openrig-team-reviewer"
   - id: token-baseline-and-quick-wins
     label: Token baseline and quick wins
     members:

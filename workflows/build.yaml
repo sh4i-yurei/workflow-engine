@@ -1,0 +1,83 @@
+# The build workflow: one slice, from its SPEC.md to a merged pull request.
+#
+# Start it for a project's pod, scoped to the slice, so every packet shows on the slice's queue:
+#   rig workflow instantiate workflows/build.yaml --rig <rig> --pod <pod> \
+#     --root-objective "<slice intent>" --created-by <pod>-owner@<rig> \
+#     --project <project> --mission <mission> --slice <slice>
+# Each role resolves to a seat of that pod at instantiate, so one spec serves every project whose
+# pod has an owner, a builder and a reviewer.
+#
+# The builder role names a seat, not a model. That seat runs on Codex when Codex has usage and on
+# Claude when it doesn't, moved with `rig seat set-runtime`. A role that lists a seat always sends
+# work to the first one listed, running or not, and a seat with cold_start launches when work
+# arrives for it (OpenRig 0.7.27).
+#
+# Publishing belongs to the owner, not the builder. Pushing is refused to every agent but Claude by
+# the git guard, so a builder on Codex couldn't publish, and the owner already holds the slice's
+# context to answer CI.
+workflow:
+  id: build
+  version: 1
+  objective: >
+    Build one slice from its SPEC.md, review it independently, fix what the review finds, publish
+    it as a pull request with green CI, and hold the merge at the human gate.
+  entry:
+    role: builder
+  coordination_terminal_turn_rule: hot_potato
+  exception_routing:
+    default: orchestrator
+    orchestrator_role: owner
+  roles:
+    owner:
+      preferred_targets: ["{pod}-owner@{rig}"]
+    builder:
+      preferred_targets: ["{pod}-builder@{rig}"]
+    reviewer:
+      preferred_targets: ["{pod}-reviewer@{rig}"]
+    # Operator holds the merge gate, because the human talks only to Operator.
+    operator:
+      preferred_targets: [main-lead@hq]
+  steps:
+    - id: build
+      actor_role: builder
+      objective: >
+        Build the slice in the worktree its packet names, tests first. Run the tests that cover
+        what changed while building. Before handing off, run the full suite and mutation on the
+        changed code once, commit to the slice branch, and record the evidence in the slice's
+        PROOF.md. On a return from review or CI, fix what the packet names and nothing else.
+      allowed_exits: [handoff, waiting, failed]
+      next_hop:
+        on:
+          handoff: review
+    - id: review
+      actor_role: reviewer
+      objective: >
+        Review the slice's commit against its SPEC.md and the testing standard, without changing
+        anything. A passing review hands to publish; a failing review routes back to build with
+        each finding.
+      allowed_exits: [handoff, waiting, failed]
+      next_hop:
+        on:
+          handoff: publish
+          failed: build
+    - id: publish
+      actor_role: owner
+      objective: >
+        Push the reviewed branch, open its pull request, and wait for CI in a job pane. Green CI
+        hands to the merge gate; a red run routes back to build with the failing job's log.
+      allowed_exits: [handoff, waiting, failed]
+      next_hop:
+        on:
+          handoff: merge
+          failed: build
+    - id: merge
+      actor_role: owner
+      allowed_exits: [done, waiting, failed]
+      gate:
+        target: operator
+        summary: "Slice reviewed and CI green: merge the pull request"
+        evidence_ref: PROOF.md
+      next_hop:
+        mode: forbid
+  loop_guards:
+    max_hops: 8
