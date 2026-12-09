@@ -182,6 +182,14 @@ pods:
       # The builder writes code, so its deny list leaves out the code Edit rules every manager
       # seat carries. It keeps the rules that protect the seat's own permissions and guidance.
       # The reviewer changes nothing, so it denies every file tool.
+      # Neither seat publishes: the owner pushes, opens the pull request and merges. So both deny
+      # git push, gh and vault-run (which hands out the GitHub token), vault-commit, the lockbox
+      # and web access, and the builder may not edit the vault. The reviewer also denies git
+      # commit, tee and sed -i. These Bash rules match a command's start, so shell redirection
+      # and a script that writes files can't be denied this way; that is a known limit, and the
+      # role text carries the rest. The rules live here per member, not in the agent's settings
+      # fragment, because a fragment merges into the shared folder's .claude/settings.local.json
+      # and would bind every seat working there.
       - id: builder
         agent_ref: "local:../agents/builder"
         runtime: claude-code
@@ -214,6 +222,16 @@ pods:
             - "Edit(~/Documents/workflow-engine/.claude/**)"
             - "Edit(~/.claude/CLAUDE.md)"
             - "Bash(rig seat set-permissions *)"
+            - "Bash(git push)"
+            - "Bash(git push *)"
+            - "Bash(gh *)"
+            - "Bash(vault-run *)"
+            - "Bash(vault-commit *)"
+            - "Read(~/Documents/lockbox/**)"
+            - WebSearch
+            - WebFetch
+            - "Edit(~/Documents/Second_Brain/**)"
+            - "Edit(~/Documents/lockbox/**)"
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -241,6 +259,17 @@ pods:
             - Write
             - NotebookEdit
             - "Bash(rig seat set-permissions *)"
+            - "Bash(git push)"
+            - "Bash(git push *)"
+            - "Bash(gh *)"
+            - "Bash(vault-run *)"
+            - "Bash(vault-commit *)"
+            - "Read(~/Documents/lockbox/**)"
+            - WebSearch
+            - WebFetch
+            - "Bash(git commit *)"
+            - "Bash(tee *)"
+            - "Bash(sed -i *)"
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
   - id: token-baseline-and-quick-wins
     label: Token baseline and quick wins
