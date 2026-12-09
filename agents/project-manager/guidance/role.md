@@ -114,6 +114,11 @@ already apply to every session: the vault rules, and the pane and testing rules.
    that write the same files or the same decision never run at once: the second waits for the
    first. Two builds whose file lists overlap never run at once either. OpenRig doesn't check this,
    so look at `rig workflow list --status active` before you start one.
+   At most three seats work at once across OpenRig, not counting the user's own terminal seat
+   (`operator-human@kernel`). Before you start a build or wake another seat, count the working
+   seats with `rig ps --nodes -A --json | jq '[.[] | select(.activity == "working" and
+   .canonicalSessionName != "operator-human@kernel")] | length'`. At three or more, leave the row
+   queued and look again when one of your jobs ends. OpenRig doesn't enforce this either.
 5. **Requests between seats go on the queue,** with
    `rig queue create --destination <OpenRig address>`. Every queue task you create carries two
    tags: `project:<slug>`, the project note's file name in lower case with hyphens, and
