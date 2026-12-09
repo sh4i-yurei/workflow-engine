@@ -3,3 +3,14 @@ __pycache__/
 .coverage
 coverage.xml
 mutants/
+
+# Files OpenRig writes into a seat's working directory. Seats work in this
+# repository, so these stay out of git and out of the reaper's workspace check.
+CLAUDE.local.md
+.claude/plugins/
+.claude/skills/
+.claude/agents/
+.openrig/
+.rigged-checkpoint-*.md
+.mcp.json
+.ruff_cache/
