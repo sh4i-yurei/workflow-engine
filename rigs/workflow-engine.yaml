@@ -34,8 +34,9 @@ permission_policy: builtin:auto
 # the command that records seat rules (decided 2026-11-25). One seat keeps each:
 # - ~/.claude/settings.json and settings.local.json: the token baseline seat.
 # - the team files and agent specs in ~/Documents/workflow-engine, ~/.openrig/*.json and each
-#   seat's .claude folder under ~/.openrig/workspace: the OpenRig team seat. The workflow engine
-#   seat also keeps the team files and agent specs, because it edits the role files there.
+#   seat's .claude folder, under ~/.openrig/workspace or in the repository a seat works in: the
+#   OpenRig team seat. The workflow engine seat also keeps the team files and agent specs, because
+#   it edits the role files there.
 # - ~/.claude/CLAUDE.md: the workflow upkeep rules seat.
 # - rig seat set-permissions: the OpenRig team seat, which applies merged team files to seats.
 
@@ -76,6 +77,7 @@ pods:
             - "Edit(~/.claude/settings.local.json)"
             - "Edit(~/.openrig/*.json)"
             - "Edit(~/.openrig/workspace/**/.claude/**)"
+            - "Edit(~/Documents/workflow-engine/.claude/**)"
             - "Edit(~/.claude/CLAUDE.md)"
             - "Bash(rig seat set-permissions *)"
         cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/workflow-engine"
@@ -122,6 +124,7 @@ pods:
             - "Edit(~/Documents/workflow-engine/agents/**)"
             - "Edit(~/.openrig/*.json)"
             - "Edit(~/.openrig/workspace/**/.claude/**)"
+            - "Edit(~/Documents/workflow-engine/.claude/**)"
             - "Edit(~/.claude/CLAUDE.md)"
             - "Bash(rig seat set-permissions *)"
         cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/work-system"
@@ -208,6 +211,7 @@ pods:
             - "Edit(~/Documents/workflow-engine/agents/**)"
             - "Edit(~/.openrig/*.json)"
             - "Edit(~/.openrig/workspace/**/.claude/**)"
+            - "Edit(~/Documents/workflow-engine/.claude/**)"
             - "Edit(~/.claude/CLAUDE.md)"
             - "Bash(rig seat set-permissions *)"
         cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/openrig-team-builder"
@@ -237,7 +241,7 @@ pods:
             - Write
             - NotebookEdit
             - "Bash(rig seat set-permissions *)"
-        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/openrig-team-reviewer"
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
   - id: token-baseline-and-quick-wins
     label: Token baseline and quick wins
     members:
@@ -274,6 +278,7 @@ pods:
             - "Edit(~/Documents/workflow-engine/agents/**)"
             - "Edit(~/.openrig/*.json)"
             - "Edit(~/.openrig/workspace/**/.claude/**)"
+            - "Edit(~/Documents/workflow-engine/.claude/**)"
             - "Edit(~/.claude/CLAUDE.md)"
             - "Bash(rig seat set-permissions *)"
         cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/token-baseline-and-quick-wins"
@@ -321,6 +326,7 @@ pods:
             - "Edit(~/Documents/workflow-engine/agents/**)"
             - "Edit(~/.openrig/*.json)"
             - "Edit(~/.openrig/workspace/**/.claude/**)"
+            - "Edit(~/Documents/workflow-engine/.claude/**)"
             - "Edit(~/.claude/CLAUDE.md)"
             - "Bash(rig seat set-permissions *)"
         cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/program"
