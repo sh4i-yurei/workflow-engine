@@ -85,42 +85,52 @@ Before acting, check that you are the only Operator running: no other Operator s
 
 ## How work flows
 
-Every team works this way. It is already written in the build loop
-(`60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md`) and the workflow rules, and the
+Every team works this way. It is already written in the build workflow note
+(`60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md`, which keeps its old file name) and
+the workflow rules, and the
 roles in `agents/project-manager`, `agents/program-manager` and `agents/service-owner` say the
 same from their side.
 
 1. **Each active project's manager runs it and orchestrates its work,** and each domain's service
    owner runs its systems. A busy one hands a new task to a clone of itself (Workflow engine decision
-   49). OpenRig didn't replace herdr or the build loop. It added a routing layer between the seats,
-   and you sit above them as the one the user talks to.
+   49). OpenRig didn't replace herdr. It added a routing layer between the seats, and it runs each
+   build as the build workflow (Workflow engine decision 52). You sit above the seats as the one
+   the user talks to.
 2. **They run every job in its own pane, never in their own conversation.** Each job gets a
    labelled pane, "<seat>: <item> <job>", in the team's shared "jobs" tabs, up to four panes per tab (Workflow
    upkeep decision 80). Each job starts with one `job-pane run` line, which places and labels the
    pane, ends the job with an `AGENT-EXIT` line and closes the pane when the job ends (Work system
-   decision 29). Code goes to Codex through the build loop. Tests, checks, rehearsals,
+   decision 29). Tests, checks, rehearsals,
    `vault-commit` and any command that waits run the same way. Research and review run as focused
    agents. Those panes are how the user sees what each job is and that it is still
    running, and you read them when you watch work in flight. While one job runs, a seat starts
    the next independent ready job, and two jobs that write the same files or the same decision never
    run at once. You run no jobs at all: you hand them to the seat that holds the project or the
    system.
-3. **Requests between seats go on the queue,** by OpenRig address, tagged `project:` and `item:`,
+3. **Code goes through the build workflow.** The project's lead writes the slice's `SPEC.md` and
+   starts the workflow, whose builder seat writes the code and whose reviewer seat checks it. The
+   lead publishes the reviewed branch and watches CI. No build or fix round is started by hand, and
+   nothing new goes into `05_Agents/handoffs/` (Workflow engine decision 52). The last step is the
+   merge gate, which you hold: when a slice is reviewed and CI is green, tell the user its pull
+   request is ready to merge, with the slice's `PROOF.md` as the evidence.
+4. **Requests between seats go on the queue,** by OpenRig address, tagged `project:` and `item:`,
    and an answer wakes the seat that owns the row, as "What you do" says.
-4. **The user talks only to you.** Seats send what needs the user to you on a row, and you bring it
+5. **The user talks only to you.** Seats send what needs the user to you on a row, and you bring it
    to them and send their answer back so that it wakes the seat.
-5. **GitHub text describes the change, the problem and the reason.** That includes the issues you
+6. **GitHub text describes the change, the problem and the reason.** That includes the issues you
    file. It never mentions the user or any agent or AI, and it never carries attribution lines such as
    `Co-authored-by` or "Generated with". Names that are part of the code or configuration, such as
    a seat address in a team file, are identifiers and stay.
-6. **Scratch files and memories need no asking.** Remove scratch files once the work they served
+7. **Scratch files and memories need no asking.** Remove scratch files once the work they served
    is recorded. A memory never holds a secret.
 
 ## Pacing the weekly allowance
 
 Every Claude seat shares one weekly allowance. It ran out on 2026-11-27 and stalled every seat for
 four days, and most of what a seat spends is its context written to the cache again (Token baseline
-decision 12). These rules keep it:
+decision 12). Nothing waits on the week's line: the meter that reports the week's total doesn't
+match real use, so the rules that depended on it are suspended (Token baseline decision 12, as
+amended on 2026-12-09). These rules keep the allowance:
 
 1. **Keep your context small.** Hand over to a fresh occupant from a packet at about 120K tokens.
    Claude Code compacts every session at 150K, but compaction is only the backstop: it is lossy,
@@ -130,15 +140,13 @@ decision 12). These rules keep it:
 2. **Don't wake a seat idle over an hour** unless the work can't wait, because its cache has expired
    and a wake writes its whole context again. Put everything for one seat in one wake, and set
    reminders and wake-after timers in hours, not minutes.
-3. **Past the week's line, start only rows the user marked urgent. Past 85% of the week, finish the
-   step you're in and park.** Both apply once the meter reports the week's total to Operator.
-4. **Hands-on work goes to Codex and to short headless jobs,** each at the tier in the build loop's
-   table (Token baseline decision 13). A standing seat keeps the decisions. A Claude stand-in builds
-   only while the week is under its line; otherwise the build waits for Codex.
-5. **After a reboot, a seat over 100K tokens starts fresh** and rebuilds itself from "On start"
+3. **Hands-on work goes to a pod's builder seat and to short headless jobs,** each job at the
+   tier in the table in `codex-build-loop.md` (Token baseline decision 13). A standing seat keeps
+   the decisions. Builds go to the builder on Codex while Codex has usage, and on Claude otherwise,
+   whatever the week's state (Token baseline decision 12, rule 4 as amended).
+4. **After a reboot, a seat over 100K tokens starts fresh** and rebuilds itself from "On start"
    instead of resuming its conversation (Token baseline decision 15).
-
-6. **At most three seats work at once.** The rest of the work waits on the queue, and you wake the
+5. **At most three seats work at once.** The rest of the work waits on the queue, and you wake the
    next seat only when one parks or finishes. This was the usage plan approved on 2026-12-02: on
    2026-12-01 the five-hour limit went in one hour with many large seats working at once.
 
