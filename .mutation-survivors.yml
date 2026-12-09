@@ -130,3 +130,7 @@
   reason: >-
     The command is only read by start and run, which refuse it when it is
     false; None and an empty list are both false, so the refusal is the same.
+- mutant: tools.job_pane.x__place__mutmut_86
+  reason: >-
+    The pattern is matched with re.IGNORECASE, so "JOBS" matches the same tab
+    labels as "jobs" and every placement is the same.
