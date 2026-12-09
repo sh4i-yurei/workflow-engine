@@ -133,6 +133,70 @@ pods:
             - path: startup/work-system.md
               delivery_hint: send_text
               required: true
+      # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to
+      # (Workflow engine decisions 51 and 52). They copy the OpenRig team pod's pair in
+      # workflow-engine.yaml, which explains the model, the cold start and the deny lists. They
+      # share the owner's working folder, because each build runs in the worktree its packet names.
+      - id: builder
+        agent_ref: "local:../agents/builder"
+        runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
+        profile: default
+        cold_start: true
+        env:
+          AGENT_NAME: work-system-builder
+        claude_permissions:
+          deny:
+            - AskUserQuestion
+            - EnterPlanMode
+            - ExitPlanMode
+            - mcp__claude_ai_Gmail
+            - mcp__claude_ai_Google_Calendar
+            - mcp__claude_ai_Indeed
+            - mcp__claude_ai_Notion
+            - mcp__claude_ai_Claude_Docs
+            - mcp__claude_ai_Google_Drive
+            - Agent
+            - Workflow
+            - "Edit(~/.claude/hooks/**)"
+            - "Edit(~/.claude/settings.json)"
+            - "Edit(~/.claude/settings.local.json)"
+            - "Edit(~/Documents/workflow-engine/rigs/**)"
+            - "Edit(~/Documents/workflow-engine/agents/**)"
+            - "Edit(~/.openrig/*.json)"
+            - "Edit(~/.openrig/workspace/**/.claude/**)"
+            - "Edit(~/Documents/workflow-engine/.claude/**)"
+            - "Edit(~/.claude/CLAUDE.md)"
+            - "Bash(rig seat set-permissions *)"
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
+      - id: reviewer
+        agent_ref: "local:../agents/reviewer"
+        runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
+        profile: default
+        cold_start: true
+        env:
+          AGENT_NAME: work-system-reviewer
+        claude_permissions:
+          deny:
+            - AskUserQuestion
+            - EnterPlanMode
+            - ExitPlanMode
+            - mcp__claude_ai_Gmail
+            - mcp__claude_ai_Google_Calendar
+            - mcp__claude_ai_Indeed
+            - mcp__claude_ai_Notion
+            - mcp__claude_ai_Claude_Docs
+            - mcp__claude_ai_Google_Drive
+            - Agent
+            - Workflow
+            - Edit
+            - Write
+            - NotebookEdit
+            - "Bash(rig seat set-permissions *)"
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
   - id: openrig-team
     label: OpenRig team
     members:
@@ -287,6 +351,70 @@ pods:
             - path: startup/token-baseline-and-quick-wins.md
               delivery_hint: send_text
               required: true
+      # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to
+      # (Workflow engine decisions 51 and 52). They copy the OpenRig team pod's pair in
+      # workflow-engine.yaml, which explains the model, the cold start and the deny lists. They
+      # share the owner's working folder, because each build runs in the worktree its packet names.
+      - id: builder
+        agent_ref: "local:../agents/builder"
+        runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
+        profile: default
+        cold_start: true
+        env:
+          AGENT_NAME: token-baseline-and-quick-wins-builder
+        claude_permissions:
+          deny:
+            - AskUserQuestion
+            - EnterPlanMode
+            - ExitPlanMode
+            - mcp__claude_ai_Gmail
+            - mcp__claude_ai_Google_Calendar
+            - mcp__claude_ai_Indeed
+            - mcp__claude_ai_Notion
+            - mcp__claude_ai_Claude_Docs
+            - mcp__claude_ai_Google_Drive
+            - Agent
+            - Workflow
+            - "Edit(~/.claude/hooks/**)"
+            - "Edit(~/.claude/settings.json)"
+            - "Edit(~/.claude/settings.local.json)"
+            - "Edit(~/Documents/workflow-engine/rigs/**)"
+            - "Edit(~/Documents/workflow-engine/agents/**)"
+            - "Edit(~/.openrig/*.json)"
+            - "Edit(~/.openrig/workspace/**/.claude/**)"
+            - "Edit(~/Documents/workflow-engine/.claude/**)"
+            - "Edit(~/.claude/CLAUDE.md)"
+            - "Bash(rig seat set-permissions *)"
+        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/token-baseline-and-quick-wins"
+      - id: reviewer
+        agent_ref: "local:../agents/reviewer"
+        runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
+        profile: default
+        cold_start: true
+        env:
+          AGENT_NAME: token-baseline-and-quick-wins-reviewer
+        claude_permissions:
+          deny:
+            - AskUserQuestion
+            - EnterPlanMode
+            - ExitPlanMode
+            - mcp__claude_ai_Gmail
+            - mcp__claude_ai_Google_Calendar
+            - mcp__claude_ai_Indeed
+            - mcp__claude_ai_Notion
+            - mcp__claude_ai_Claude_Docs
+            - mcp__claude_ai_Google_Drive
+            - Agent
+            - Workflow
+            - Edit
+            - Write
+            - NotebookEdit
+            - "Bash(rig seat set-permissions *)"
+        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/token-baseline-and-quick-wins"
   - id: program
     label: Workflow engine program manager
     members:
