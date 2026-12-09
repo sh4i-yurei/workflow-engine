@@ -134,25 +134,40 @@ def _place(workspace, cwd, label):
         if match:
             jobs.append((int(match.group(1) or 1), tab_id, count))
     available = sorted((job for job in jobs if job[2] < 4), key=lambda job: job[0])
+    choice = None
     if available:
-        _, tab_id, _ = available[0]
         reply = _herdr("pane", "list", "--workspace", workspace, answer=True)
         panes = _field(reply, ("result", "panes"), "pane list")
         if not isinstance(panes, list):
             _fail("herdr pane list answered in a shape job-pane doesn't know")
-        in_tab = [
-            pane for pane in panes if _field(pane, ("tab_id",), "pane list") == tab_id
-        ]
-        if not in_tab:
-            _fail(f"tab {tab_id} has no panes to split")
-        direction = "right" if len(in_tab) == 1 else "down"
-        if len(in_tab) == 1:
-            source = in_tab[0]
-        else:
-            source = max(
-                in_tab,
-                key=lambda pane: _field(pane, ("scroll", "viewport_rows"), "pane list"),
-            )
+        for _, tab_id, _ in available:
+            in_tab = [
+                pane
+                for pane in panes
+                if _field(pane, ("tab_id",), "pane list") == tab_id
+            ]
+            if not in_tab:
+                _fail(f"tab {tab_id} has no panes to split")
+            # herdr restores a pane whose saved directory is gone without a scroll
+            # field and with restore_error. It counts toward the tab's four panes,
+            # but it is never split and never closed here.
+            live = []
+            for pane in in_tab:
+                if "scroll" in pane:
+                    live.append(pane)
+                elif "restore_error" not in pane:
+                    _fail("herdr pane list answered in a shape job-pane doesn't know")
+            if live:
+                source = max(
+                    live,
+                    key=lambda pane: _field(
+                        pane, ("scroll", "viewport_rows"), "pane list"
+                    ),
+                )
+                choice = (source, "right" if len(in_tab) == 1 else "down")
+                break
+    if choice is not None:
+        source, direction = choice
         pane_id = _field(source, ("pane_id",), "pane list")
         reply = _herdr(
             "pane",

@@ -1579,3 +1579,131 @@ def test_r2_run_closes_as_the_named_seat(fake):
     assert (out.returncode, out.stderr) == (0, "")
     assert calls(fake)[-1]["args"][:2] == ["pane", "close"]
     assert len(state(fake)["panes"]) == 7
+
+
+# Panes herdr could not restore after a reboot carry restore_error and no scroll field.
+RESTORED = {
+    "agent_status": "unknown",
+    "cwd": "/tmp/claude-1000/x/scratchpad/mclone (deleted)",
+    "focused": False,
+    "label": "work-system-owner: oq8 stress",
+    "pane_id": "wK:pXD",
+    "restore_error": "Saved directory is unavailable. Restore the directory and restart this session.",
+    "revision": 0,
+    "tab_id": "wK:t60",
+    "terminal_id": "term_661c1d860e58216",
+    "workspace_id": "wK",
+}
+
+
+def restored(pane_id, label):
+    return {**RESTORED, "pane_id": pane_id, "label": label}
+
+
+def layout(fake, tabs):
+    value = state(fake)
+    value["tabs"] = [value["tabs"][0]]
+    team = [p for p in value["panes"] if p["tab_id"] == "wK:t2"]
+    value["panes"] = list(team)
+    for index, (label, panes) in enumerate(tabs):
+        tab_id = f"wK:t6{index}"
+        value["tabs"].append({"tab_id": tab_id, "workspace_id": "wK", "label": label,
+                              "pane_count": len(panes), "number": 1})
+        for pane in panes:
+            if pane == "live":
+                pane = {**team[0], "pane_id": f"wK:pL{index}", "label": "x: live",
+                        "scroll": {"max_offset_from_bottom": 0, "offset_from_bottom": 0, "viewport_rows": 11}}
+            elif pane == "bare":
+                pane = {k: v for k, v in team[0].items() if k != "scroll"}
+                pane.update(pane_id=f"wK:pB{index}")
+            value["panes"].append({**pane, "tab_id": tab_id})
+    seed(fake, value)
+
+
+def split_source(fake):
+    found = [c["args"] for c in calls(fake) if c["args"][:2] == ["pane", "split"]]
+    return found[0] if found else None
+
+
+def created(fake):
+    found = [c["args"] for c in calls(fake) if c["args"][:2] == ["tab", "create"]]
+    return found[0][found[0].index("--label") + 1] if found else None
+
+
+def closed(fake):
+    return [c["args"][2] for c in calls(fake) if c["args"][:2] == ["pane", "close"]]
+
+
+def test_restored_case1_live_beside_restored(fake, capsys):
+    layout(fake, [("Jobs", ["live", restored("wK:pXD", "work-system-owner: oq8 stress")])])
+    assert start() == 0
+    handle(capsys)
+    assert split_source(fake)[2] == "wK:pL0"
+    assert closed(fake) == []
+
+
+def test_restored_case2_two_restored(fake, capsys):
+    layout(fake, [("Jobs", [restored("wK:pXD", "work-system-owner: oq8 stress"),
+                            restored("wK:pWW", "work-system-owner: oq8 mutation repro")])])
+    assert start() == 0
+    handle(capsys)
+    assert split_source(fake) is None
+    assert created(fake) == "Jobs 2"
+    assert closed(fake) == []
+
+
+def test_restored_case3_one_restored_alone(fake, capsys):
+    layout(fake, [("Jobs", [restored("wK:pXD", "work-system-owner: oq8 stress")])])
+    assert start() == 0
+    handle(capsys)
+    assert split_source(fake) is None
+    assert created(fake) == "Jobs 2"
+
+
+def test_restored_case4_next_tab_with_room(fake, capsys):
+    layout(fake, [("Jobs", [restored("wK:pXD", "a: b c")]), ("Jobs 2", ["live"])])
+    assert start() == 0
+    handle(capsys)
+    assert split_source(fake)[2] == "wK:pL1"
+    assert created(fake) is None
+
+
+def test_restored_case5_bare_pane_still_refused(fake, capsys):
+    layout(fake, [("Jobs", ["live", "bare"])])
+    assert start() != 0
+    assert "herdr pane list answered in a shape job-pane doesn't know" in capsys.readouterr().err
+    assert split_source(fake) is None and created(fake) is None
+
+
+def test_restored_case6_restored_counts_toward_four(fake, capsys):
+    layout(fake, [("Jobs", ["live", "live", "live", restored("wK:pXD", "a: b c")])])
+    assert start() == 0
+    handle(capsys)
+    assert split_source(fake) is None
+    assert created(fake) == "Jobs 2"
+
+
+def test_restored_live_pane_without_row_count_is_refused(fake, capsys):
+    layout(fake, [("Jobs", ["live", "live"])])
+    value = state(fake)
+    value["panes"][-1]["scroll"] = {}
+    seed(fake, value)
+    assert start() != 0
+    assert capsys.readouterr().err == (
+        "job-pane: herdr pane list answered in a shape job-pane doesn't know\n"
+    )
+    assert split_source(fake) is None and created(fake) is None
+
+
+def test_restored_live_pane_without_id_is_refused(fake, capsys):
+    layout(fake, [("Jobs", ["live", "live"])])
+    value = state(fake)
+    for pane in value["panes"]:
+        if pane["tab_id"] == "wK:t60":
+            del pane["pane_id"]
+    seed(fake, value)
+    assert start() != 0
+    assert capsys.readouterr().err == (
+        "job-pane: herdr pane list answered in a shape job-pane doesn't know\n"
+    )
+    assert split_source(fake) is None and created(fake) is None
