@@ -1,14 +1,13 @@
 # Architecture
 
-This repository holds the files that define the OpenRig teams, the code that lays those teams out
-on screen, and the tools that keep them running. OpenRig runs each team as a rig of Claude Code
-seats in tmux, and herdr is the terminal view that shows every seat. The design decisions
-behind it live in the vault, in the OpenRig team project note (decisions 5 to 18 and 21) and the
+This repository holds the files that define the OpenRig teams and the tools that keep them
+running. OpenRig runs each team as a rig of Claude Code seats in tmux, and herdr is the terminal view that shows every seat. The design decisions
+behind it live in the vault, in the OpenRig team project note (decisions 5 to 17, 21 and 23) and the
 Workflow upkeep project note (decision 80).
 
 ## The shape
 
-Three kinds of thing live here.
+Two kinds of thing live here.
 
 The **team files** are data. Each file in `rigs/` is an OpenRig RigSpec for one team: a program,
 a board's projects in no program, or the service owners. Its pods are one per project or domain,
@@ -16,9 +15,9 @@ plus a program manager's pod in a program's team, and each pod's seats carry the
 working folder, permission policy, denied tools and declared herdr name
 (`env: {AGENT_NAME: <name>}`). The folders in `agents/` define each kind of agent (Workflow engine
 decision 49, Work system decision 28): Operator, the program manager, the project manager and the
-service owner for seats, and the builder, reviewer, investigator and specialist for workers. For
-the OpenRig trial, the OpenRig team's pod also has a builder and a reviewer seat, which queued work
-starts and the build workflow in `workflows/build.yaml` routes to. Each folder holds the kind's agent spec, its role text and its own Claude settings file. A spec can hold
+service owner for seats, and the builder, reviewer, investigator and specialist for workers. The
+OpenRig team's pod also has a builder and a reviewer seat, which queued work starts and the build
+workflow in `workflows/build.yaml` routes to (Workflow engine decisions 51 and 52). Each folder holds the kind's agent spec, its role text and its own Claude settings file. A spec can hold
 several profiles, so the program manager has one per program and the service owner one per domain.
 OpenRig reads a team file when one of its seats is created, which happens at first use, one seat at a
 time (README, "Creating a seat at first use"); nothing in this repository runs them.
@@ -52,30 +51,6 @@ flowchart TB
   class rigs,agents,startup file
   class daemon,seats,herdr proc
   class db store
-```
-
-The **team-view step** is code, still to be built (OpenRig team decision 14). It makes each team's
-herdr space look the way the team files say it should: one workspace per team, the seats' tiles
-in tabs of at most four with readable names, and every agent tile named with its declared name.
-It reads the team files and herdr's current state, works out what is missing, and asks herdr and
-OpenRig to make the changes. It runs after every power-on and whenever a team's view is needed,
-and running it twice changes nothing the second time.
-
-The planned step has five parts, shown below: two readers, a pure planner, an executor, and the
-command that runs them (in the table under "The pieces").
-
-```mermaid
-flowchart TB
-  rigs["rigs/*.yaml"] -->|"read"| tr["team reader"]
-  hc["herdr CLI"] -->|"JSON snapshot"| hr["herdr reader"]
-  tr -->|"teams"| pl["planner, pure"]
-  hr -->|"snapshot"| pl
-  pl -->|"actions"| ex["executor"]
-  ex -->|"commands"| clis["herdr CLI and rig CLI"]
-  classDef file fill:#1f4e79,stroke:#9cc3e6,color:#ffffff
-  classDef proc fill:#385723,stroke:#a9d18e,color:#ffffff
-  class rigs,hc,clis file
-  class tr,hr,pl,ex proc
 ```
 
 The **operational tools** keep a running team safe. The first is the database backup (OpenRig
@@ -210,11 +185,6 @@ sequenceDiagram
 |---|---|---|---|---|---|
 | `rigs/*.yaml` | Define each team, its seats and each seat's herdr name | OpenRig RigSpec 0.2, checked with `rig spec validate` | `agents/` | `rig spec validate` names the bad field | hold secrets; name a seat outside herdr's rule `[a-z][a-z0-9_-]{0,31}` |
 | `agents/` | Define each kind of agent, its role text and its Claude settings file | OpenRig agent specs | OpenRig's shared agent spec | `rig up` refuses a missing or invalid spec | carry one project's details; those go in the team file's startup file |
-| Team reader (planned) | Turn the team files into a list of teams, each with its seats' sessions, labels and names | a function returning plain data | PyYAML | raises on a file that isn't valid YAML or lacks a field it needs | run a command, or read anything but `rigs/` |
-| herdr reader (planned) | Take a snapshot of herdr: workspaces, tabs, panes, agent names, and which seat each tile attaches to | a function returning plain data | the `herdr` CLI's JSON output | raises when herdr can't be reached or answers in a shape it doesn't know | change anything in herdr |
-| Planner (planned) | Compare the teams with the snapshot and list the actions that close the gap | a pure function, teams plus snapshot in, actions out | nothing | it can't fail at run time; a team it can't place is reported as an action that needs a person | call a command, read a file, or plan any change to a team's shared `jobs` tabs |
-| Executor (planned) | Carry out the actions in order and report each result | a function taking the actions | the `herdr` and `rig` CLIs | stops at the first failed action, reports it and exits nonzero | close a pane, or carry out an action the planner didn't list |
-| Command (planned) | Run the step for every team or one team, with a dry run that prints the plan | `team-view [--team <rig>] [--dry-run]` | all of the above | exit 0 when done or nothing to do, 1 when an action failed, 2 on bad input | prompt for input |
 | `tools/openrig_backup.py` | Copy OpenRig's database, check the copy, compress it, keep it for 48 hours, and remove older copies after a good one | `openrig_backup.py [--db PATH] [--dest DIR] [--keep-hours N]`, run by `/usr/bin/python3` | Python's standard library only (`sqlite3`, `lzma`) | exit 1 with one line on standard error when the database can't be read or the copy fails its check, after deleting its own unfinished files; nothing is pruned after a failure; exit 2 on bad arguments | write to the live database, open it any way but read-only, or delete a file in the copies folder whose name isn't one of its own copies or unfinished files |
 | `systemd/openrig-backup.service`, `.timer` | Run the backup hourly on the host, catching up on a missed hour | systemd user units, installed as copies under `~/.config/systemd/user/` | systemd's user manager, `/usr/bin/python3` | a failed run shows as a failed unit in `systemctl --user status` | run anything but the installed copy of the script |
 | `tools/rigs_up.py` | Bring every OpenRig team back after a reboot, then open herdr unless it is already running | `rigs-up [--wait-seconds N] [--poll-seconds N]`, installed as a copy at `~/.local/bin/rigs-up` and run by `/usr/bin/python3` on the host or in dev | the `rig`, `herdr` and `distrobox` CLIs; Python's standard library | exit 1 with one line naming the step when the daemon doesn't answer or seats aren't up in time, before herdr starts, or when herdr can't be started; exit 2 on bad arguments | leave a seat OpenRig records as stopped on purpose running, attach another client to a running herdr, answer `rig up`'s fresh-session question, hold its own list of teams or seats, or change the team files |
@@ -252,3 +222,4 @@ without herdr or OpenRig running, and so its mutants can be killed by ordinary t
 - **Tests run as `python -m pytest` from the repository root.** No `pythonpath` setting and no
   `sys.path` edits in a conftest, because mutmut swaps in its own copy of `tools/` and either one
   makes every mutant look untested.
+
