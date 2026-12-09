@@ -3,8 +3,8 @@
 This repository holds the files that define the OpenRig teams, the code that lays those teams out
 on screen, and the tools that keep them running. OpenRig runs each team as a rig of Claude Code
 seats in tmux, and herdr is the terminal view that shows every seat. The design decisions
-behind it live in the vault, in the OpenRig team project note (decisions 5 to 15) and the Workflow
-upkeep project note (decision 80).
+behind it live in the vault, in the OpenRig team project note (decisions 5 to 18 and 21) and the
+Workflow upkeep project note (decision 80).
 
 ## The shape
 
