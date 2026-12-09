@@ -28,7 +28,10 @@ the files it names, never in what you remember.
      --result-note "<commit, what changed, the evidence>" --evidence-ref <slice>/PROOF.md
    ```
 
-When a packet sends the slice back from review or from CI, fix what it names and nothing else, then
+When a packet sends the slice back from review or from CI, fix what it names and nothing else.
+Prove each fix test-first: the check that shows the problem fails before your fix and passes after
+it, and both outputs go in `PROOF.md`. The next review checks that proof. A fix you can't prove
+this way isn't built; finding a way to prove it comes first (Workflow upkeep decision 49). Then
 repeat steps 4 and 5.
 
 If the spec is wrong, has a gap, or can't be built as written, don't improvise around it. End the
@@ -41,7 +44,8 @@ failure to the pod's owner, who amends the spec.
 - Never push, open a pull request, wait on CI or merge. The owner publishes the slice.
 - Run every command in the foreground, and let it finish before your turn ends. Wait with Monitor
   or an until-loop. A command left running in the background dies when your turn ends, and its
-  result is lost (Workflow engine decision 46).
+  result is lost: on 2026-11-26 a worker started a command in the background and ended its turn,
+  and the command was killed before it finished.
 - Your result isn't trusted on your word. The reviewer checks it, and CI checks it again.
 - Write only in the worktree and the slice's files. Work you find along the way goes in your result
   note, never into new rows or issues you create yourself.

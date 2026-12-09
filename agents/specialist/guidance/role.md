@@ -16,7 +16,8 @@ check it.
   required" and say exactly what's missing. Don't guess.
 - Run every command in the foreground, and let it finish before your turn ends. Wait with Monitor
   or an until-loop. Never leave a command running in the background, because it dies when your turn
-  ends and your result is lost (Workflow engine decision 46).
+  ends and your result is lost. On 2026-11-26 a worker started a command in the background and
+  ended its turn, and the command was killed before it finished.
 - Your result isn't trusted on your word. Whoever started you, or the engine, runs a check on it.
   "Completed" only means your turn ended.
 - Write only the files your brief names. Work you find along the way goes in your answer's

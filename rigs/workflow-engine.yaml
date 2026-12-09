@@ -26,10 +26,10 @@ permission_policy: builtin:auto
 # Every Claude seat denies the Agent and Workflow tools (decided 2026-11-25), so research and review
 # run as labelled jobs in panes and never as hidden agents. Each manager and service owner seat also
 # denies Edit on code under ~/Documents (.py, .sh, .js, .ts, .go, .rs), on GitHub workflow files and
-# on ~/.claude/hooks, because Codex writes code. Operator instead denies Edit on the vault's
-# project, buildlog, agent, post, reference and manual folders and on ~/Documents/worktrees. Edit
-# rules cover every built-in file tool and the Bash file commands Claude Code recognises; paths are
-# ~/-anchored, because a /path rule resolves against the settings file's folder.
+# on ~/.claude/hooks, because a builder seat writes code. Operator instead denies Edit on the
+# vault's project, buildlog, agent, post, reference and manual folders and on ~/Documents/worktrees.
+# Edit rules cover every built-in file tool and the Bash file commands Claude Code recognises;
+# paths are ~/-anchored, because a /path rule resolves against the settings file's folder.
 # Every Claude seat also denies edits to the files that set its own permissions and guidance, and
 # the command that records seat rules (decided 2026-11-25). One seat keeps each:
 # - ~/.claude/settings.json and settings.local.json: the token baseline seat.
@@ -264,8 +264,9 @@ pods:
       # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to
       # (Workflow engine decisions 51 and 52). Both start when queued work arrives for them (cold_start) instead
       # of staying up between slices. Model and effort follow Token baseline decision 13: builds
-      # and reviews run on Sonnet 5.5 at medium. The builder runs on Claude until Codex has
-      # usage again, then moves with `rig seat set-runtime`.
+      # and reviews run on Sonnet 5.5 at medium. The builder runs on Codex while Codex has usage
+      # and on Claude otherwise. The pod's owner moves it with `rig seat set-runtime` and notes
+      # each switch on the row (Workflow engine decisions 50 and 51, Token baseline 12 rule 4).
       # The builder writes code, so its deny list leaves out the code Edit rules every manager
       # seat carries. It keeps the rules that protect the seat's own permissions and guidance.
       # The reviewer changes nothing, so it denies every file tool.

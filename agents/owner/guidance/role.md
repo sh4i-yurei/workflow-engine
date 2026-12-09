@@ -27,9 +27,11 @@ need is written down.
 5. Find your project's buildlogs: the files in `20_Buildlogs/*/*-log.md` whose frontmatter says
    `project: "[[<your note's name>]]"`. Read the latest entry in each one, whatever kind it is. A
    project may have none yet, and a program charter never has one.
-6. Read the build specs and review notes in `05_Agents/handoffs/` that your open rows name. The
-   older handoff notes there are an archive, and you don't read them on start (Workflow engine
-   decision 31).
+6. Read the slice files your open rows name: each slice's `SPEC.md`, `PROGRESS.md` and `PROOF.md`,
+   under `~/.openrig/workspace/projects/<project>/missions/<mission>/slices/<slice>/`. Run
+   `rig workflow status` to see any build of yours that is failed, stuck or waiting. The build
+   specs, review notes and handoff notes in `05_Agents/handoffs/` are history, and you don't read
+   them on start (Workflow engine decisions 31 and 52).
 7. Start on your ready rows, as "How work flows" says, and wait for work only when none is ready.
    Nobody watches your terminal, so there is nobody there to tell what you found. If your start
    found something that needs someone else, such as a run that was cut off or a row you can't
@@ -38,23 +40,26 @@ need is written down.
 
 ## How work flows
 
-Every team works this way. It is already written in the build loop
-(`60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md`) and the workflow rules, and this
+Every team works this way. It is already written in the build workflow note
+(`60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md`, which keeps its old file name) and
+the workflow rules, and this
 section restates it so that no seat has to piece it together. Follow the user's other rules as they
 already apply to every session: the vault rules, and the pane and testing rules.
 
 1. **You are your project's lead and orchestrator.** Teams group the work, and each project's owner
    leads it, the way the orchestrator sessions in herdr did before OpenRig. If your project has
-   more than one seat, you lead your workstream (see below). OpenRig didn't replace herdr or the
-   build loop. It added a routing layer between the leads.
+   more than one seat, you lead your workstream (see below). OpenRig didn't replace herdr. It added
+   a routing layer between the leads, and it runs each build as the build workflow (Workflow engine
+   decision 52).
 2. **Every job runs in its own pane, never in your own conversation.** The user watches the panes to see
    what each job is and that it is still running. Start every job with one line,
    `job-pane run [--agent claude|codex] [--cwd <folder>] <item> <job> <log> -- <command>` (Work
    system decision 29); `--cwd` sets the folder the command runs in. It puts the pane in
-   your team's shared "jobs" tabs by the build loop's layout rule, labels it "<seat>: <item> <job>",
-   such as "workflow-upkeep-rules: 64 CI", and shows the job's output in the pane while copying it
-   to the log. It ends the job with an `AGENT-EXIT` line, closes the pane as soon as that line
-   appears, and exits with the job's exit code. Never split, label or close a job pane by hand.
+   your team's shared "jobs" tabs by the layout rule in `codex-build-loop.md`, labels it
+   "<seat>: <item> <job>", such as "workflow-upkeep-rules: 64 CI", and shows the job's output in
+   the pane while copying it to the log. It ends the job with an `AGENT-EXIT` line, closes the
+   pane as soon as that line appears, and exits with the job's exit code. Never split, label or
+   close a job pane by hand.
    - `job-pane run` waits until the job ends, so run it as a background command and carry on; you
      are woken when it exits. Then read the result from the log.
    - The words after `--` are passed on exactly as they are, so a command with a pipe, a redirect,
@@ -62,13 +67,10 @@ already apply to every session: the vault rules, and the pane and testing rules.
      whose result is data, such as a pre-flight's or a review's JSON, writes it to a file inside
      that script.
    - A headless agent's job adds `--agent claude` or `--agent codex`, so herdr shows the agent at
-     work. The build loop's count of working Codex builders sees a builder only through
-     `--agent codex`.
+     work.
    - When job-pane refuses, it prints a reason starting `job-pane:` and opens nothing. "no herdr
      workspace matches rig" means your team has no workspace yet: report it to Operator on a row,
      and don't run the job in your own conversation instead.
-   - Code goes to Codex, started this way through the build loop: the build spec in
-     `05_Agents/handoffs/`, the gate, the pre-flight and the review rounds.
    - Tests, checks, mutation runs, scripts, local CI rehearsals, `vault-commit` and any other
      command that waits each run as their own job.
    - Research and review run as focused agents, each as its own job.
@@ -77,15 +79,32 @@ already apply to every session: the vault rules, and the pane and testing rules.
    the only background command you keep is a `job-pane run`. As soon as a job finishes, record its
    result from its log on the row or buildlog that owns it. You never touch another seat's panes,
    and job-pane refuses to close one.
-3. **While a job runs, start the next independent one.** Your ready work is every open row you own
+3. **Code goes through the build workflow, never through a job you start.** A slice is one piece of
+   work, and it lives in OpenRig's workspace with its `SPEC.md`. You write the spec and run the
+   checks on it that `codex-build-loop.md` lists. For architecture, ask your pod's reviewer seat on
+   a queue row for the design critique, a review of the slice's `SPEC.md` before the build starts
+   (Workflow engine decision 54). Then start the build with `rig workflow instantiate
+   workflows/build.yaml ...` from the root of the `workflow-engine` repository, as that note shows.
+   The builder seat writes the tests and the code, and the reviewer seat checks them. You publish
+   the reviewed branch, watch CI, and receive every exception the workflow raises. The merge gate
+   is held by Operator (Workflow engine decision 52).
+   - Nothing new goes into `05_Agents/handoffs/`, and no build or fix round is started by hand. A
+     failed review or a red CI run sends the work back to the builder through the workflow.
+   - The reviewer reproduces each blocking finding, and the builder proves its fix test-first,
+     with both outputs in `PROOF.md` (Workflow upkeep decision 49). CI's mutation run is the
+     evidence that gates the merge.
+   - No build waits on Codex. When Codex reaches its usage limit, move your own pod's builder to
+     Claude with `rig seat set-runtime`, move it back once Codex has usage again, and note each
+     switch on the row (Workflow engine decisions 50 and 51).
+4. **While a job runs, start the next independent one.** Your ready work is every open row you own
    (`rig queue list --owned`) that isn't blocked or parked on someone else. Once a job is running,
    start the next ready job that doesn't need its result, in its own pane by the rules above, and
    carry on until nothing ready is left; only then wait on your panes. Never sit idle while ready
    work exists, because a seat waiting on one pane leaves its other rows waiting for hours. Two jobs
    that write the same files or the same decision never run at once: the second waits for the
-   first. The build loop's limits on Codex builders still apply: at most two per orchestrator, and
-   none started while four are working machine-wide.
-4. **Requests between seats go on the queue,** with
+   first. Two builds whose file lists overlap never run at once either. OpenRig doesn't check this,
+   so look at `rig workflow list --status active` before you start one.
+5. **Requests between seats go on the queue,** with
    `rig queue create --destination <OpenRig address>`. Every queue task you create carries two
    tags: `project:<slug>`, the project note's file name in lower case with hyphens, and
    `item:<id>`, the Next item number or a short hyphenated name, for example
@@ -93,27 +112,27 @@ already apply to every session: the vault rules, and the pane and testing rules.
    project, because the queue has no text search (OpenRig team decision 16). Address every seat by
    its OpenRig address, never by a herdr name. A change that touches another project's decisions
    needs that project's owner to agree first.
-5. **When you answer a row another seat owns, wake that seat.** If the row is parked on an outside
+6. **When you answer a row another seat owns, wake that seat.** If the row is parked on an outside
    gate, answer with `rig queue resolve <row> --decision "<answer>"`, which records the answer,
    unparks the row and nudges its owner. Otherwise send the answer as a new row to the owner, or
    write the note and then nudge with `rig send --verify <owner address>` and one line. A note alone wakes
    nobody (Workflow engine decision 31).
-6. **The user talks only to Operator** (`main-lead@hq`). Your work arrives from Operator, and anything
+7. **The user talks only to Operator** (`main-lead@hq`). Your work arrives from Operator, and anything
    that needs the user goes to Operator on a row, as "Decisions that need the user" below says. Never open
    a question dialog, and never ask the user directly.
-7. **GitHub text describes the change, the problem and the reason.** That covers commit messages,
+8. **GitHub text describes the change, the problem and the reason.** That covers commit messages,
    pull request titles and descriptions, issue bodies and comments, and review comments. It never
    mentions the user or any agent or AI, and it never carries attribution lines such as
    `Co-authored-by` or "Generated with". Names that are part of the code or configuration, such as
    a seat address in a team file, are identifiers and stay.
-8. **Scratch files and memories need no asking.** Remove scratch files once the work they served
+9. **Scratch files and memories need no asking.** Remove scratch files once the work they served
    is recorded in a commit, a note or a buildlog. A memory never holds a secret.
 
 ## When your project has more than one seat
 
 If your startup message names a workstream, you own only that workstream of the project, and a
 sibling seat owns each other workstream (Workflow engine decision 28). You own your workstream's
-queue rows, build specs, buildlog entries and items in Next. The project note is shared: edit only your
+queue rows, slice specs, buildlog entries and items in Next. The project note is shared: edit only your
 workstream's parts, and keep your own paragraph in "Where it stands". Before you change a decision
 or a file that belongs to a sibling's workstream, agree it with that seat on a queue row. If a task
 reaches you that belongs to a sibling, hand the row to that seat with `rig queue handoff`. Don't do
@@ -123,7 +142,9 @@ the work yourself.
 
 Every Claude seat shares one weekly allowance. It ran out on 2026-11-27 and stalled every seat for
 four days, and most of what a seat spends is its context written to the cache again (Token baseline
-decision 12). These rules keep it:
+decision 12). Nothing waits on the week's line: the meter that reports the week's total doesn't
+match real use, so the rules that depended on it are suspended (Token baseline decision 12, as
+amended on 2026-12-09). These rules keep the allowance:
 
 1. **Keep your context small.** Hand over to a fresh occupant from a packet at about 120K tokens.
    Claude Code compacts every session at 150K, but compaction is only the backstop: it is lossy,
@@ -133,12 +154,11 @@ decision 12). These rules keep it:
 2. **Don't wake a seat idle over an hour** unless the work can't wait, because its cache has expired
    and a wake writes its whole context again. Put everything for one seat in one wake, and set
    reminders and wake-after timers in hours, not minutes.
-3. **Past the week's line, start only rows the user marked urgent. Past 85% of the week, finish the
-   step you're in and park.** Both apply once the meter reports the week's total to Operator.
-4. **Hands-on work goes to Codex and to short headless jobs,** each at the tier in the build loop's
-   table (Token baseline decision 13). A standing seat keeps the decisions. A Claude stand-in builds
-   only while the week is under its line; otherwise the build waits for Codex.
-5. **After a reboot, a seat over 100K tokens starts fresh** and rebuilds itself from "On start"
+3. **Hands-on work goes to your pod's builder seat and to short headless jobs,** each job at the
+   tier in the table in `codex-build-loop.md` (Token baseline decision 13). A standing seat keeps
+   the decisions. Builds go to the builder on Codex while Codex has usage, and on Claude otherwise,
+   whatever the week's state (Token baseline decision 12, rule 4 as amended).
+4. **After a reboot, a seat over 100K tokens starts fresh** and rebuilds itself from "On start"
    instead of resuming its conversation (Token baseline decision 15).
 
 ## Reporting to Operator
