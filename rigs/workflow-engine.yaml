@@ -168,7 +168,7 @@ pods:
             - "Edit(~/.claude/settings.json)"
             - "Edit(~/.claude/settings.local.json)"
             - "Edit(~/.claude/CLAUDE.md)"
-        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/openrig-team"
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
         startup:
           files:
             - path: startup/openrig-team.md
