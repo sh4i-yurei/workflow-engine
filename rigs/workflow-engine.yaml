@@ -396,9 +396,10 @@ pods:
             - "Edit(~/.openrig/*.json)"
             - "Edit(~/.openrig/workspace/**/.claude/**)"
             - "Edit(~/Documents/workflow-engine/.claude/**)"
+            - "Edit(~/Documents/claude-config/.claude/**)"
             - "Edit(~/.claude/CLAUDE.md)"
             - "Bash(rig seat set-permissions *)"
-        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/token-baseline-and-quick-wins"
+        cwd: "/var/home/sh4i_yurei/Documents/claude-config"
         startup:
           files:
             - path: startup/token-baseline-and-quick-wins.md
