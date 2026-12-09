@@ -174,8 +174,8 @@ pods:
             - path: startup/openrig-team.md
               delivery_hint: send_text
               required: true
-      # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to,
-      # for the OpenRig trial. Both start when queued work arrives for them (cold_start) instead
+      # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to
+      # (Workflow engine decisions 51 and 52). Both start when queued work arrives for them (cold_start) instead
       # of staying up between slices. Model and effort follow Token baseline decision 13: builds
       # and reviews run on Sonnet 5.5 at medium. The builder runs on Claude until Codex has
       # usage again, then moves with `rig seat set-runtime`.
