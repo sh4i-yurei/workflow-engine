@@ -1,15 +1,14 @@
 # Architecture
 
 This repository holds the files that define the OpenRig teams, the code that lays those teams out
-on screen, the tools that keep them running, and the relay that carries the workflow engine's
-agent steps into OpenRig's queue. OpenRig runs each team as a rig of Claude Code seats in tmux, and
-herdr is the terminal view that shows every seat. The design decisions behind it live in the vault,
-in the OpenRig team project note (decisions 5 to 21) and the Workflow upkeep project note (decision
-80).
+on screen, and the tools that keep them running. OpenRig runs each team as a rig of Claude Code
+seats in tmux, and herdr is the terminal view that shows every seat. The design decisions
+behind it live in the vault, in the OpenRig team project note (decisions 5 to 15) and the Workflow
+upkeep project note (decision 80).
 
 ## The shape
 
-Four kinds of thing live here.
+Three kinds of thing live here.
 
 The **team files** are data. Each file in `rigs/` is an OpenRig RigSpec for one team: a program,
 a board's projects in no program, or the service owners. Its pods are one per project or domain,
@@ -169,63 +168,6 @@ and `run` does all three and exits with the job's code. For the engine, `--seat`
 seat and `--expect-sha256` refuses a script whose private copy doesn't match its hash, before any
 pane opens. Seats and the engine run the installed copy, so they all take the same lock.
 
-The **relay** is code, still to be built (OpenRig team decision 19). The workflow engine keeps the
-record of every job in its own PostgreSQL database, and OpenRig's queue is how a seat hears about
-work. The relay joins the two. When the engine sends an agent a step, it writes an outbox entry in
-the same transaction, and the relay turns that entry into exactly one OpenRig row. When the seat
-closes the row, the relay reads the answer from it and hands the engine a receipt. It only
-translates in both directions. The engine creates every job and decides what happens next, and the
-relay decides nothing.
-
-It is the one piece here written in TypeScript (OpenRig team decision 18). It runs as a long-lived
-program on the laptop, inside the `dev` container, because the `rig` command and OpenRig's daemon
-live there. A systemd user unit on the host starts it through `distrobox enter dev -- node ...` at
-login and restarts it on failure, so nothing has to be typed after a power loss. Its database
-password reaches it as a systemd encrypted credential bound to the laptop's host key and TPM, so it
-starts while the password vault is still locked. It connects as the engine's narrow `engine_inbox`
-login, which can read the outbox, update the relay's own four fields on an entry, and add rows to
-the engine's inbox, and nothing else.
-
-This diagram follows one outbox entry from the engine to a seat and the receipt back.
-
-```mermaid
-flowchart TB
-  pg[("Engine's PostgreSQL<br/>engine.outbox and engine.inbox")]
-  subgraph laptop["Laptop"]
-    direction TB
-    unit["systemd user unit<br/>on the host"]
-    subgraph dev["dev container"]
-      direction TB
-      relay["Relay<br/>TypeScript on Node 22"]
-      buffer[("Buffer<br/>SQLite file on disk")]
-      rig["rig CLI and<br/>OpenRig daemon"]
-      seat["Owner seat"]
-    end
-  end
-  unit -->|"starts it through distrobox,<br/>password as an encrypted credential"| relay
-  pg -->|"LISTEN engine_outbox,<br/>then oldest entry first"| relay
-  relay <-->|"rig queue create --id,<br/>later rig queue show --full"| rig
-  rig <-->|"row and nudge out,<br/>closed row with its answer back"| seat
-  relay -->|"receipt, synced write"| buffer
-  buffer -->|"insert into engine.inbox,<br/>ON CONFLICT DO NOTHING"| pg
-  classDef proc fill:#385723,stroke:#a9d18e,color:#ffffff
-  classDef store fill:#7f4f00,stroke:#ffd966,color:#ffffff
-  classDef ext fill:#1f4e79,stroke:#9cc3e6,color:#ffffff
-  class unit,relay,rig proc
-  class pg,buffer store
-  class seat ext
-```
-
-The relay hears of a new entry at once through PostgreSQL's `LISTEN`, with a pass once a minute as
-the backup for a missed notification. It takes entries oldest first with `FOR UPDATE SKIP LOCKED`,
-so not even a second copy could deliver one twice. The row's id is the entry's own generated
-`qitem-engine-<entry id>`, so a resend after a crash reuses the same id, and OpenRig returns the
-stored row instead of making a second one. Everything it sends the engine goes first into a small
-SQLite buffer on the laptop's disk, because the laptop loses power when its lid shuts, and the
-buffer is how a receipt survives that. The delivery step sits behind one interface with two
-operations, deliver an entry and read its outcome, so another channel can replace OpenRig's queue
-without changing the rest.
-
 ## How work moves between seats
 
 The user talks to one seat, Operator, `main-lead@hq`. Each active project has a project manager,
@@ -277,8 +219,6 @@ sequenceDiagram
 | `systemd/openrig-backup.service`, `.timer` | Run the backup hourly on the host, catching up on a missed hour | systemd user units, installed as copies under `~/.config/systemd/user/` | systemd's user manager, `/usr/bin/python3` | a failed run shows as a failed unit in `systemctl --user status` | run anything but the installed copy of the script |
 | `tools/rigs_up.py` | Bring every OpenRig team back after a reboot, then open herdr unless it is already running | `rigs-up [--wait-seconds N] [--poll-seconds N]`, installed as a copy at `~/.local/bin/rigs-up` and run by `/usr/bin/python3` on the host or in dev | the `rig`, `herdr` and `distrobox` CLIs; Python's standard library | exit 1 with one line naming the step when the daemon doesn't answer or seats aren't up in time, before herdr starts, or when herdr can't be started; exit 2 on bad arguments | leave a seat OpenRig records as stopped on purpose running, attach another client to a running herdr, answer `rig up`'s fresh-session question, hold its own list of teams or seats, or change the team files |
 | `tools/job_pane.py` | Open a labelled job pane in the team's jobs tabs, run one command in it with an end line, wait on it, and close it | `job-pane start\|run [--agent claude\|codex] [--cwd DIR] [--seat NAME@RIG] [--expect-sha256 HEX] ITEM JOB LOG -- COMMAND...`, `job-pane wait [--timeout-seconds N] HANDLE`, `job-pane close [--seat NAME@RIG] HANDLE`, installed as a copy at `~/.local/bin/job-pane` | the `herdr` CLI; Python's standard library | exit 1 with one line when herdr fails, closing any pane it opened; exit 2 on bad input or a refusal; exit 3 when a script's hash doesn't match | create a workspace, close another seat's pane, type a command before the shell prompt, or stop a job when a wait times out |
-| `package.json`, `package-lock.json`, `tsconfig.json`, `stryker.config.json` | Pin the relay's toolchain: Node 22, TypeScript 6, Stryker, and every package at an exact version | npm's lockfile, `tsc --noEmit`, `node --test`, Stryker's tap runner | npm | `npm ci` refuses a lockfile that disagrees with `package.json`; `tsc` names the file and line of a type error | sit anywhere but the repository root, because the shared `javascript.yml` runs every step from there |
-| `relay/` (planned) | Deliver each engine outbox entry as one OpenRig row, read the closed row's answer, and hand the engine a receipt through its inbox | a long-running program, `relay/src/` with its tests in `relay/test/`, started by a systemd user unit through `distrobox enter dev -- node ...` | Node 22 in `dev`; the `rig` CLI; the engine's PostgreSQL as `engine_inbox`; the engine's packet schemas pinned by commit | refuses to start against a schema version it wasn't built for; a failed create or read leaves the entry as it was and retries with the same id; an entry refused five times moves aside and Operator is told | write anywhere in the engine but its four outbox fields and the inbox, decide anything about a job, create a row without the entry's generated id, or use OpenRig's unpublished HTTP write routes |
 | `autostart/rigs-up.desktop` | Run rigs-up at login in a Ghostty window | a desktop autostart entry, installed as a copy in `~/.config/autostart/` | the desktop's autostart, Ghostty (`-e`), `~/.local/bin/rigs-up` | if rigs-up fails, its window shows the failing step; if the entry is missing, nothing starts and `rigs-up` can be typed by hand | run anything but the installed `rigs-up` |
 
 The planner is pure so that every rule about what a team's space should look like can be tested
@@ -307,14 +247,8 @@ without herdr or OpenRig running, and so its mutants can be killed by ordinary t
   herdr-name hook would rename every seat after its workspace.
 - **Pinned tools.** Every dependency and CI action is pinned to an exact version or commit.
 - **Operational tools use only the host's standard library.** The host has no Node, no Go and no
-  extra Python packages, and a backup must run when other things are broken, so a tool in `tools/`
-  imports nothing outside Python's standard library. The relay is the one exception. It is
-  TypeScript, and it runs on Node inside `dev`, never on the host; only its systemd unit lives on
-  the host.
-- **Python tests run as `python -m pytest` from the repository root.** No `pythonpath` setting and
-  no `sys.path` edits in a conftest, because mutmut swaps in its own copy of `tools/` and either one
+  extra Python packages, and a backup must run when other things are broken, so a tool here
+  imports nothing outside Python's standard library.
+- **Tests run as `python -m pytest` from the repository root.** No `pythonpath` setting and no
+  `sys.path` edits in a conftest, because mutmut swaps in its own copy of `tools/` and either one
   makes every mutant look untested.
-- **TypeScript tests run as `node --test` from the repository root.** The relay's package files sit
-  at the root beside the Python, because the shared `javascript.yml` takes no working folder. Its
-  `tsconfig.json` includes only `relay/`, so the TypeScript checks and the coverage report never
-  look at the Python, and pytest never looks at `relay/`.

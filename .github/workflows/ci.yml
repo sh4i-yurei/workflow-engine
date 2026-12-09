@@ -11,11 +11,3 @@ jobs:
       caller_job: python
       coverage_floor: 100
       install_command: python -m pip install pytest==9.1.1 pytest-cov==7.1.0
-  javascript:
-    uses: sh4i-yurei/ci-workflows/.github/workflows/javascript.yml@62bb69bb8baf1ea9d266e6a4160e1c382031483e
-    with:
-      caller_workflow: .github/workflows/ci.yml
-      caller_job: javascript
-      coverage_floor: 100
-      install_command: npm ci
-      mutation_sources: '["relay/src"]'
