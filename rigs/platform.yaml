@@ -89,7 +89,9 @@ pods:
       # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to
       # (Workflow engine decisions 51 and 52). They copy the OpenRig team pod's pair in
       # workflow-engine.yaml, which explains the model, the cold start and the deny lists. They
-      # share the owner's working folder, because each build runs in the worktree its packet names.
+      # work in ~/Documents/workflow-engine like that pair, because the owner's workspace folder isn't
+      # a git repository and the idle reaper's clean-checkout check fails there. Each build still
+      # runs in the worktree its packet names.
       - id: builder
         agent_ref: "local:../agents/builder"
         runtime: claude-code
@@ -122,7 +124,17 @@ pods:
             - "Edit(~/Documents/workflow-engine/.claude/**)"
             - "Edit(~/.claude/CLAUDE.md)"
             - "Bash(rig seat set-permissions *)"
-        cwd: "/var/home/sh4i_yurei/.openrig/workspace/platform/ansible-configuration-management"
+            - "Bash(git push)"
+            - "Bash(git push *)"
+            - "Bash(gh *)"
+            - "Bash(vault-run *)"
+            - "Bash(vault-commit *)"
+            - "Read(~/Documents/lockbox/**)"
+            - WebSearch
+            - WebFetch
+            - "Edit(~/Documents/Second_Brain/**)"
+            - "Edit(~/Documents/lockbox/**)"
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
         runtime: claude-code
@@ -149,7 +161,18 @@ pods:
             - Write
             - NotebookEdit
             - "Bash(rig seat set-permissions *)"
-        cwd: "/var/home/sh4i_yurei/.openrig/workspace/platform/ansible-configuration-management"
+            - "Bash(git push)"
+            - "Bash(git push *)"
+            - "Bash(gh *)"
+            - "Bash(vault-run *)"
+            - "Bash(vault-commit *)"
+            - "Read(~/Documents/lockbox/**)"
+            - WebSearch
+            - WebFetch
+            - "Bash(git commit *)"
+            - "Bash(tee *)"
+            - "Bash(sed -i *)"
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
   - id: infrastructure-as-code
     label: Infrastructure as code
     members:
@@ -199,7 +222,9 @@ pods:
       # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to
       # (Workflow engine decisions 51 and 52). They copy the OpenRig team pod's pair in
       # workflow-engine.yaml, which explains the model, the cold start and the deny lists. They
-      # share the owner's working folder, because each build runs in the worktree its packet names.
+      # work in ~/Documents/workflow-engine like that pair, because the owner's workspace folder isn't
+      # a git repository and the idle reaper's clean-checkout check fails there. Each build still
+      # runs in the worktree its packet names.
       - id: builder
         agent_ref: "local:../agents/builder"
         runtime: claude-code
@@ -232,7 +257,17 @@ pods:
             - "Edit(~/Documents/workflow-engine/.claude/**)"
             - "Edit(~/.claude/CLAUDE.md)"
             - "Bash(rig seat set-permissions *)"
-        cwd: "/var/home/sh4i_yurei/.openrig/workspace/platform/infrastructure-as-code"
+            - "Bash(git push)"
+            - "Bash(git push *)"
+            - "Bash(gh *)"
+            - "Bash(vault-run *)"
+            - "Bash(vault-commit *)"
+            - "Read(~/Documents/lockbox/**)"
+            - WebSearch
+            - WebFetch
+            - "Edit(~/Documents/Second_Brain/**)"
+            - "Edit(~/Documents/lockbox/**)"
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
         runtime: claude-code
@@ -259,7 +294,18 @@ pods:
             - Write
             - NotebookEdit
             - "Bash(rig seat set-permissions *)"
-        cwd: "/var/home/sh4i_yurei/.openrig/workspace/platform/infrastructure-as-code"
+            - "Bash(git push)"
+            - "Bash(git push *)"
+            - "Bash(gh *)"
+            - "Bash(vault-run *)"
+            - "Bash(vault-commit *)"
+            - "Read(~/Documents/lockbox/**)"
+            - WebSearch
+            - WebFetch
+            - "Bash(git commit *)"
+            - "Bash(tee *)"
+            - "Bash(sed -i *)"
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
   - id: staging-environment
     label: Staging environment
     members:
