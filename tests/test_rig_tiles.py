@@ -1078,9 +1078,24 @@ def test_main_reports_daemon_failure_without_mutation(monkeypatch, capsys):
     fake = FakeAdapter()
     fake.fail_daemon = True
     monkeypatch.setattr(rig_tiles, "_inside_dev", lambda: True)
+    monkeypatch.setattr(
+        rig_tiles,
+        "watch",
+        lambda *_: pytest.fail("reconcile started watch"),
+    )
     assert rig_tiles.main(["reconcile"], adapter=fake) == 1
     assert capsys.readouterr().err.startswith("rig-tiles: 127.0.0.1:7433 refused")
     assert fake.mutations == []
+
+
+def test_main_status_does_not_start_watch(monkeypatch, capsys):
+    monkeypatch.setattr(
+        rig_tiles,
+        "watch",
+        lambda *_: pytest.fail("status started watch"),
+    )
+    assert rig_tiles.main(["status"], adapter=FakeAdapter()) == 0
+    assert isinstance(json.loads(capsys.readouterr().out), list)
 
 
 def test_script_help_exits_successfully(monkeypatch, capsys):

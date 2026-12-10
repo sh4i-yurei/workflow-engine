@@ -160,3 +160,87 @@
     The mutant rewords the message of a rejected --timeout-seconds ("MUST BE A WHOLE NUMBER OF 1 OR MORE").
     The message is not part of job-pane's interface: a behaviour test sees the
     same exit code 2 and the same refusal, so none can tell the wording apart.
+- mutant: tools.rig_tiles.x__slug__mutmut_21
+  reason: >-
+    The label is lower-cased before strip runs, so it contains no uppercase X.
+    Adding X to the stripped characters removes the same hyphens.
+- mutant: tools.rig_tiles.x_desired_state__mutmut_175
+  reason: >-
+    rsplit with no maxsplit and maxsplit 1 return the same final segment after
+    the last dot.
+- mutant: tools.rig_tiles.x_desired_state__mutmut_181
+  reason: >-
+    rsplit with maxsplit 2 and maxsplit 1 return the same final segment after
+    the last dot.
+- mutant: tools.rig_tiles.x_desired_state__mutmut_184
+  reason: >-
+    Known roles have ranks 0 through 3. Unknown roles remain after them
+    whether their fallback rank is 4 or 5, and logicalId still breaks ties.
+- mutant: tools.rig_tiles.x_desired_state__mutmut_214
+  reason: >-
+    rsplit with no maxsplit and maxsplit 1 return the same role after the last
+    dot.
+- mutant: tools.rig_tiles.x_desired_state__mutmut_220
+  reason: >-
+    rsplit with maxsplit 2 and maxsplit 1 return the same role after the last
+    dot.
+- mutant: tools.rig_tiles.x__attached__mutmut_11
+  reason: >-
+    When a process has no args, None is not a list, just as the original empty
+    list has no rig attach command. Both ignore the process.
+- mutant: tools.rig_tiles.x__attached__mutmut_13
+  reason: >-
+    Omitting the get default yields None for a process without args. None is
+    not a list, so the same process is ignored.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_4
+  reason: >-
+    The replacement leaves retries as None only when it was None. plan then
+    converts None to an empty retry table, the same state as the original.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_27
+  reason: >-
+    The filter first calls _label with source pane on this object. A malformed
+    label raises there; a valid label never uses this later source argument.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_30
+  reason: >-
+    The filter first calls _label with source pane on this object. A malformed
+    label raises there; a valid label never uses this later source argument.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_31
+  reason: >-
+    The filter first calls _label with source pane on this object. A malformed
+    label raises there; a valid label never uses this later source argument.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_42
+  reason: >-
+    Extra references for non-seat panes are never read. Planned splits refer
+    only to the first missing seat pane created earlier in the same pass.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_130
+  reason: >-
+    A planned split has tab_label and no tab_id, so looking up None still
+    falls back to the same created tab id.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_131
+  reason: >-
+    A planned split has tab_label and no tab_id, so looking up XXtab_idXX still
+    falls back to the same created tab id.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_132
+  reason: >-
+    A planned split has tab_label and no tab_id, so looking up TAB_ID still
+    falls back to the same created tab id.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_150
+  reason: >-
+    A later split always uses the first missing seat as its beside target.
+    No later action reads the reference saved for this split pane.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁ_call__mutmut_36
+  reason: >-
+    A non-JSON herdr error yields either None or an empty string. Neither is a
+    dict, so both produce no structured code and raise the same command error.
+- mutant: tools.rig_tiles.x__openrig_events__mutmut_15
+  reason: >-
+    urllib.request.Request normalizes header name case, so last-event-id sends
+    the same header as Last-Event-ID.
+- mutant: tools.rig_tiles.x__openrig_events__mutmut_16
+  reason: >-
+    urllib.request.Request normalizes header name case, so LAST-EVENT-ID sends
+    the same header as Last-Event-ID.
+- mutant: tools.rig_tiles.x__openrig_events__mutmut_35
+  reason: >-
+    Python resolves UTF-8 and utf-8 to the same codec, so both decode every
+    event line identically.
