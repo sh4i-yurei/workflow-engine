@@ -388,10 +388,11 @@ def test_19_late_owner_uses_reserved_shell():
         [seat("owner", running=False), seat("builder"), seat("reviewer", running=False)]
     )
     fake = FakeAdapter(rows, nodes, graph)
-    run(fake)
+    first = run(fake)
     assert [t["label"] for t in fake.state["tabs"]] == ["P: owner, builder"]
     assert [p["label"] for p in fake.state["panes"]] == ["p.owner", "p.builder"]
     assert fake.state["panes"][0]["processes"] == [{"args": ["bash"]}]
+    assert first["issues"] == [{"seat": "p.owner", "reason": "seat stopped"}]
     old_ids = [p["pane_id"] for p in fake.state["panes"]]
     fake.mutations.clear()
     fake.rows[0]["sessionStatus"] = "running"
@@ -540,3 +541,107 @@ def test_initial_herdr_connection_schedules_pass(monkeypatch):
     with pytest.raises(StopIteration):
         rig_tiles._herdr_events(wakes, SimpleNamespace(herdr_session=None))
     assert wakes.get_nowait() == ("herdr-reconnect", ())
+
+
+def test_plan_reports_detected_agent_with_complete_command():
+    rows, nodes, graph = source([seat("owner", runtime="codex")])
+    desired = rig_tiles.desired_state(rows, nodes, graph)
+    state = actual(
+        [pane("p.owner", reported=False)],
+        [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner"}],
+    )
+    state["panes"][0]["agent"] = "codex"
+    assert rig_tiles.plan(desired, state) == {
+        "actions": [
+            {
+                "kind": "report",
+                "pane_id": "pane-p.owner",
+                "agent": "codex",
+                "argv": [
+                    "env",
+                    "HERDR_AGENT=codex",
+                    "rig",
+                    "terminal",
+                    "attach",
+                    "p-owner@tile-test",
+                ],
+            }
+        ],
+        "issues": [],
+    }
+
+
+def test_herdr_exit_and_agent_events_schedule_pass(monkeypatch):
+    class Socket:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def connect(self, _):
+            pass
+
+        def sendall(self, _):
+            pass
+
+        def makefile(self, _):
+            return [
+                b'{"event":"pane_exited"}\n',
+                b'{"event":"pane_agent_detected","released":true}\n',
+            ]
+
+    wakes = queue.Queue()
+    monkeypatch.setattr(rig_tiles.socket, "socket", lambda *_: Socket())
+    monkeypatch.setattr(
+        rig_tiles.time, "sleep", lambda _: (_ for _ in ()).throw(StopIteration())
+    )
+    with pytest.raises(StopIteration):
+        rig_tiles._herdr_events(wakes, SimpleNamespace(herdr_session=None))
+    assert [wakes.get_nowait() for _ in range(wakes.qsize())] == [
+        ("herdr-reconnect", ()),
+        ("herdr", ()),
+        ("herdr", ()),
+    ]
+
+
+def test_watch_pass_is_woken_by_herdr_event(monkeypatch, capsys):
+    class Wakes:
+        def __init__(self):
+            self.items = []
+            self.gets = 0
+
+        def put(self, item):
+            self.items.append(item)
+
+        def get(self, **_):
+            self.gets += 1
+            if self.gets > 1:
+                raise StopIteration
+            return self.items.pop(0)
+
+        def get_nowait(self):
+            if not self.items:
+                raise queue.Empty
+            return self.items.pop(0)
+
+    class Thread:
+        def __init__(self, target, args, **_):
+            self.target = target
+            self.args = args
+
+        def start(self):
+            if self.target is not None:
+                self.target(*self.args)
+
+    monkeypatch.setattr(rig_tiles.queue, "Queue", Wakes)
+    monkeypatch.setattr(rig_tiles.threading, "Thread", Thread)
+    monkeypatch.setattr(rig_tiles, "_openrig_events", lambda wakes: None)
+    monkeypatch.setattr(
+        rig_tiles, "_herdr_events", lambda wakes, adapter: wakes.put(("herdr", ()))
+    )
+    monkeypatch.setattr(rig_tiles.time, "sleep", lambda _: None)
+    with pytest.raises(StopIteration):
+        rig_tiles.watch(FakeAdapter(), clock=lambda: 0)
+    logged = json.loads(capsys.readouterr().out.strip())
+    assert logged["wake"] == ["herdr", "startup"]
