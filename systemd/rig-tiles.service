@@ -1,0 +1,15 @@
+[Unit]
+Description=Reconcile herdr tiles with OpenRig seats
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin
+Environment=RIG_TILES_HERDR_SESSION=default
+ExecStart=/usr/bin/python3 %h/.local/bin/rig-tiles watch
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
