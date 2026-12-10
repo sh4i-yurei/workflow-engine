@@ -3,6 +3,8 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+import queue
+from types import SimpleNamespace
 
 import pytest
 
@@ -511,3 +513,30 @@ def test_plan_is_pure_and_issues_no_action_for_matching_tiles():
     before = deepcopy(state)
     assert rig_tiles.plan(desired, state) == {"actions": [], "issues": []}
     assert state == before
+
+
+def test_initial_herdr_connection_schedules_pass(monkeypatch):
+    class Socket:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def connect(self, _):
+            pass
+
+        def sendall(self, _):
+            pass
+
+        def makefile(self, _):
+            return []
+
+    wakes = queue.Queue()
+    monkeypatch.setattr(rig_tiles.socket, "socket", lambda *_: Socket())
+    monkeypatch.setattr(
+        rig_tiles.time, "sleep", lambda _: (_ for _ in ()).throw(StopIteration())
+    )
+    with pytest.raises(StopIteration):
+        rig_tiles._herdr_events(wakes, SimpleNamespace(herdr_session=None))
+    assert wakes.get_nowait() == ("herdr-reconnect", ())
