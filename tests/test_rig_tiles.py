@@ -696,6 +696,26 @@ def test_plan_exact_actions_for_new_tab_with_reserved_shell():
     }
 
 
+def test_existing_seat_panes_are_not_duplicated_when_tab_label_differs():
+    state = actual(
+        [pane("p.owner"), pane("p.builder")],
+        [{**TAB, "label": "Older label"}],
+    )
+    assert rig_tiles.plan(desired_of(), state)["actions"] == []
+
+
+def test_split_stopped_seat_keeps_shell_without_running_attach():
+    rows, nodes, graph = source([seat("owner"), seat("builder", running=False)])
+    fake = FakeAdapter(rows=rows, nodes=nodes, graph=graph)
+    result = run(fake)
+    builder = next(p for p in fake.state["panes"] if p["label"] == "p.builder")
+    assert builder["processes"] == [{"args": ["bash"]}]
+    assert not any(
+        action["kind"] == "run" and action["pane_id"] == builder["pane_id"]
+        for action in result["actions"]
+    )
+
+
 def test_plan_reports_duplicate_tabs_and_orphaned_job_pane():
     rows, nodes, graph = source()
     desired = rig_tiles.desired_state(rows, nodes, graph)
@@ -927,12 +947,13 @@ def test_adapter_omits_pane_gone_after_list(monkeypatch, missing_call):
     assert [pane["pane_id"] for pane in panes] == ["p1"]
 
 
-def test_adapter_propagates_other_process_info_error(monkeypatch):
+@pytest.mark.parametrize("failing_call", [("pane", "get"), ("pane", "process-info")])
+def test_adapter_propagates_other_process_info_error(monkeypatch, failing_call):
     replies = herdr_replies()
 
     def fake_run(command, **_):
         key = tuple(command[1:3])
-        if key == ("pane", "process-info"):
+        if key == failing_call:
             return SimpleNamespace(
                 returncode=1,
                 stderr=json.dumps({"error": {"code": "permission_denied"}}),
@@ -1060,6 +1081,14 @@ def test_main_reports_daemon_failure_without_mutation(monkeypatch, capsys):
     assert rig_tiles.main(["reconcile"], adapter=fake) == 1
     assert capsys.readouterr().err.startswith("rig-tiles: 127.0.0.1:7433 refused")
     assert fake.mutations == []
+
+
+def test_script_help_exits_successfully(monkeypatch, capsys):
+    monkeypatch.setattr(rig_tiles.sys, "argv", ["rig-tiles", "--help"])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_path(str(Path(rig_tiles.__file__)), run_name="__main__")
+    assert stopped.value.code == 0
+    assert "reconcile" in capsys.readouterr().out
 
 
 # --- Behaviour pinned by mutation review: messages, ordering, and loop control ---
