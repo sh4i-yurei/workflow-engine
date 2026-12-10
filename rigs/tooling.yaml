@@ -220,7 +220,7 @@ pods:
   - id: vault-system
     label: Vault system
     members:
-      - id: manager
+      - id: owner
         label: Project manager
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
@@ -340,7 +340,7 @@ pods:
   - id: diagram-workflow
     label: Diagram workflow
     members:
-      - id: manager
+      - id: owner
         label: Project manager
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
