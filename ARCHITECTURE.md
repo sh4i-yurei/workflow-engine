@@ -15,9 +15,11 @@ plus a program manager's pod in a program's team, and each pod's seats carry the
 working folder, permission policy, denied tools and declared herdr name
 (`env: {AGENT_NAME: <name>}`). The folders in `agents/` define each kind of agent (Workflow engine
 decision 49, Work system decision 28): Operator, the program manager, the project manager and the
-service owner for seats, and the builder, reviewer, investigator and specialist for workers. The
-OpenRig team's pod also has a builder and a reviewer seat, which queued work starts and the build
-workflow in `workflows/build.yaml` routes to (Workflow engine decisions 51 and 52). Each folder holds the kind's agent spec, its role text and its own Claude settings file. A spec can hold
+service owner for seats, and the builder, reviewer, investigator and specialist for workers. Every
+pod whose project builds code also has its own builder and reviewer seat, borrowed by no other
+project, so builds in different projects run at the same time. Queued work starts them, and the
+build workflow in `workflows/build.yaml` routes to them (Workflow engine decisions 51 and 52). The
+builder runs on Codex under a filesystem policy, and the reviewer runs on Claude Sonnet. Each folder holds the kind's agent spec, its role text and its own Claude settings file. A spec can hold
 several profiles, so the program manager has one per program and the service owner one per domain.
 OpenRig reads a team file when one of its seats is created, which happens at first use, one seat at a
 time (README, "Creating a seat at first use"); nothing in this repository runs them.
