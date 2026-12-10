@@ -269,6 +269,12 @@ def plan(desired, actual, retries=None, now=0, launched=()):
                     issues.append({"seat": logical, "reason": "seat stopped"})
                 elif _attached(pane, row["canonicalSessionName"]):
                     retries.pop(pane["pane_id"], None)
+                elif any(
+                    process.get("unknown")
+                    for process in pane.get("processes", [])
+                    if isinstance(process, dict)
+                ):
+                    continue
                 else:
                     ready, limit = _retry(
                         retries,
@@ -430,6 +436,9 @@ def _processes(reply):
     raw = _field(info, "foreground_processes", "pane process-info", list)
     result = []
     for process in raw:
+        if isinstance(process, dict) and "argv" not in process:
+            result.append({"args": [], "unknown": True})
+            continue
         argv = _field(process, "argv", "pane process-info", list)
         if not all(isinstance(word, str) for word in argv):
             raise ValueError("pane process-info: invalid argv")

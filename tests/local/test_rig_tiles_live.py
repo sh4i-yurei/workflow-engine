@@ -61,31 +61,26 @@ def live():
     terminal = next(row for row in rows if row["runtime"] == "terminal")
     assert rig_tiles._slug(rig) == rig
     workspaces = _herdr(session, "workspace", "list")["workspaces"]
-    matches = [w for w in workspaces if rig_tiles._slug(w["label"]) == rig]
+    matches = [
+        w
+        for w in workspaces
+        if rig_tiles._slug(rig_tiles._label(w, "workspace")) == rig
+    ]
     if not matches:
         workspace = _herdr(session, "workspace", "create", "--label", rig)["workspace"]
     else:
         assert len(matches) == 1
         workspace = matches[0]
     seat_labels = {row["logicalId"] for row in rows}
-    panes = _herdr(session, "pane", "list", "--workspace", workspace["workspace_id"])[
-        "panes"
+    adapter = rig_tiles.CLIAdapter(session)
+    panes = [
+        pane
+        for pane in adapter.read_herdr()["panes"]
+        if pane["workspace_id"] == workspace["workspace_id"]
     ]
     assert not any(
         pane.get("label") in seat_labels
-        or any(
-            rig_tiles._attached(
-                {
-                    "processes": rig_tiles._processes(
-                        _herdr(
-                            session, "pane", "process-info", "--pane", pane["pane_id"]
-                        )
-                    )
-                },
-                row["canonicalSessionName"],
-            )
-            for row in rows
-        )
+        or any(rig_tiles._attached(pane, row["canonicalSessionName"]) for row in rows)
         for pane in panes
     ), "isolated workspace must start without seat tiles"
     return {
@@ -94,13 +89,15 @@ def live():
         "workspace": workspace["workspace_id"],
         "agent": agent,
         "terminal": terminal,
-        "adapter": rig_tiles.CLIAdapter(session),
+        "adapter": adapter,
     }
 
 
 def _pane(live, logical):
-    panes = _herdr(live["session"], "pane", "list", "--workspace", live["workspace"])[
-        "panes"
+    panes = [
+        pane
+        for pane in live["adapter"].read_herdr()["panes"]
+        if pane["workspace_id"] == live["workspace"]
     ]
     found = [pane for pane in panes if pane.get("label") == logical]
     assert len(found) == 1, (logical, found)
@@ -108,33 +105,28 @@ def _pane(live, logical):
 
 
 def _attached(live, logical, session_name):
-    pane = _pane(live, logical)
-    info = _herdr(live["session"], "pane", "process-info", "--pane", pane["pane_id"])
-    return any(
-        "terminal" in process["argv"]
-        and "attach" in process["argv"]
-        and session_name in process["argv"]
-        for process in info["process_info"]["foreground_processes"]
-    )
+    return rig_tiles._attached(_pane(live, logical), session_name)
 
 
 def test_01_creates_one_tile_per_running_seat(live):
     result = rig_tiles.reconcile(live["adapter"], now=time.monotonic())
-    tabs = _herdr(live["session"], "tab", "list", "--workspace", live["workspace"])[
-        "tabs"
+    tabs = [
+        tab
+        for tab in live["adapter"].read_herdr()["tabs"]
+        if tab["workspace_id"] == live["workspace"]
     ]
     expected_tabs = [
         spec["label"] for spec in result["desired"][live["agent"]["rigId"]]
     ]
     assert [
-        tab["label"] for tab in tabs if tab["label"] in expected_tabs
+        tab.get("label") for tab in tabs if tab.get("label") in expected_tabs
     ] == expected_tabs
     for row in (live["agent"], live["terminal"]):
         logical, name = row["logicalId"], row["canonicalSessionName"]
         pane = _pane(live, logical)
         assert pane["pane_id"]
         _until(lambda: _attached(live, logical, name))
-    print(json.dumps({"case": 1, "tabs": [tab["label"] for tab in tabs]}))
+    print(json.dumps({"case": 1, "tabs": [tab.get("label") for tab in tabs]}))
 
 
 def test_03_plain_relaunch_repairs_same_pane(live):
@@ -162,7 +154,7 @@ def test_10_restart_restores_agent_and_repairs_terminal(live):
     agent_id = _pane(live, agent_logical)["pane_id"]
     terminal_id = _pane(live, terminal_logical)["pane_id"]
     expected_agent = "codex" if agent["runtime"] == "codex" else "claude"
-    _until(lambda: _pane(live, agent_logical)["agent"] == expected_agent)
+    _until(lambda: _pane(live, agent_logical).get("agent") == expected_agent)
     rig_tiles.reconcile(live["adapter"], now=time.monotonic())
     assert agent_id in live["adapter"].reported, "agent resume command must be reported"
     _call("herdr", "session", "stop", live["session"])

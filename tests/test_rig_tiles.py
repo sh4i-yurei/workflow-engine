@@ -752,6 +752,51 @@ def test_process_info_preserves_foreground_argv():
     ]
 
 
+def test_process_info_defers_pane_with_omitted_argv():
+    assert rig_tiles._processes(
+        {"process_info": {"foreground_processes": [{"pid": 12}, {"argv": ["bash"]}]}}
+    ) == [{"args": [], "unknown": True}, {"args": ["bash"]}]
+
+
+def test_plan_defers_repair_when_process_argv_is_unknown():
+    state = planned_state()
+    state["panes"][0]["processes"] = [{"args": [], "unknown": True}]
+    result = rig_tiles.plan(
+        desired_of(), state, now=30, launched=("p-owner@tile-test",)
+    )
+    assert not any(
+        action.get("pane_id") == "pane-p.owner" and action["kind"] == "run"
+        for action in result["actions"]
+    )
+    assert any(
+        action.get("pane_id") == "pane-p.builder" and action["kind"] == "run"
+        for action in rig_tiles.plan(
+            desired_of(),
+            {
+                **state,
+                "panes": [
+                    state["panes"][0],
+                    {**state["panes"][1], "processes": [{"args": ["bash"]}]},
+                ],
+            },
+            now=30,
+            launched=("p-builder@tile-test",),
+        )["actions"]
+    )
+
+
+def test_plan_repairs_pane_when_process_list_is_absent():
+    state = planned_state()
+    state["panes"][0].pop("processes")
+    result = rig_tiles.plan(
+        desired_of(), state, now=30, launched=("p-owner@tile-test",)
+    )
+    assert any(
+        action.get("pane_id") == "pane-p.owner" and action["kind"] == "run"
+        for action in result["actions"]
+    )
+
+
 def test_cli_adapter_reads_herdr_snapshot_and_reports_agent(monkeypatch):
     calls = []
     replies = {
@@ -1167,8 +1212,9 @@ def test_reconcile_names_invalid_label_outside_the_rig_workspace(object_kind):
 
 
 @pytest.mark.parametrize("attached", [False, True])
+@pytest.mark.parametrize("workspace_list", [[], [{"workspace_id": "unlabelled"}]])
 def test_live_fixture_accepts_only_default_tab_without_seat_tiles(
-    monkeypatch, attached
+    monkeypatch, attached, workspace_list
 ):
     live_tests = runpy.run_path("tests/local/test_rig_tiles_live.py")
     fixture = live_tests["live"].__wrapped__
@@ -1186,35 +1232,42 @@ def test_live_fixture_accepts_only_default_tab_without_seat_tiles(
 
     def herdr(_session, *args):
         if args[:2] == ("workspace", "list"):
-            return {"workspaces": []}
+            return {"workspaces": workspace_list}
         if args[:2] == ("workspace", "create"):
             return {"workspace": {"workspace_id": WORKSPACE, "label": "tile-test-live"}}
-        if args[:2] == ("tab", "list"):
-            return {"tabs": [{"tab_id": "t1", "label": "1"}]}
-        if args[:2] == ("pane", "list"):
-            return {"panes": [{"pane_id": "p1", "label": None}]}
-        if args[:2] == ("pane", "process-info"):
-            return {
-                "process_info": {
-                    "foreground_processes": [
-                        {
-                            "argv": (
-                                [
-                                    "rig",
-                                    "terminal",
-                                    "attach",
-                                    rows[0]["canonicalSessionName"],
-                                ]
-                                if attached
-                                else ["bash"]
-                            )
-                        }
-                    ]
-                }
-            }
         raise AssertionError(args)
 
     monkeypatch.setitem(globals_, "_herdr", herdr)
+    monkeypatch.setattr(
+        rig_tiles,
+        "CLIAdapter",
+        lambda session: SimpleNamespace(
+            read_herdr=lambda: {
+                "tabs": [],
+                "panes": [
+                    {
+                        "pane_id": "p1",
+                        "workspace_id": WORKSPACE,
+                        "label": None,
+                        "processes": [
+                            {
+                                "args": (
+                                    [
+                                        "rig",
+                                        "terminal",
+                                        "attach",
+                                        rows[0]["canonicalSessionName"],
+                                    ]
+                                    if attached
+                                    else ["bash"]
+                                )
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+    )
     if attached:
         with pytest.raises(AssertionError, match="without seat tiles"):
             fixture()
@@ -1229,7 +1282,14 @@ def test_live_case_one_ignores_herdr_default_tab(monkeypatch):
     live = {
         "session": "rig-tiles-test",
         "workspace": WORKSPACE,
-        "adapter": object(),
+        "adapter": SimpleNamespace(
+            read_herdr=lambda: {
+                "tabs": [
+                    {"workspace_id": WORKSPACE, "label": "1"},
+                    {"workspace_id": WORKSPACE, "label": "P: owner, builder"},
+                ]
+            }
+        ),
         "agent": seat("owner"),
         "terminal": seat("builder", runtime="terminal"),
     }
@@ -1237,11 +1297,6 @@ def test_live_case_one_ignores_herdr_default_tab(monkeypatch):
         rig_tiles,
         "reconcile",
         lambda *args, **kwargs: {"desired": {RID: [{"label": "P: owner, builder"}]}},
-    )
-    monkeypatch.setitem(
-        globals_,
-        "_herdr",
-        lambda *args: {"tabs": [{"label": "1"}, {"label": "P: owner, builder"}]},
     )
     monkeypatch.setitem(globals_, "_pane", lambda *args: {"pane_id": "p1"})
     monkeypatch.setitem(globals_, "_attached", lambda *args: True)
@@ -1252,20 +1307,70 @@ def test_live_case_one_ignores_herdr_default_tab(monkeypatch):
 def test_live_pane_helper_skips_panes_without_labels(monkeypatch):
     live_tests = runpy.run_path("tests/local/test_rig_tiles_live.py")
     helper = live_tests["_pane"]
-    monkeypatch.setitem(
-        helper.__globals__,
-        "_herdr",
-        lambda *args: {
-            "panes": [
-                {"pane_id": "default"},
-                {"pane_id": "seat", "label": "p.owner"},
-            ]
-        },
-    )
-    assert helper({"session": "rig-tiles-test", "workspace": WORKSPACE}, "p.owner") == {
+    live = {
+        "workspace": WORKSPACE,
+        "adapter": SimpleNamespace(
+            read_herdr=lambda: {
+                "panes": [
+                    {"pane_id": "default", "workspace_id": WORKSPACE},
+                    {"pane_id": "seat", "workspace_id": WORKSPACE, "label": "p.owner"},
+                ]
+            }
+        ),
+    }
+    assert helper(live, "p.owner") == {
         "pane_id": "seat",
+        "workspace_id": WORKSPACE,
         "label": "p.owner",
     }
+
+
+def test_live_attached_ignores_process_without_argv(monkeypatch):
+    live_tests = runpy.run_path("tests/local/test_rig_tiles_live.py")
+    helper = live_tests["_attached"]
+    monkeypatch.setitem(
+        helper.__globals__,
+        "_pane",
+        lambda *args: {"pane_id": "p1", "processes": [{"args": [], "unknown": True}]},
+    )
+    assert (
+        helper({"session": "rig-tiles-test"}, "p.owner", "p-owner@tile-test") is False
+    )
+
+
+def test_live_restart_waits_for_agent_field(monkeypatch):
+    live_tests = runpy.run_path("tests/local/test_rig_tiles_live.py")
+    case = live_tests["test_10_restart_restores_agent_and_repairs_terminal"]
+    globals_ = case.__globals__
+    seen = 0
+
+    def pane(_live, logical):
+        nonlocal seen
+        if logical == "p.owner":
+            seen += 1
+            return {"pane_id": "p1", **({"agent": "claude"} if seen > 2 else {})}
+        return {"pane_id": "p2"}
+
+    def until(check):
+        assert check() is False
+        assert check() is True
+
+    monkeypatch.setitem(globals_, "_pane", pane)
+    monkeypatch.setitem(globals_, "_until", until)
+    monkeypatch.setattr(
+        rig_tiles,
+        "reconcile",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            RuntimeError("reached reconcile")
+        ),
+    )
+    live = {
+        "agent": seat("owner"),
+        "terminal": seat("builder", runtime="terminal"),
+        "adapter": object(),
+    }
+    with pytest.raises(RuntimeError, match="reached reconcile"):
+        case(live)
 
 
 def planned_state():
@@ -1522,12 +1627,12 @@ def test_attached_ignores_panes_without_processes_and_odd_process_entries():
             "pane process-info: missing or invalid foreground_processes",
         ),
         (
-            {"process_info": {"foreground_processes": [{}]}},
-            "pane process-info: missing or invalid argv",
-        ),
-        (
             {"process_info": {"foreground_processes": [{"argv": ["a", 1]}]}},
             "pane process-info: invalid argv",
+        ),
+        (
+            {"process_info": {"foreground_processes": [{"argv": "rig"}]}},
+            "pane process-info: missing or invalid argv",
         ),
     ],
 )
