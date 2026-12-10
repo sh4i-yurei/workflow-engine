@@ -274,6 +274,7 @@ def plan(desired, actual, retries=None, now=0, launched=()):
                     for process in pane.get("processes", [])
                     if isinstance(process, dict)
                 ):
+                    issues.append({"seat": logical, "reason": "pane process unknown"})
                     continue
                 else:
                     ready, limit = _retry(
@@ -446,6 +447,12 @@ def _processes(reply):
     return result
 
 
+class HerdrCommandError(RuntimeError):
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code
+
+
 class CLIAdapter:
     """The single boundary for all OpenRig, daemon, and herdr calls."""
 
@@ -469,9 +476,16 @@ class CLIAdapter:
             check=False,
         )
         if result.returncode:
-            raise RuntimeError(
-                f"{program} {' '.join(args[:2])} failed: {result.stderr.strip()}"
-            )
+            message = f"{program} {' '.join(args[:2])} failed: {result.stderr.strip()}"
+            if program == "herdr":
+                try:
+                    payload = json.loads(result.stderr)
+                except ValueError:
+                    payload = None
+                error = payload.get("error") if isinstance(payload, dict) else None
+                code = error.get("code") if isinstance(error, dict) else None
+                raise HerdrCommandError(message, code)
+            raise RuntimeError(message)
         return result.stdout
 
     def _json(self, program, *args):
@@ -533,17 +547,24 @@ class CLIAdapter:
             )
             for item in _field(pane_reply, "panes", "pane list", list):
                 pane_id = _field(item, "pane_id", "pane list")
-                detail = _field(
-                    self._herdr("pane", "get", pane_id), "result", "pane get", dict
-                )
+                try:
+                    detail_reply = self._herdr("pane", "get", pane_id)
+                except HerdrCommandError as error:
+                    if error.code == "pane_not_found":
+                        continue
+                    raise
+                detail = _field(detail_reply, "result", "pane get", dict)
                 pane = dict(_field(detail, "pane", "pane get", dict))
-                pane["processes"] = _processes(
-                    _field(
-                        self._herdr("pane", "process-info", "--pane", pane_id),
-                        "result",
-                        "pane process-info",
-                        dict,
+                try:
+                    process_reply = self._herdr(
+                        "pane", "process-info", "--pane", pane_id
                     )
+                except HerdrCommandError as error:
+                    if error.code == "pane_not_found":
+                        continue
+                    raise
+                pane["processes"] = _processes(
+                    _field(process_reply, "result", "pane process-info", dict)
                 )
                 pane["report_source"] = (
                     "rig-tiles" if pane_id in self.reported else None

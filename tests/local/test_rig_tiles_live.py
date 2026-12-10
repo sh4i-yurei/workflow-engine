@@ -175,6 +175,23 @@ def test_10_restart_restores_agent_and_repairs_terminal(live):
                 return None
 
         _until(server_ready)
+
+        def panes_restored():
+            panes = live["adapter"].read_herdr()["panes"]
+            return all(
+                any(
+                    pane.get("workspace_id") == live["workspace"]
+                    and pane.get("label") == logical
+                    and pane.get("pane_id") == pane_id
+                    for pane in panes
+                )
+                for logical, pane_id in (
+                    (agent_logical, agent_id),
+                    (terminal_logical, terminal_id),
+                )
+            )
+
+        _until(panes_restored)
         assert _pane(live, agent_logical)["pane_id"] == agent_id
         assert _pane(live, terminal_logical)["pane_id"] == terminal_id
         _until(lambda: _attached(live, agent_logical, agent["canonicalSessionName"]))

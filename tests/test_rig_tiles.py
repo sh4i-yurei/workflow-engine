@@ -764,6 +764,7 @@ def test_plan_defers_repair_when_process_argv_is_unknown():
     result = rig_tiles.plan(
         desired_of(), state, now=30, launched=("p-owner@tile-test",)
     )
+    assert {"seat": "p.owner", "reason": "pane process unknown"} in result["issues"]
     assert not any(
         action.get("pane_id") == "pane-p.owner" and action["kind"] == "run"
         for action in result["actions"]
@@ -898,6 +899,50 @@ def test_cli_adapter_reads_herdr_snapshot_and_reports_agent(monkeypatch):
     ]
     expected["panes"][0]["report_source"] = "rig-tiles"
     assert adapter.read_herdr() == expected
+
+
+@pytest.mark.parametrize("missing_call", [("pane", "get"), ("pane", "process-info")])
+def test_adapter_omits_pane_gone_after_list(monkeypatch, missing_call):
+    replies = herdr_replies()
+    replies[("pane", "list")]["result"]["panes"] = [
+        {"pane_id": "gone"},
+        {"pane_id": "kept"},
+    ]
+
+    def fake_run(command, **_):
+        args = command[1:]
+        key = tuple(args[:2])
+        if key == missing_call and "gone" in args:
+            return SimpleNamespace(
+                returncode=1,
+                stderr=json.dumps(
+                    {"error": {"code": "pane_not_found", "message": "pane not found"}}
+                ),
+                stdout="",
+            )
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(replies[key]))
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", fake_run)
+    panes = rig_tiles.CLIAdapter().read_herdr()["panes"]
+    assert [pane["pane_id"] for pane in panes] == ["p1"]
+
+
+def test_adapter_propagates_other_process_info_error(monkeypatch):
+    replies = herdr_replies()
+
+    def fake_run(command, **_):
+        key = tuple(command[1:3])
+        if key == ("pane", "process-info"):
+            return SimpleNamespace(
+                returncode=1,
+                stderr=json.dumps({"error": {"code": "permission_denied"}}),
+                stdout="",
+            )
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(replies[key]))
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="permission_denied"):
+        rig_tiles.CLIAdapter().read_herdr()
 
 
 def test_cli_adapter_apply_uses_safe_herdr_commands(monkeypatch):
@@ -1370,6 +1415,70 @@ def test_live_restart_waits_for_agent_field(monkeypatch):
         "adapter": object(),
     }
     with pytest.raises(RuntimeError, match="reached reconcile"):
+        case(live)
+
+
+def test_live_restart_waits_for_restored_panes(monkeypatch):
+    live_tests = runpy.run_path("tests/local/test_rig_tiles_live.py")
+    case = live_tests["test_10_restart_restores_agent_and_repairs_terminal"]
+    globals_ = case.__globals__
+    restarted = False
+    reads_after_restart = 0
+    panes = [
+        {
+            "pane_id": "p1",
+            "workspace_id": WORKSPACE,
+            "label": "p.owner",
+            "agent": "claude",
+        },
+        {"pane_id": "p2", "workspace_id": WORKSPACE, "label": "p.builder"},
+    ]
+
+    def read_herdr():
+        nonlocal reads_after_restart
+        if restarted:
+            reads_after_restart += 1
+            if reads_after_restart == 1:
+                return {"panes": panes[1:]}
+        return {"panes": panes}
+
+    def call(*args):
+        nonlocal restarted
+        if args[:3] == ("herdr", "session", "stop"):
+            restarted = True
+        return ""
+
+    def until(check):
+        for _ in range(3):
+            value = check()
+            if value:
+                return value
+        pytest.fail("condition did not become true")
+
+    monkeypatch.setitem(globals_, "_call", call)
+    monkeypatch.setitem(globals_, "_herdr", lambda *args: {"workspaces": []})
+    monkeypatch.setitem(globals_, "_until", until)
+    monkeypatch.setitem(
+        globals_,
+        "_attached",
+        lambda *args: (_ for _ in ()).throw(RuntimeError("reached attach")),
+    )
+    monkeypatch.setattr(rig_tiles, "reconcile", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        globals_["subprocess"],
+        "Popen",
+        lambda *args, **kwargs: SimpleNamespace(
+            poll=lambda: None, terminate=lambda: None, wait=lambda timeout: None
+        ),
+    )
+    live = {
+        "agent": seat("owner"),
+        "terminal": seat("builder", runtime="terminal"),
+        "adapter": SimpleNamespace(read_herdr=read_herdr, reported={"p1"}),
+        "session": "rig-tiles-test",
+        "workspace": WORKSPACE,
+    }
+    with pytest.raises(RuntimeError, match="reached attach"):
         case(live)
 
 
