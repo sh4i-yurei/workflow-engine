@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 
 class JobPaneError(Exception):
@@ -77,6 +78,23 @@ def _seat(value):
     if value.count("@") != 1 or not all(value.split("@")):
         _fail(f'bad seat "{value}": expected <name>@<rig>', 2)
     return value.split("@")
+
+
+def _identity(args):
+    """The OPENRIG_ variables a plain job gets: its seat's, when the seat is job-pane's own."""
+    own = os.environ.get("OPENRIG_SESSION_NAME")
+    if args.agent or not own or (args.seat or own) != own:
+        return []
+    identity = [("OPENRIG_SESSION_NAME", own)]
+    node = os.environ.get("OPENRIG_NODE_ID")
+    if node:
+        identity.append(("OPENRIG_NODE_ID", node))
+    for name, value in identity:
+        if any(unicodedata.category(char) == "Cc" for char in value):
+            _fail(
+                f"{name} holds a control character; refusing to type it into a pane", 2
+            )
+    return identity
 
 
 def _slug(label):
@@ -239,6 +257,7 @@ def _start(args, command):
         _fail(f"no folder {os.path.dirname(log)} for the log {log}", 2)
     if not command:
         _fail("no command: put it after --", 2)
+    identity = _identity(args)
     token = secrets.token_hex(6)
     folder = None
     if args.expect_sha256 is not None:
@@ -254,6 +273,7 @@ def _start(args, command):
         body = f"/bin/bash {shlex.quote(copy)}"
     else:
         body = shlex.join(command)
+    body = "".join(f"{name}={shlex.quote(value)} " for name, value in identity) + body
     quoted_log = shlex.quote(log)
     if folder:
         typed = (
@@ -333,7 +353,7 @@ def _handle(value):
             for key in ("pane_id", "token", "label", "log", "started_at")
         ):
             raise ValueError
-        if handle.get("agent") not in (None, "claude", "codex"):
+        if "agent" not in handle or handle["agent"] not in (None, "claude", "codex"):
             raise ValueError
         return handle
     except (ValueError, TypeError):

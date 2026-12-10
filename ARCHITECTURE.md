@@ -144,6 +144,8 @@ can run again from a new process with the same handle, `close` closes only the c
 and `run` does all three and exits with the job's code. For the engine, `--seat` names the owning
 seat and `--expect-sha256` refuses a script whose private copy doesn't match its hash, before any
 pane opens. Seats and the engine run the installed copy, so they all take the same lock.
+A plain job acts as the seat that started it, with that seat's `OPENRIG_SESSION_NAME` and
+`OPENRIG_NODE_ID` in its environment, and a job run with `--agent` doesn't.
 
 ## How work moves between seats
 
