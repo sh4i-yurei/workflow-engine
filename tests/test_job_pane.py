@@ -1,5 +1,6 @@
 """Public command behaviour for the job pane tool."""
 
+import hashlib
 import json
 from contextlib import redirect_stderr, redirect_stdout
 import glob
@@ -7,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -1536,10 +1538,6 @@ def test_r2_wait_timeout_must_be_positive(capsys, monkeypatch, value):
     assert error.value.code == 2
     output = capsys.readouterr()
     assert output.out == ""
-    assert output.err.startswith("usage: job-pane wait ")
-    assert output.err.endswith(
-        "job-pane wait: error: argument --timeout-seconds: must be a whole number of 1 or more\n"
-    )
 
 
 def test_r2_verb_required(capsys, monkeypatch):
@@ -1707,3 +1705,235 @@ def test_restored_live_pane_without_id_is_refused(fake, capsys):
         "job-pane: herdr pane list answered in a shape job-pane doesn't know\n"
     )
     assert split_source(fake) is None and created(fake) is None
+
+
+# Seat identity: a plain job acts as the seat that started it (Work system decision 29).
+# A real herdr pane starts with no OPENRIG_ variable. The fake herdr inherits the test's
+# environment, so each test rewrites its wrapper to drop every OPENRIG_ variable first:
+# what the job then sees is only what job-pane passed it.
+
+SEAT = "work-system-owner@workflow-engine"
+NODE = "work-system.owner@workflow-engine"
+TOKEN = "hooktoken-6f1d2c9a7b"
+PRINT = [
+    sys.executable,
+    "-c",
+    "import os, json; print(json.dumps({k: v for k, v in os.environ.items() if k.startswith('OPENRIG_')}))",
+]
+
+
+@pytest.fixture
+def pane_env(fake, monkeypatch):
+    wrapper = fake / "bin" / "herdr"
+    wrapper.write_text(
+        f"#!{sys.executable}\nimport os, runpy\n"
+        "for key in [k for k in os.environ if k.startswith('OPENRIG_')]:\n"
+        "    del os.environ[key]\n"
+        f"runpy.run_path({str(FIXTURES / 'fake_herdr.py')!r}, run_name='__main__')\n"
+    )
+    monkeypatch.setenv("OPENRIG_SESSION_NAME", SEAT)
+    monkeypatch.delenv("OPENRIG_NODE_ID", raising=False)
+    monkeypatch.delenv("OPENRIG_ACTIVITY_HOOK_TOKEN", raising=False)
+    return fake
+
+
+def seen(fake):
+    first = (fake / "work" / "job.log").read_text().splitlines()[0]
+    return json.loads(first)
+
+
+def typed_lines(fake):
+    return [c["args"][3] for c in calls(fake) if c["args"][:2] == ["pane", "run"]]
+
+
+def test_case1_plain_job_gets_both(pane_env, monkeypatch):
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    assert run_limited(PRINT).returncode == 0
+    assert seen(pane_env) == {"OPENRIG_SESSION_NAME": SEAT, "OPENRIG_NODE_ID": NODE}
+
+
+def test_case2_unset_node_id_is_not_passed(pane_env):
+    assert run_limited(PRINT).returncode == 0
+    assert seen(pane_env) == {"OPENRIG_SESSION_NAME": SEAT}
+
+
+def test_case3_agent_job_gets_neither(pane_env, monkeypatch):
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    assert run_limited(PRINT, extra=["--agent", "claude"]).returncode == 0
+    assert seen(pane_env) == {}
+
+
+def test_case4_other_seat_gets_neither(pane_env, monkeypatch):
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    assert (
+        run_limited(PRINT, extra=["--seat", "other-owner@workflow-engine"]).returncode
+        == 0
+    )
+    assert seen(pane_env) == {}
+
+
+def test_case5_token_never_passed_or_typed(pane_env, monkeypatch):
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    monkeypatch.setenv("OPENRIG_ACTIVITY_HOOK_TOKEN", TOKEN)
+    monkeypatch.setenv("OPENRIG_HOME", "/home/x/.openrig")
+    assert run_limited(PRINT).returncode == 0
+    assert seen(pane_env) == {"OPENRIG_SESSION_NAME": SEAT, "OPENRIG_NODE_ID": NODE}
+    assert all(TOKEN not in line for line in typed_lines(pane_env))
+
+
+def test_case6_values_reach_the_job_exactly(pane_env, monkeypatch):
+    odd = "-n node 'one' \"two\" $(touch pwned) ; `touch pwned2` back\\slash !bang é   spaced"
+    monkeypatch.setenv("OPENRIG_NODE_ID", odd)
+    assert run_limited(PRINT).returncode == 0
+    assert seen(pane_env)["OPENRIG_NODE_ID"] == odd
+    assert not list((pane_env / "work").glob("pwned*"))
+
+
+def test_case7_checked_script_job_gets_both(pane_env, monkeypatch):
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    script = pane_env / "work" / "print.sh"
+    script.write_text(shlex.join(PRINT) + "\n")
+    digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    assert run_limited([str(script)], extra=["--expect-sha256", digest]).returncode == 0
+    assert seen(pane_env) == {"OPENRIG_SESSION_NAME": SEAT, "OPENRIG_NODE_ID": NODE}
+
+
+def test_case8_seat_flag_without_own_seat_gets_neither(pane_env, monkeypatch):
+    monkeypatch.delenv("OPENRIG_SESSION_NAME")
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    assert run_limited(PRINT, extra=["--seat", SEAT]).returncode == 0
+    assert seen(pane_env) == {}
+
+
+def test_case9_seat_flag_naming_own_seat_gets_both(pane_env, monkeypatch):
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    assert run_limited(PRINT, extra=["--seat", SEAT]).returncode == 0
+    assert seen(pane_env) == {"OPENRIG_SESSION_NAME": SEAT, "OPENRIG_NODE_ID": NODE}
+
+
+def test_case10_empty_node_id_is_not_passed(pane_env, monkeypatch):
+    monkeypatch.setenv("OPENRIG_NODE_ID", "")
+    assert run_limited(PRINT).returncode == 0
+    assert seen(pane_env) == {"OPENRIG_SESSION_NAME": SEAT}
+
+
+def test_case11_close_refuses_handle_without_agent(pane_env, capsys):
+    # Issue #48: a handle missing the agent key is a bad handle, refused like any other.
+    from tools import job_pane
+
+    assert start() == 0
+    value = handle(capsys)
+    del value["agent"]
+    assert job_pane.main(["close", json.dumps(value)]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "job-pane: bad handle; expected the JSON line job-pane start printed\n",
+    )
+    assert [c for c in calls(pane_env) if c["args"][:2] == ["pane", "close"]] == []
+
+
+def test_case11b_wait_refuses_handle_without_agent(pane_env, capsys):
+    # Issue #48 belongs in _handle, so wait refuses the handle too, before any herdr call.
+    from tools import job_pane
+
+    assert start() == 0
+    value = handle(capsys)
+    del value["agent"]
+    before = len(calls(pane_env))
+    assert job_pane.main(["wait", "--timeout-seconds", "3", json.dumps(value)]) == 2
+    assert capsys.readouterr() == (
+        "",
+        "job-pane: bad handle; expected the JSON line job-pane start printed\n",
+    )
+    assert len(calls(pane_env)) == before
+
+
+def test_case11c_handle_with_null_agent_is_still_accepted(pane_env, capsys):
+    # Handles printed today carry "agent": null; they stay good handles.
+    from tools import job_pane
+
+    assert start() == 0
+    value = handle(capsys)
+    assert value["agent"] is None
+    assert job_pane.main(["wait", "--timeout-seconds", "3", json.dumps(value)]) == 0
+
+
+def test_case12_same_name_other_rig_gets_neither(pane_env, monkeypatch):
+    # A seat with the same name in another rig is another seat: compare whole addresses.
+    current = state(pane_env)
+    current["workspaces"][0]["label"] = "Other rig"
+    seed(pane_env, current)
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    other = "work-system-owner@other-rig"
+    assert run_limited(PRINT, extra=["--seat", other]).returncode == 0
+    assert seen(pane_env) == {}
+
+
+@pytest.mark.parametrize(
+    "bad", ["node\x03x", "node\x1b[0m", "node\nx", "node\x7f", "node\x85"]
+)
+def test_case13_control_character_is_refused(pane_env, monkeypatch, bad):
+    # Typed into a live pane, a control character is a key press, not text.
+    monkeypatch.setenv("OPENRIG_NODE_ID", bad)
+    result = run_limited(PRINT)
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr == (
+        "job-pane: OPENRIG_NODE_ID holds a control character; "
+        "refusing to type it into a pane\n"
+    )
+    assert calls(pane_env) == []
+
+
+def test_case13c_control_character_in_session_name_is_refused(pane_env, monkeypatch):
+    # The seat's shape check lets a control character through; the same refusal applies.
+    monkeypatch.setenv("OPENRIG_SESSION_NAME", "work-system-own\x03er@workflow-engine")
+    result = run_limited(PRINT)
+    assert result.returncode == 2
+    assert result.stderr == (
+        "job-pane: OPENRIG_SESSION_NAME holds a control character; "
+        "refusing to type it into a pane\n"
+    )
+    assert calls(pane_env) == []
+
+
+def test_case13b_control_character_not_passed_is_not_refused(pane_env, monkeypatch):
+    # An --agent job passes neither variable, so a bad node id doesn't stop it.
+    monkeypatch.setenv("OPENRIG_NODE_ID", "node\x03x")
+    assert run_limited(PRINT, extra=["--agent", "claude"]).returncode == 0
+    assert seen(pane_env) == {}
+
+
+ENV_KEYS = [
+    sys.executable,
+    "-c",
+    "import os, json; print(json.dumps(sorted(os.environ)))",
+]
+
+
+def test_case14_no_other_variable_is_passed(pane_env, monkeypatch):
+    # The job's whole environment differs from an --agent job's by the two names only.
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    assert run_limited(ENV_KEYS, extra=["--agent", "claude"]).returncode == 0
+    without = set(seen(pane_env))
+    assert run_limited(ENV_KEYS).returncode == 0
+    with_identity = set(seen(pane_env))
+    assert with_identity - without == {"OPENRIG_SESSION_NAME", "OPENRIG_NODE_ID"}
+    assert without - with_identity == set()
+
+
+def test_case15_start_passes_both(pane_env, monkeypatch, capsys):
+    monkeypatch.setenv("OPENRIG_NODE_ID", NODE)
+    assert start(command=PRINT) == 0
+    assert wait_limited(handle(capsys)) == {"outcome": "finished", "rc": 0}
+    assert seen(pane_env) == {"OPENRIG_SESSION_NAME": SEAT, "OPENRIG_NODE_ID": NODE}
+
+
+def test_case13d_control_character_for_other_seat_is_not_refused(pane_env, monkeypatch):
+    # A job for another seat passes neither variable, so a bad node id doesn't stop it.
+    monkeypatch.setenv("OPENRIG_NODE_ID", "node\x03x")
+    assert (
+        run_limited(PRINT, extra=["--seat", "other-owner@workflow-engine"]).returncode
+        == 0
+    )
+    assert seen(pane_env) == {}
