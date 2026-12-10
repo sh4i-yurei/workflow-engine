@@ -153,11 +153,16 @@ def test_10_restart_restores_agent_and_repairs_terminal(live):
         stderr=subprocess.DEVNULL,
     )
     try:
-        _until(
-            lambda: (
-                server.poll() is None and _herdr(live["session"], "workspace", "list")
-            )
-        )
+
+        def server_ready():
+            if server.poll() is not None:
+                pytest.fail(f"isolated herdr server exited {server.returncode}")
+            try:
+                return _herdr(live["session"], "workspace", "list")
+            except subprocess.CalledProcessError:
+                return None
+
+        _until(server_ready)
         assert _pane(live, agent_logical)["pane_id"] == agent_id
         assert _pane(live, terminal_logical)["pane_id"] == terminal_id
         _until(lambda: _attached(live, agent_logical, agent["canonicalSessionName"]))

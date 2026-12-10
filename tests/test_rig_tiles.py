@@ -645,3 +645,282 @@ def test_watch_pass_is_woken_by_herdr_event(monkeypatch, capsys):
         rig_tiles.watch(FakeAdapter(), clock=lambda: 0)
     logged = json.loads(capsys.readouterr().out.strip())
     assert logged["wake"] == ["herdr", "startup"]
+
+
+def test_desired_state_keeps_stopped_seat_and_full_layout_metadata():
+    rows, nodes, graph = source(
+        [seat("reviewer"), seat("builder"), seat("owner", running=False)]
+    )
+    assert rig_tiles.desired_state(rows, nodes, graph) == {
+        RID: [
+            {
+                "label": "P: owner, builder",
+                "seats": ["p.owner", "p.builder"],
+                "rows": [rows[2], rows[1]],
+                "running": ["p.builder"],
+                "pod": "p",
+                "label_fallback": False,
+            },
+            {
+                "label": "P: reviewer",
+                "seats": ["p.reviewer"],
+                "rows": [rows[0]],
+                "running": ["p.reviewer"],
+                "pod": "p",
+                "label_fallback": False,
+            },
+        ]
+    }
+
+
+def test_plan_exact_actions_for_new_tab_with_reserved_shell():
+    rows, nodes, graph = source([seat("owner", running=False), seat("builder")])
+    desired = rig_tiles.desired_state(rows, nodes, graph)
+    assert rig_tiles.plan(desired, actual()) == {
+        "actions": [
+            {
+                "kind": "create_tab",
+                "workspace_id": WORKSPACE,
+                "label": "P: owner, builder",
+                "seat": "p.owner",
+            },
+            {
+                "kind": "split",
+                "seat": "p.builder",
+                "tab_label": "P: owner, builder",
+                "beside": "p.owner",
+            },
+        ],
+        "issues": [{"seat": "p.owner", "reason": "seat stopped"}],
+    }
+
+
+def test_plan_reports_duplicate_tabs_and_orphaned_job_pane():
+    rows, nodes, graph = source()
+    desired = rig_tiles.desired_state(rows, nodes, graph)
+    state = actual(
+        [pane("p-owner: orphan", "t1", False, "orphan")],
+        [
+            {"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"},
+            {"tab_id": "t2", "workspace_id": WORKSPACE, "label": "P: owner, builder"},
+        ],
+    )
+    assert rig_tiles.plan(desired, state) == {
+        "actions": [],
+        "issues": [
+            {"pane": "orphan", "reason": "orphaned job pane"},
+            {"tab": "P: owner, builder", "reason": "duplicate tabs"},
+        ],
+    }
+
+
+def test_plan_reports_missing_tile_without_splitting_existing_tab():
+    rows, nodes, graph = source()
+    desired = rig_tiles.desired_state(rows, nodes, graph)
+    state = actual(
+        [pane("p.owner")],
+        [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+    )
+    assert rig_tiles.plan(desired, state) == {
+        "actions": [],
+        "issues": [{"seat": "p.builder", "reason": "missing tile"}],
+    }
+
+
+def test_process_info_preserves_foreground_argv():
+    assert rig_tiles._processes(
+        {
+            "process_info": {
+                "foreground_processes": [
+                    {
+                        "argv": [
+                            "node",
+                            "/bin/rig",
+                            "terminal",
+                            "attach",
+                            "p-owner@tile-test",
+                        ]
+                    },
+                    {"argv": ["tmux", "attach-session"]},
+                ]
+            }
+        }
+    ) == [
+        {"args": ["node", "/bin/rig", "terminal", "attach", "p-owner@tile-test"]},
+        {"args": ["tmux", "attach-session"]},
+    ]
+
+
+def test_cli_adapter_reads_herdr_snapshot_and_reports_agent(monkeypatch):
+    calls = []
+    replies = {
+        ("workspace", "list"): {
+            "workspaces": [{"workspace_id": WORKSPACE, "label": RIG}]
+        },
+        ("tab", "list", "--workspace", WORKSPACE): {
+            "tabs": [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner"}]
+        },
+        ("pane", "list", "--workspace", WORKSPACE): {"panes": [{"pane_id": "p1"}]},
+        ("pane", "get", "p1"): {
+            "pane": {
+                "pane_id": "p1",
+                "tab_id": "t1",
+                "workspace_id": WORKSPACE,
+                "label": "p.owner",
+                "agent": "codex",
+            }
+        },
+        ("pane", "process-info", "--pane", "p1"): {
+            "process_info": {
+                "foreground_processes": [
+                    {
+                        "argv": [
+                            "node",
+                            "/bin/rig",
+                            "terminal",
+                            "attach",
+                            "p-owner@tile-test",
+                        ]
+                    }
+                ]
+            }
+        },
+    }
+
+    def fake_run(command, **kwargs):
+        assert kwargs["stdin"] is rig_tiles.subprocess.DEVNULL
+        calls.append(command)
+        args = tuple(command[3:])
+        payload = {"result": replies[args]} if args in replies else {}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", fake_run)
+    adapter = rig_tiles.CLIAdapter("rig-tiles-test")
+    expected = {
+        "workspaces": [{"workspace_id": WORKSPACE, "label": RIG}],
+        "tabs": [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner"}],
+        "panes": [
+            {
+                "pane_id": "p1",
+                "tab_id": "t1",
+                "workspace_id": WORKSPACE,
+                "label": "p.owner",
+                "agent": "codex",
+                "processes": [
+                    {
+                        "args": [
+                            "node",
+                            "/bin/rig",
+                            "terminal",
+                            "attach",
+                            "p-owner@tile-test",
+                        ]
+                    }
+                ],
+                "report_source": None,
+            }
+        ],
+    }
+    assert adapter.read_herdr() == expected
+    action = {
+        "kind": "report",
+        "pane_id": "p1",
+        "agent": "codex",
+        "argv": [
+            "env",
+            "HERDR_AGENT=codex",
+            "rig",
+            "terminal",
+            "attach",
+            "p-owner@tile-test",
+        ],
+    }
+    adapter.apply(action)
+    assert calls[-1] == [
+        "herdr",
+        "--session",
+        "rig-tiles-test",
+        "pane",
+        "report-agent-session",
+        "--source",
+        "rig-tiles",
+        "--agent",
+        "codex",
+        "p1",
+        "--",
+        *action["argv"],
+    ]
+    expected["panes"][0]["report_source"] = "rig-tiles"
+    assert adapter.read_herdr() == expected
+
+
+def test_cli_adapter_apply_uses_safe_herdr_commands(monkeypatch):
+    calls = []
+
+    def fake_run(command, **_):
+        calls.append(command)
+        if command[3:5] == ["tab", "create"]:
+            result = {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}
+        elif command[3:5] == ["pane", "split"]:
+            result = {"pane": {"pane_id": "p2"}}
+        else:
+            result = {}
+        return SimpleNamespace(
+            returncode=0, stdout=json.dumps({"result": result}), stderr=""
+        )
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", fake_run)
+    adapter = rig_tiles.CLIAdapter("rig-tiles-test")
+    assert adapter.apply(
+        {"kind": "create_tab", "workspace_id": WORKSPACE, "label": "P: owner"}
+    ) == {"tab_id": "t1", "pane_id": "p1"}
+    assert adapter.apply({"kind": "split", "beside": "p1"}) == {"pane_id": "p2"}
+    adapter.apply({"kind": "rename_pane", "pane_id": "p2", "label": "p.owner"})
+    adapter.apply(
+        {
+            "kind": "run",
+            "pane_id": "p2",
+            "argv": ["rig", "terminal", "attach", "p-owner@tile-test"],
+        }
+    )
+    assert calls == [
+        [
+            "herdr",
+            "--session",
+            "rig-tiles-test",
+            "tab",
+            "create",
+            "--workspace",
+            WORKSPACE,
+            "--label",
+            "P: owner",
+            "--cwd",
+            rig_tiles.os.getcwd(),
+            "--no-focus",
+        ],
+        [
+            "herdr",
+            "--session",
+            "rig-tiles-test",
+            "pane",
+            "split",
+            "p1",
+            "--direction",
+            "right",
+            "--ratio",
+            "0.5",
+            "--cwd",
+            rig_tiles.os.getcwd(),
+            "--no-focus",
+        ],
+        ["herdr", "--session", "rig-tiles-test", "pane", "rename", "p2", "p.owner"],
+        [
+            "herdr",
+            "--session",
+            "rig-tiles-test",
+            "pane",
+            "run",
+            "p2",
+            "rig terminal attach p-owner@tile-test",
+        ],
+    ]
