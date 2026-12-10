@@ -263,63 +263,53 @@ pods:
               required: true
       # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to
       # (Workflow engine decisions 51 and 52). Both start when queued work arrives for them (cold_start) instead
-      # of staying up between slices. Model and effort follow Token baseline decision 13: builds
-      # and reviews run on Sonnet 5.5 at medium. The builder runs on Codex while Codex has usage
-      # and on Claude otherwise. The pod's owner moves it with `rig seat set-runtime` and notes
-      # each switch on the row (Workflow engine decisions 50 and 51, Token baseline 12 rule 4).
-      # The builder writes code, so its deny list leaves out the code Edit rules every manager
-      # seat carries. It keeps the rules that protect the seat's own permissions and guidance.
-      # The reviewer changes nothing, so it denies every file tool.
-      # Neither seat publishes: the owner pushes, opens the pull request and merges. So both deny
-      # git push, gh and vault-run (which hands out the GitHub token), vault-commit, the lockbox
-      # and web access, and the builder may not edit the vault. The reviewer also denies git
-      # commit, tee and sed -i. These Bash rules match a command's start, so shell redirection
-      # and a script that writes files can't be denied this way; that is a known limit, and the
-      # role text carries the rest. The rules live here per member, not in the agent's settings
-      # fragment, because a fragment merges into the shared folder's .claude/settings.local.json
-      # and would bind every seat working there.
+      # of staying up between slices. The reviewer runs on Sonnet 5.5 at medium (Token baseline
+      # decision 13). The builder runs on Codex at the account's default model, because builds go
+      # to Codex whenever it has usage (decision 51). While Codex is out, the pod's owner moves it
+      # to Claude with `rig seat set-runtime` and notes the switch on the row.
+      # Neither seat publishes: the owner pushes, opens the pull request and merges.
+      # The builder's codex_permissions is a filesystem policy. It reads the whole machine but the
+      # lockbox, and writes only the worktrees, the git folders of the repositories that builds
+      # run in (a worktree's git folder lives in its main repository), the slice files under the
+      # OpenRig workspace, its seat folder, its pod's queue state, the cache and temporary
+      # folders. So it can't write the vault, the team files, the role files or any .claude
+      # folder. Network is on because `rig` reaches the daemon over 127.0.0.1, and a Codex
+      # sandbox with network off can't (OpenRig #275). That also leaves git push, gh and the web
+      # open: Codex has no command deny list, so the role text carries those rules.
+      # Moving the builder back to Claude drops this policy and records no Claude rules, so
+      # after that switch the owner applies the Claude deny list this block carried before
+      # Codex (commit 0c2b4a3) with `rig seat set-permissions --rules`.
+      # The reviewer changes nothing, so it denies every file tool. It also denies git push, gh
+      # and vault-run (which hands out the GitHub token), vault-commit, the lockbox, web access,
+      # git commit, tee and sed -i. These Bash rules match a command's start, so shell
+      # redirection and a script that writes files can't be denied this way; that is a known
+      # limit, and the role text carries the rest. The rules live here per member, not in the
+      # agent's settings fragment, because a fragment merges into the shared folder's
+      # .claude/settings.local.json and would bind every seat working there.
       - id: builder
         agent_ref: "local:../agents/builder"
-        runtime: claude-code
-        model: claude-sonnet-5-5
-        effort: medium
+        runtime: codex
         profile: default
         cold_start: true
         env:
           AGENT_NAME: openrig-team-builder
-        claude_permissions:
-          deny:
-            - AskUserQuestion
-            - EnterPlanMode
-            - ExitPlanMode
-            - mcp__claude_ai_Gmail
-            - mcp__claude_ai_Google_Calendar
-            - mcp__claude_ai_Indeed
-            - mcp__claude_ai_Notion
-            - mcp__claude_ai_Claude_Docs
-            - mcp__claude_ai_Google_Drive
-            - Agent
-            - Workflow
-            - "Edit(~/.claude/hooks/**)"
-            - "Edit(~/.claude/settings.json)"
-            - "Edit(~/.claude/settings.local.json)"
-            - "Edit(~/Documents/workflow-engine/rigs/**)"
-            - "Edit(~/Documents/workflow-engine/agents/**)"
-            - "Edit(~/.openrig/*.json)"
-            - "Edit(~/.openrig/workspace/**/.claude/**)"
-            - "Edit(~/Documents/workflow-engine/.claude/**)"
-            - "Edit(~/.claude/CLAUDE.md)"
-            - "Bash(rig seat set-permissions *)"
-            - "Bash(git push)"
-            - "Bash(git push *)"
-            - "Bash(gh *)"
-            - "Bash(vault-run *)"
-            - "Bash(vault-commit *)"
-            - "Read(~/Documents/lockbox/**)"
-            - WebSearch
-            - WebFetch
-            - "Edit(~/Documents/Second_Brain/**)"
-            - "Edit(~/Documents/lockbox/**)"
+        codex_permissions:
+          approval: never
+          network_access: true
+          filesystem:
+            ":root": read
+            ":tmpdir": write
+            ":slash_tmp": write
+            "~/Documents/worktrees": write
+            "~/Documents/workflow-engine/.git": write
+            "~/Documents/claude-config/.git": write
+            "~/Documents/keepbreathing-infra/.git": write
+            "~/Documents/ci-workflows/.git": write
+            "~/.openrig/workspace": write
+            "~/.openrig/topology/rigs/workflow-engine/seats/openrig-team-builder": write
+            "~/.openrig/shared-docs/rigs/workflow-engine/state/openrig": write
+            "~/.cache": write
+            "~/Documents/lockbox": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
