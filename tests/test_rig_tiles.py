@@ -1249,6 +1249,25 @@ def test_live_case_one_ignores_herdr_default_tab(monkeypatch):
     case(live)
 
 
+def test_live_pane_helper_skips_panes_without_labels(monkeypatch):
+    live_tests = runpy.run_path("tests/local/test_rig_tiles_live.py")
+    helper = live_tests["_pane"]
+    monkeypatch.setitem(
+        helper.__globals__,
+        "_herdr",
+        lambda *args: {
+            "panes": [
+                {"pane_id": "default"},
+                {"pane_id": "seat", "label": "p.owner"},
+            ]
+        },
+    )
+    assert helper({"session": "rig-tiles-test", "workspace": WORKSPACE}, "p.owner") == {
+        "pane_id": "seat",
+        "label": "p.owner",
+    }
+
+
 def planned_state():
     return actual([pane("p.owner"), pane("p.builder")], [dict(TAB)])
 

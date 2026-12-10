@@ -102,7 +102,7 @@ def _pane(live, logical):
     panes = _herdr(live["session"], "pane", "list", "--workspace", live["workspace"])[
         "panes"
     ]
-    found = [pane for pane in panes if pane["label"] == logical]
+    found = [pane for pane in panes if pane.get("label") == logical]
     assert len(found) == 1, (logical, found)
     return found[0]
 
