@@ -1,0 +1,481 @@
+"""The tile reconciler's observable plan and adapter effects."""
+
+from copy import deepcopy
+
+import pytest
+
+from tools import rig_tiles
+
+
+RIG = "tile-test"
+RID = "rig-1"
+WORKSPACE = "w1"
+
+
+def seat(role, pod="p", running=True, runtime="claude-code"):
+    logical = f"{pod}.{role}"
+    return {
+        "rigId": RID,
+        "rigName": RIG,
+        "logicalId": logical,
+        "canonicalSessionName": f"{pod}-{role}@{RIG}",
+        "runtime": runtime,
+        "sessionStatus": "running" if running else "exited",
+    }
+
+
+def source(rows=None, labels=None):
+    rows = rows if rows is not None else [seat("owner"), seat("builder")]
+    labels = labels if labels is not None else {"p": "P"}
+    nodes = [
+        {
+            "rigId": RID,
+            "logicalId": row["logicalId"],
+            "podId": f"id-{row['logicalId'].split('.')[0]}",
+            "podNamespace": row["logicalId"].split(".")[0],
+        }
+        for row in rows
+    ]
+    graph = {
+        "nodes": [
+            {"type": "podGroup", "data": {"podId": f"id-{pod}", "podLabel": label}}
+            for pod, label in labels.items()
+        ],
+        "edges": [],
+    }
+    return rows, nodes, graph
+
+
+def pane(logical, tab="t1", running=True, pane_id=None, reported=True):
+    return {
+        "pane_id": pane_id or f"pane-{logical}",
+        "tab_id": tab,
+        "workspace_id": WORKSPACE,
+        "label": logical,
+        "processes": (
+            [
+                {
+                    "args": [
+                        "rig",
+                        "terminal",
+                        "attach",
+                        f"{logical.replace('.', '-')}@{RIG}",
+                    ]
+                }
+            ]
+            if running
+            else [{"args": ["bash"]}]
+        ),
+        "agent": "claude" if running else None,
+        "agent_status": "working" if running else "unknown",
+        "report_source": "rig-tiles" if reported else None,
+    }
+
+
+def actual(panes=None, tabs=None, workspaces=None):
+    return {
+        "workspaces": workspaces
+        if workspaces is not None
+        else [{"workspace_id": WORKSPACE, "label": RIG}],
+        "tabs": tabs if tabs is not None else [],
+        "panes": panes if panes is not None else [],
+    }
+
+
+class FakeAdapter:
+    def __init__(self, rows=None, nodes=None, graph=None, state=None):
+        defaults = source()
+        self.rows = deepcopy(rows if rows is not None else defaults[0])
+        self.nodes = deepcopy(nodes if nodes is not None else defaults[1])
+        self.graph = deepcopy(graph if graph is not None else defaults[2])
+        self.state = deepcopy(state if state is not None else actual())
+        self.mutations = []
+        self.fail_daemon = False
+
+    def read_rig_ps(self):
+        if self.fail_daemon:
+            raise ConnectionError("127.0.0.1:7433 refused")
+        return deepcopy(self.rows)
+
+    def read_rig_nodes(self, rig_id):
+        assert rig_id == RID
+        return deepcopy(self.nodes)
+
+    def read_rig_graph(self, rig_id):
+        assert rig_id == RID
+        return deepcopy(self.graph)
+
+    def read_herdr(self):
+        return deepcopy(self.state)
+
+    def apply(self, action):
+        self.mutations.append(action)
+        kind = action["kind"]
+        if kind == "create_tab":
+            tab_id = f"t{len(self.state['tabs']) + 1}"
+            self.state["tabs"].append(
+                {"tab_id": tab_id, "workspace_id": WORKSPACE, "label": action["label"]}
+            )
+            self.state["panes"].append(pane("", tab_id, False, f"root-{tab_id}", False))
+            return {"tab_id": tab_id, "pane_id": f"root-{tab_id}"}
+        if kind == "split":
+            new_id = f"split-{len(self.state['panes']) + 1}"
+            self.state["panes"].append(pane("", action["tab_id"], False, new_id, False))
+            return {"pane_id": new_id}
+        if kind in ("rename_pane", "run", "report"):
+            target = next(
+                p for p in self.state["panes"] if p["pane_id"] == action["pane_id"]
+            )
+            if kind == "rename_pane":
+                target["label"] = action["label"]
+            elif kind == "run":
+                target["processes"] = [{"args": action["argv"]}]
+                target["agent"] = (
+                    "codex"
+                    if "HERDR_AGENT=codex" in action["argv"]
+                    else "claude"
+                    if "HERDR_AGENT=claude" in action["argv"]
+                    else None
+                )
+            else:
+                target["report_source"] = "rig-tiles"
+        return {}
+
+
+def run(fake, **kwargs):
+    result = rig_tiles.reconcile(fake, **kwargs)
+    assert result is not None, "reconcile must return its actions and issues"
+    return result
+
+
+def test_01_builds_two_tiles_in_one_tab():
+    fake = FakeAdapter()
+    result = run(fake)
+    assert [(t["label"], t["seats"]) for t in result["desired"][RID]] == [
+        ("P: owner, builder", ["p.owner", "p.builder"])
+    ]
+    assert [p["label"] for p in fake.state["panes"]] == ["p.owner", "p.builder"]
+    assert len([x for x in fake.mutations if x["kind"] == "run"]) == 2
+
+
+def test_02_second_pass_is_noop():
+    fake = FakeAdapter()
+    run(fake)
+    fake.mutations.clear()
+    assert run(fake)["actions"] == []
+    assert fake.mutations == []
+
+
+def test_03_relaunch_repairs_same_pane_without_layout_change():
+    fake = FakeAdapter(
+        state=actual(
+            [pane("p.owner", running=False), pane("p.builder")],
+            [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+        )
+    )
+    before = [p["pane_id"] for p in fake.state["panes"]]
+    result = run(fake, launched=("p-owner@tile-test",), now=10)
+    assert [p["pane_id"] for p in fake.state["panes"]] == before
+    assert [a["kind"] for a in result["actions"]] == ["run"]
+
+
+def test_04_later_reviewer_gets_second_tab():
+    rows, nodes, graph = source([seat("owner"), seat("builder"), seat("reviewer")])
+    fake = FakeAdapter(rows, nodes, graph)
+    run(fake)
+    assert [t["label"] for t in fake.state["tabs"]] == [
+        "P: owner, builder",
+        "P: reviewer",
+    ]
+
+
+def test_05_new_pod_gets_its_own_tab():
+    rows, nodes, graph = source(
+        [seat("owner"), seat("builder"), seat("owner", "q")], {"p": "P", "q": "Q"}
+    )
+    fake = FakeAdapter(rows, nodes, graph)
+    run(fake)
+    assert [t["label"] for t in fake.state["tabs"]] == ["P: owner, builder", "Q: owner"]
+
+
+def test_06_stopped_seat_is_left_and_reported():
+    rows, nodes, graph = source([seat("owner", running=False), seat("builder")])
+    fake = FakeAdapter(
+        rows,
+        nodes,
+        graph,
+        actual(
+            [pane("p.owner", running=False), pane("p.builder")],
+            [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+        ),
+    )
+    assert run(fake)["issues"] == [{"seat": "p.owner", "reason": "seat stopped"}]
+    assert fake.mutations == []
+
+
+def test_07_jobs_tabs_are_untouched():
+    jobs = [
+        pane("p-owner: item run", "jobs", True, "job-1"),
+        pane("p-owner: item old", "jobs", False, "job-2"),
+    ]
+    fake = FakeAdapter(
+        state=actual(
+            jobs, [{"tab_id": "jobs", "workspace_id": WORKSPACE, "label": "Jobs"}]
+        )
+    )
+    run(fake)
+    assert fake.state["panes"][:2] == jobs
+    assert not any(a.get("pane_id") in {"job-1", "job-2"} for a in fake.mutations)
+
+
+def test_08_plain_shell_in_seat_tab_is_reported_and_untouched():
+    shell = pane("scratch", "t1", False, "shell-1")
+    fake = FakeAdapter(
+        state=actual(
+            [pane("p.owner"), shell],
+            [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+        )
+    )
+    result = run(fake)
+    assert shell in fake.state["panes"]
+    assert {"pane": "shell-1", "reason": "non-seat pane"} in result["issues"]
+
+
+def test_09_ambiguous_workspaces_skip_rig():
+    fake = FakeAdapter(
+        state=actual(
+            workspaces=[
+                {"workspace_id": "w1", "label": RIG},
+                {"workspace_id": "w2", "label": "Tile Test (laptop)"},
+            ]
+        )
+    )
+    assert {"rig": RIG, "reason": "two workspaces match"} in run(fake)["issues"]
+    assert fake.mutations == []
+
+
+def test_10_agent_report_has_resume_command():
+    fake = FakeAdapter()
+    run(fake)
+    reports = [x for x in fake.mutations if x["kind"] == "report"]
+    assert len(reports) == 2
+    assert all(x["argv"][-3:-1] == ["terminal", "attach"] for x in reports)
+
+
+def test_11_poll_repairs_after_missed_event_and_reconnect_is_noop():
+    fake = FakeAdapter(
+        state=actual(
+            [pane("p.owner", running=False), pane("p.builder")],
+            [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+        )
+    )
+    retries = {}
+    run(fake, retries=retries, now=0)
+    run(fake, retries=retries, now=60)
+    assert [x["kind"] for x in fake.mutations] == ["run"]
+    fake.mutations.clear()
+    assert run(fake, now=61)["actions"] == []
+
+
+def test_12_two_passes_do_not_duplicate_tiles():
+    fake = FakeAdapter()
+    run(fake)
+    run(fake)
+    assert sorted(p["label"] for p in fake.state["panes"]) == ["p.builder", "p.owner"]
+
+
+def test_13_stopping_owner_does_not_relayout():
+    rows, nodes, graph = source(
+        [seat("owner", running=False), seat("builder"), seat("reviewer")]
+    )
+    fake = FakeAdapter(
+        rows,
+        nodes,
+        graph,
+        actual(
+            [
+                pane("p.owner", "t1", False),
+                pane("p.builder", "t1"),
+                pane("p.reviewer", "t2"),
+            ],
+            [
+                {
+                    "tab_id": "t1",
+                    "workspace_id": WORKSPACE,
+                    "label": "P: owner, builder",
+                },
+                {"tab_id": "t2", "workspace_id": WORKSPACE, "label": "P: reviewer"},
+            ],
+        ),
+    )
+    assert run(fake)["actions"] == []
+    assert fake.mutations == []
+
+
+def test_14_repair_limit_and_launch_reset():
+    fake = FakeAdapter(
+        state=actual(
+            [pane("p.owner", running=False), pane("p.builder")],
+            [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+        )
+    )
+    retries = {}
+    runs = []
+    for instant in (0, 10, 11, 40, 41, 130, 131, 600):
+        run(fake, retries=retries, now=instant)
+        runs.extend(x for x in fake.mutations if x["kind"] == "run")
+        fake.mutations.clear()
+        fake.state["panes"][0]["processes"] = [{"args": ["bash"]}]
+    assert len(runs) == 3
+    assert {"seat": "p.owner", "reason": "attach keeps exiting"} in run(
+        fake, retries=retries, now=601
+    )["issues"]
+    run(fake, retries=retries, now=602, launched=("p-owner@tile-test",))
+    assert [x["kind"] for x in fake.mutations] == ["run"]
+
+
+def test_15_terminal_runtime_has_no_agent_report():
+    rows, nodes, graph = source([seat("owner", runtime="terminal")])
+    fake = FakeAdapter(rows, nodes, graph)
+    run(fake)
+    assert [x["argv"] for x in fake.mutations if x["kind"] == "run"] == [
+        ["rig", "terminal", "attach", "p-owner@tile-test"]
+    ]
+    assert not [x for x in fake.mutations if x["kind"] == "report"]
+
+
+def test_16_no_workspace_skips_rig():
+    fake = FakeAdapter(state=actual(workspaces=[]))
+    assert {"rig": RIG, "reason": "no workspace"} in run(fake)["issues"]
+    assert fake.mutations == []
+
+
+def test_17_interleaved_pods_keep_first_appearance_order():
+    rows, nodes, graph = source(
+        [
+            seat("manager", "program"),
+            seat("reviewer", "p"),
+            seat("owner", "q"),
+            seat("owner", "p"),
+        ],
+        {"program": "Program", "p": "OpenRig team", "q": "Q"},
+    )
+    desired = rig_tiles.desired_state(rows, nodes, graph)
+    assert desired is not None, "desired state must include declared pods"
+    assert [x["label"] for x in desired[RID]] == [
+        "Program: manager",
+        "OpenRig team: owner, reviewer",
+        "Q: owner",
+    ]
+
+
+def test_18_missing_label_falls_back_and_missing_namespace_fails():
+    rows, nodes, graph = source(labels={})
+    desired = rig_tiles.desired_state(rows, nodes, graph)
+    assert desired is not None, "missing pod label must have a fallback"
+    assert desired[RID][0]["label"] == "P: owner, builder"
+    del nodes[0]["podNamespace"]
+    with pytest.raises(ValueError, match="podNamespace"):
+        rig_tiles.desired_state(rows, nodes, graph)
+
+
+def test_19_late_owner_uses_reserved_shell():
+    rows, nodes, graph = source(
+        [seat("owner", running=False), seat("builder"), seat("reviewer", running=False)]
+    )
+    fake = FakeAdapter(rows, nodes, graph)
+    run(fake)
+    assert [t["label"] for t in fake.state["tabs"]] == ["P: owner, builder"]
+    assert [p["label"] for p in fake.state["panes"]] == ["p.owner", "p.builder"]
+    assert fake.state["panes"][0]["processes"] == [{"args": ["bash"]}]
+    old_ids = [p["pane_id"] for p in fake.state["panes"]]
+    fake.mutations.clear()
+    fake.rows[0]["sessionStatus"] = "running"
+    run(fake, launched=("p-owner@tile-test",))
+    assert [p["pane_id"] for p in fake.state["panes"]] == old_ids
+    assert [a["kind"] for a in fake.mutations] == ["run", "report"]
+
+
+def test_20_codex_report_includes_complete_argv():
+    rows, nodes, graph = source([seat("owner", runtime="codex")])
+    fake = FakeAdapter(rows, nodes, graph)
+    run(fake)
+    assert [x["argv"] for x in fake.mutations if x["kind"] == "report"] == [
+        ["env", "HERDR_AGENT=codex", "rig", "terminal", "attach", "p-owner@tile-test"]
+    ]
+
+
+def test_21_herdr_reconnect_wakes_one_noop_pass():
+    fake = FakeAdapter()
+    run(fake)
+    fake.mutations.clear()
+    result = rig_tiles.watch(fake, clock=lambda: 1, stop=lambda: True)
+    assert result is not None, "watch must return the reconnect pass"
+    assert result["wake"] == "herdr-reconnect"
+    assert fake.mutations == []
+
+
+def test_22_duplicate_labels_are_reported_without_third_tile():
+    fake = FakeAdapter(
+        state=actual(
+            [pane("p.owner", pane_id="a"), pane("p.owner", pane_id="b")],
+            [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+        )
+    )
+    result = run(fake)
+    assert {
+        "seat": "p.owner",
+        "reason": "duplicate tiles",
+        "panes": ["a", "b"],
+    } in result["issues"]
+    assert len([p for p in fake.state["panes"] if p["label"] == "p.owner"]) == 2
+
+
+def test_23_moved_tile_is_not_duplicated():
+    fake = FakeAdapter(
+        state=actual(
+            [pane("p.owner", "other")],
+            [{"tab_id": "other", "workspace_id": WORKSPACE, "label": "Other"}],
+        )
+    )
+    run(fake)
+    assert len([p for p in fake.state["panes"] if p["label"] == "p.owner"]) == 1
+
+
+def test_24_all_stopped_leaves_every_tile():
+    rows, nodes, graph = source(
+        [seat("owner", running=False), seat("builder", running=False)]
+    )
+    fake = FakeAdapter(
+        rows,
+        nodes,
+        graph,
+        actual(
+            [pane("p.owner", running=False), pane("p.builder", running=False)],
+            [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+        ),
+    )
+    result = run(fake)
+    assert fake.mutations == []
+    assert result["issues"] == [
+        {"seat": "p.owner", "reason": "seat stopped"},
+        {"seat": "p.builder", "reason": "seat stopped"},
+    ]
+
+
+def test_25_daemon_refusal_prevents_mutation():
+    fake = FakeAdapter()
+    fake.fail_daemon = True
+    with pytest.raises(ConnectionError, match="127.0.0.1:7433"):
+        rig_tiles.reconcile(fake)
+    assert fake.mutations == []
+
+
+def test_26_workspace_slug_discards_suffix():
+    fake = FakeAdapter(
+        state=actual(
+            workspaces=[{"workspace_id": WORKSPACE, "label": "Tile Test (laptop)"}]
+        )
+    )
+    run(fake)
+    assert len(fake.state["tabs"]) == 1
