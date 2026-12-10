@@ -4,6 +4,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import queue
+import runpy
 from types import SimpleNamespace
 
 import pytest
@@ -988,7 +989,14 @@ def message(call, *args):
 
 @pytest.mark.parametrize(
     "key",
-    ["rigId", "logicalId", "rigName", "canonicalSessionName", "runtime", "sessionStatus"],
+    [
+        "rigId",
+        "logicalId",
+        "rigName",
+        "canonicalSessionName",
+        "runtime",
+        "sessionStatus",
+    ],
 )
 def test_desired_state_names_the_missing_rig_ps_field(key):
     rows, nodes, graph = source()
@@ -1067,7 +1075,8 @@ def test_desired_state_orders_known_roles_then_unknown_roles_by_name():
     roles = ["zeta", "rules", "abc", "reviewer", "builder", "owner"]
     rows, nodes, graph = source([seat(role, "a") for role in roles], {"a": "A"})
     assert [
-        (t["label"], t["seats"]) for t in rig_tiles.desired_state(rows, nodes, graph)[RID]
+        (t["label"], t["seats"])
+        for t in rig_tiles.desired_state(rows, nodes, graph)[RID]
     ] == [
         ("A: owner, builder", ["a.owner", "a.builder"]),
         ("A: reviewer, rules", ["a.reviewer", "a.rules"]),
@@ -1097,6 +1106,149 @@ def test_plan_matches_workspace_slug_without_edge_punctuation():
     assert rig_tiles.plan(desired, state)["issues"] == []
 
 
+@pytest.mark.parametrize("label_value", [None, "missing"])
+def test_unlabelled_herdr_objects_do_not_abort_a_pass(label_value):
+    state = actual(
+        [pane("p.owner"), pane("unused", "t2", running=False)],
+        [dict(TAB), {"tab_id": "t2", "workspace_id": WORKSPACE, "label": None}],
+        [
+            {"workspace_id": WORKSPACE, "label": RIG},
+            {"workspace_id": "other", "label": None},
+        ],
+    )
+    state["panes"][1]["label"] = None
+    if label_value == "missing":
+        state["workspaces"][1].pop("label")
+        state["tabs"][1].pop("label")
+        state["panes"][1].pop("label")
+    result = run(FakeAdapter(state=state))
+    assert result["issues"] == [{"seat": "p.builder", "reason": "missing tile"}]
+
+
+def test_null_workspace_label_does_not_match_a_named_rig():
+    rows, nodes, graph = source()
+    for row in rows:
+        row["rigName"] = "xxxx"
+    state = actual(
+        workspaces=[
+            {"workspace_id": WORKSPACE, "label": "xxxx"},
+            {"workspace_id": "other", "label": None},
+        ]
+    )
+    result = run(FakeAdapter(rows, nodes, graph, state))
+    assert result["actions"][0]["kind"] == "create_tab"
+    assert result["issues"] == []
+
+
+def test_plan_names_invalid_label_on_a_tab_without_panes():
+    state = planned_state()
+    state["tabs"].append({"tab_id": "t2", "workspace_id": WORKSPACE, "label": 42})
+    assert (
+        message(rig_tiles.plan, desired_of(), state) == "tab: missing or invalid label"
+    )
+
+
+@pytest.mark.parametrize("object_kind", ["pane", "tab"])
+def test_reconcile_names_invalid_label_outside_the_rig_workspace(object_kind):
+    state = actual(
+        workspaces=[
+            {"workspace_id": WORKSPACE, "label": RIG},
+            {"workspace_id": "other", "label": "other"},
+        ],
+        tabs=[{"tab_id": "t2", "workspace_id": "other", "label": "Other"}],
+        panes=[
+            {"pane_id": "p2", "tab_id": "t2", "workspace_id": "other", "label": "other"}
+        ],
+    )
+    state["panes" if object_kind == "pane" else "tabs"][0]["label"] = 42
+    assert message(rig_tiles.reconcile, FakeAdapter(state=state)) == (
+        f"{object_kind}: missing or invalid label"
+    )
+
+
+@pytest.mark.parametrize("attached", [False, True])
+def test_live_fixture_accepts_only_default_tab_without_seat_tiles(
+    monkeypatch, attached
+):
+    live_tests = runpy.run_path("tests/local/test_rig_tiles_live.py")
+    fixture = live_tests["live"].__wrapped__
+    globals_ = fixture.__globals__
+    monkeypatch.setenv("RIG_TILES_LIVE_RIG", "tile-test-live")
+    monkeypatch.setenv("RIG_TILES_LIVE_HERDR_SESSION", "rig-tiles-test")
+    rows = [seat("owner"), seat("builder", runtime="terminal")]
+    for row in rows:
+        row["rigName"] = "tile-test-live"
+    monkeypatch.setitem(
+        globals_,
+        "_call",
+        lambda *args: json.dumps(rows),
+    )
+
+    def herdr(_session, *args):
+        if args[:2] == ("workspace", "list"):
+            return {"workspaces": []}
+        if args[:2] == ("workspace", "create"):
+            return {"workspace": {"workspace_id": WORKSPACE, "label": "tile-test-live"}}
+        if args[:2] == ("tab", "list"):
+            return {"tabs": [{"tab_id": "t1", "label": "1"}]}
+        if args[:2] == ("pane", "list"):
+            return {"panes": [{"pane_id": "p1", "label": None}]}
+        if args[:2] == ("pane", "process-info"):
+            return {
+                "process_info": {
+                    "foreground_processes": [
+                        {
+                            "argv": (
+                                [
+                                    "rig",
+                                    "terminal",
+                                    "attach",
+                                    rows[0]["canonicalSessionName"],
+                                ]
+                                if attached
+                                else ["bash"]
+                            )
+                        }
+                    ]
+                }
+            }
+        raise AssertionError(args)
+
+    monkeypatch.setitem(globals_, "_herdr", herdr)
+    if attached:
+        with pytest.raises(AssertionError, match="without seat tiles"):
+            fixture()
+    else:
+        assert fixture()["workspace"] == WORKSPACE
+
+
+def test_live_case_one_ignores_herdr_default_tab(monkeypatch):
+    live_tests = runpy.run_path("tests/local/test_rig_tiles_live.py")
+    case = live_tests["test_01_creates_one_tile_per_running_seat"]
+    globals_ = case.__globals__
+    live = {
+        "session": "rig-tiles-test",
+        "workspace": WORKSPACE,
+        "adapter": object(),
+        "agent": seat("owner"),
+        "terminal": seat("builder", runtime="terminal"),
+    }
+    monkeypatch.setattr(
+        rig_tiles,
+        "reconcile",
+        lambda *args, **kwargs: {"desired": {RID: [{"label": "P: owner, builder"}]}},
+    )
+    monkeypatch.setitem(
+        globals_,
+        "_herdr",
+        lambda *args: {"tabs": [{"label": "1"}, {"label": "P: owner, builder"}]},
+    )
+    monkeypatch.setitem(globals_, "_pane", lambda *args: {"pane_id": "p1"})
+    monkeypatch.setitem(globals_, "_attached", lambda *args: True)
+    monkeypatch.setitem(globals_, "_until", lambda check: check())
+    case(live)
+
+
 def planned_state():
     return actual([pane("p.owner"), pane("p.builder")], [dict(TAB)])
 
@@ -1108,7 +1260,11 @@ def planned_state():
         (lambda s: s.pop("tabs"), "herdr: missing or invalid tabs"),
         (lambda s: s.pop("panes"), "herdr: missing or invalid panes"),
         (
-            lambda s: s["workspaces"][0].pop("label"),
+            lambda s: s["workspaces"][0].update(label=42),
+            "workspace: missing or invalid label",
+        ),
+        (
+            lambda s: s["workspaces"].__setitem__(0, None),
             "workspace: missing or invalid label",
         ),
         (
@@ -1119,12 +1275,12 @@ def planned_state():
             lambda s: s["tabs"][0].pop("workspace_id"),
             "tab: missing or invalid workspace_id",
         ),
-        (lambda s: s["tabs"][0].pop("label"), "tab: missing or invalid label"),
+        (lambda s: s["tabs"][0].update(label=42), "tab: missing or invalid label"),
         (
             lambda s: s["panes"][0].pop("workspace_id"),
             "pane: missing or invalid workspace_id",
         ),
-        (lambda s: s["panes"][0].pop("label"), "pane: missing or invalid label"),
+        (lambda s: s["panes"][0].update(label=42), "pane: missing or invalid label"),
     ],
 )
 def test_plan_names_the_malformed_herdr_field(corrupt, expected):
@@ -1257,7 +1413,14 @@ def test_plan_repairs_a_later_seat_when_an_earlier_one_has_no_tile():
             {
                 "kind": "run",
                 "pane_id": "pane-p.builder",
-                "argv": ["env", "HERDR_AGENT=claude", "rig", "terminal", "attach", "p-builder@tile-test"],
+                "argv": [
+                    "env",
+                    "HERDR_AGENT=claude",
+                    "rig",
+                    "terminal",
+                    "attach",
+                    "p-builder@tile-test",
+                ],
             }
         ],
         "issues": [{"seat": "p.owner", "reason": "missing tile"}],
@@ -1273,7 +1436,10 @@ def test_plan_tracks_repair_attempts_by_pane_and_forgets_attached_panes():
 
 
 def test_plan_reports_only_unique_running_seats_and_scans_past_skipped_ones():
-    first, second = pane("p.owner", reported=False), pane("p.owner", pane_id="again", reported=False)
+    first, second = (
+        pane("p.owner", reported=False),
+        pane("p.owner", pane_id="again", reported=False),
+    )
     state = actual([first, second, pane("p.builder", reported=False)], [dict(TAB)])
     result = rig_tiles.plan(desired_of(), state)
     assert [(a["kind"], a["pane_id"]) for a in result["actions"]] == [
@@ -1320,7 +1486,10 @@ def test_attached_recognises_a_rig_attach_for_the_session(args, expected):
 
 def test_attached_ignores_panes_without_processes_and_odd_process_entries():
     assert rig_tiles._attached({}, "s") is False
-    assert rig_tiles._attached({"processes": ["bash", None, {"args": "rig"}]}, "s") is False
+    assert (
+        rig_tiles._attached({"processes": ["bash", None, {"args": "rig"}]}, "s")
+        is False
+    )
     good = {"args": ["rig", "terminal", "attach", "s"]}
     assert rig_tiles._attached({"processes": ["bash", good]}, "s") is True
 
@@ -1373,10 +1542,22 @@ def test_reconcile_sends_exact_split_and_report_actions_once():
     fake = SilentReports()
     result = run(fake)
     assert [m for m in fake.mutations if m["kind"] in ("create_tab", "split")] == [
-        {"kind": "create_tab", "workspace_id": WORKSPACE, "label": "P: owner, builder", "seat": "p.owner"},
+        {
+            "kind": "create_tab",
+            "workspace_id": WORKSPACE,
+            "label": "P: owner, builder",
+            "seat": "p.owner",
+        },
         {"kind": "split", "seat": "p.builder", "tab_id": "t1", "beside": "root-t1"},
     ]
-    argv = lambda who: ["env", "HERDR_AGENT=claude", "rig", "terminal", "attach", f"p-{who}@tile-test"]
+    argv = lambda who: [
+        "env",
+        "HERDR_AGENT=claude",
+        "rig",
+        "terminal",
+        "attach",
+        f"p-{who}@tile-test",
+    ]
     reports = [
         {"kind": "report", "pane_id": pane_id, "agent": "claude", "argv": argv(who)}
         for pane_id, who in (("root-t1", "owner"), ("split-2", "builder"))
@@ -1393,7 +1574,10 @@ def test_reconcile_reports_each_detected_agent_once_after_a_plan_report():
     fake = SilentReports(state=state)
     result = run(fake)
     assert [m["pane_id"] for m in fake.mutations] == ["pane-p.owner", "pane-p.builder"]
-    assert [a["pane_id"] for a in result["actions"]] == ["pane-p.owner", "pane-p.builder"]
+    assert [a["pane_id"] for a in result["actions"]] == [
+        "pane-p.owner",
+        "pane-p.builder",
+    ]
 
 
 def test_reconcile_second_pass_scans_past_non_seat_panes():
@@ -1415,7 +1599,9 @@ class Recorder:
 
     def __init__(self, returncode=0, stdout="", stderr=""):
         self.calls = []
-        self.reply = SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+        self.reply = SimpleNamespace(
+            returncode=returncode, stdout=stdout, stderr=stderr
+        )
 
     def __call__(self, command, **kwargs):
         self.calls.append((command, kwargs))
@@ -1481,9 +1667,7 @@ def herdr_replies():
         ("pane", "list"): {"result": {"panes": [{"pane_id": "p1"}]}},
         ("pane", "get"): {"result": {"pane": {"pane_id": "p1", "label": "p.owner"}}},
         ("pane", "process-info"): {
-            "result": {
-                "process_info": {"foreground_processes": [{"argv": ["rig"]}]}
-            }
+            "result": {"process_info": {"foreground_processes": [{"argv": ["rig"]}]}}
         },
     }
 
@@ -1508,17 +1692,41 @@ def test_read_herdr_snapshot_from_valid_replies():
 @pytest.mark.parametrize(
     "corrupt, expected",
     [
-        (lambda r: r[("workspace", "list")].clear(), "workspace list: missing or invalid result"),
-        (lambda r: r[("workspace", "list")]["result"].clear(), "workspace list: missing or invalid workspaces"),
-        (lambda r: r[("workspace", "list")]["result"]["workspaces"][0].clear(), "workspace list: missing or invalid workspace_id"),
+        (
+            lambda r: r[("workspace", "list")].clear(),
+            "workspace list: missing or invalid result",
+        ),
+        (
+            lambda r: r[("workspace", "list")]["result"].clear(),
+            "workspace list: missing or invalid workspaces",
+        ),
+        (
+            lambda r: r[("workspace", "list")]["result"]["workspaces"][0].clear(),
+            "workspace list: missing or invalid workspace_id",
+        ),
         (lambda r: r[("tab", "list")].clear(), "tab list: missing or invalid result"),
-        (lambda r: r[("tab", "list")]["result"].clear(), "tab list: missing or invalid tabs"),
+        (
+            lambda r: r[("tab", "list")]["result"].clear(),
+            "tab list: missing or invalid tabs",
+        ),
         (lambda r: r[("pane", "list")].clear(), "pane list: missing or invalid result"),
-        (lambda r: r[("pane", "list")]["result"].clear(), "pane list: missing or invalid panes"),
-        (lambda r: r[("pane", "list")]["result"]["panes"][0].clear(), "pane list: missing or invalid pane_id"),
+        (
+            lambda r: r[("pane", "list")]["result"].clear(),
+            "pane list: missing or invalid panes",
+        ),
+        (
+            lambda r: r[("pane", "list")]["result"]["panes"][0].clear(),
+            "pane list: missing or invalid pane_id",
+        ),
         (lambda r: r[("pane", "get")].clear(), "pane get: missing or invalid result"),
-        (lambda r: r[("pane", "get")]["result"].clear(), "pane get: missing or invalid pane"),
-        (lambda r: r[("pane", "process-info")].clear(), "pane process-info: missing or invalid result"),
+        (
+            lambda r: r[("pane", "get")]["result"].clear(),
+            "pane get: missing or invalid pane",
+        ),
+        (
+            lambda r: r[("pane", "process-info")].clear(),
+            "pane process-info: missing or invalid result",
+        ),
     ],
 )
 def test_read_herdr_names_the_malformed_reply(corrupt, expected):
@@ -1533,8 +1741,14 @@ def test_read_herdr_names_the_malformed_reply(corrupt, expected):
         ({}, "tab create: missing or invalid result"),
         ({"result": {}}, "tab create: missing or invalid tab"),
         ({"result": {"tab": {}}}, "tab create: missing or invalid root_pane"),
-        ({"result": {"tab": {}, "root_pane": {}}}, "tab create: missing or invalid tab_id"),
-        ({"result": {"tab": {"tab_id": "t"}, "root_pane": {}}}, "tab create: missing or invalid pane_id"),
+        (
+            {"result": {"tab": {}, "root_pane": {}}},
+            "tab create: missing or invalid tab_id",
+        ),
+        (
+            {"result": {"tab": {"tab_id": "t"}, "root_pane": {}}},
+            "tab create: missing or invalid pane_id",
+        ),
     ],
 )
 def test_apply_create_tab_names_the_malformed_reply(reply, expected):
@@ -1559,7 +1773,9 @@ def test_apply_split_names_the_malformed_reply(reply, expected):
 
 
 def test_apply_rejects_an_unknown_action():
-    assert message(rig_tiles.CLIAdapter().apply, {"kind": "nope"}) == "unknown action nope"
+    assert (
+        message(rig_tiles.CLIAdapter().apply, {"kind": "nope"}) == "unknown action nope"
+    )
 
 
 class Stream:
@@ -1759,7 +1975,12 @@ class ScriptedWakes:
     """A wake queue whose waits follow a script: wake, empty or stop."""
 
     def __init__(self, script, extra=()):
-        self.script, self.extra, self.items, self.timeouts = list(script), list(extra), [], []
+        self.script, self.extra, self.items, self.timeouts = (
+            list(script),
+            list(extra),
+            [],
+            [],
+        )
         self.put_calls = 0
 
     def put(self, item):
@@ -1808,7 +2029,10 @@ class WatchHarness:
         monkeypatch.setattr(rig_tiles.time, "sleep", self.sleeps.append)
         monkeypatch.setattr(rig_tiles, "reconcile", fake_reconcile)
         monkeypatch.setattr(
-            rig_tiles, "print", lambda *a, **k: self.printed.append((a, k)), raising=False
+            rig_tiles,
+            "print",
+            lambda *a, **k: self.printed.append((a, k)),
+            raising=False,
         )
 
     def clock(self):
@@ -1831,7 +2055,9 @@ def running_row(role):
 
 
 def test_watch_starts_both_event_threads_and_polls_every_minute(monkeypatch):
-    harness = WatchHarness(monkeypatch, ["wake", "empty", "stop"], times=[0, 0, 1, 61, 61, 62, 62])
+    harness = WatchHarness(
+        monkeypatch, ["wake", "empty", "stop"], times=[0, 0, 1, 61, 61, 62, 62]
+    )
     owner, builder = running_row("owner"), running_row("builder")
     adapter = RowsAdapter([owner], [owner, builder])
     with pytest.raises(StopIteration):
@@ -1844,13 +2070,33 @@ def test_watch_starts_both_event_threads_and_polls_every_minute(monkeypatch):
     assert harness.sleeps == [0.5, 0.5]
     retries = harness.reconciles[0][1]
     assert retries == {} and harness.reconciles[1][1] is retries
-    assert [(adapter_, now, launched) for adapter_, _, now, launched in harness.reconciles] == [
+    assert [
+        (adapter_, now, launched) for adapter_, _, now, launched in harness.reconciles
+    ] == [
         (adapter, 1, {"p-owner@tile-test"}),
         (adapter, 62, {"p-builder@tile-test"}),
     ]
     assert [(a[0], k) for a, k in harness.printed] == [
-        (json.dumps({"wake": ["startup"], "actions": [{"kind": "run"}], "issues": [{"seat": "s"}]}), {"flush": True}),
-        (json.dumps({"wake": ["poll"], "actions": [{"kind": "run"}], "issues": [{"seat": "s"}]}), {"flush": True}),
+        (
+            json.dumps(
+                {
+                    "wake": ["startup"],
+                    "actions": [{"kind": "run"}],
+                    "issues": [{"seat": "s"}],
+                }
+            ),
+            {"flush": True},
+        ),
+        (
+            json.dumps(
+                {
+                    "wake": ["poll"],
+                    "actions": [{"kind": "run"}],
+                    "issues": [{"seat": "s"}],
+                }
+            ),
+            {"flush": True},
+        ),
     ]
 
 
@@ -1861,7 +2107,11 @@ def test_watch_merges_every_pending_wake_into_one_pass(monkeypatch):
     with pytest.raises(StopIteration):
         rig_tiles.watch(RowsAdapter([owner]), clock=harness.clock)
     assert harness.reconciles[0][3] == {"p-owner@tile-test", "x@r"}
-    assert json.loads(harness.printed[0][0][0])["wake"] == ["herdr", "openrig", "startup"]
+    assert json.loads(harness.printed[0][0][0])["wake"] == [
+        "herdr",
+        "openrig",
+        "startup",
+    ]
 
 
 def test_watch_reports_a_failed_pass_and_keeps_watching(monkeypatch):
@@ -1892,7 +2142,10 @@ def test_watch_stop_runs_one_pass_and_names_the_wake(monkeypatch):
         "wake": "herdr-reconnect",
     }
     assert calls == [(adapter, None, 7)]
-    assert rig_tiles.watch(adapter, clock=lambda: 3, stop=lambda: True)["wake"] == "herdr-reconnect"
+    assert (
+        rig_tiles.watch(adapter, clock=lambda: 3, stop=lambda: True)["wake"]
+        == "herdr-reconnect"
+    )
     assert calls[1] == (adapter, None, 3)
 
 
@@ -1906,13 +2159,21 @@ def test_main_hands_off_to_the_dev_container_with_the_same_arguments(monkeypatch
     assert rig_tiles.main() == 3
     script = rig_tiles.os.path.realpath(rig_tiles.__file__)
     assert recorder.calls == [
-        (["distrobox", "enter", "dev", "--", "env", "PATH=/p", script, "status"], {"check": False}),
-        (["distrobox", "enter", "dev", "--", "env", "PATH=/p", script, "watch"], {"check": False}),
+        (
+            ["distrobox", "enter", "dev", "--", "env", "PATH=/p", script, "status"],
+            {"check": False},
+        ),
+        (
+            ["distrobox", "enter", "dev", "--", "env", "PATH=/p", script, "watch"],
+            {"check": False},
+        ),
     ]
 
 
 def test_main_runs_in_place_when_given_an_adapter_or_inside_dev(monkeypatch, capsys):
-    monkeypatch.setattr(rig_tiles.subprocess, "run", lambda *a, **k: pytest.fail("handed off"))
+    monkeypatch.setattr(
+        rig_tiles.subprocess, "run", lambda *a, **k: pytest.fail("handed off")
+    )
     monkeypatch.setattr(rig_tiles, "_inside_dev", lambda: False)
     assert rig_tiles.main(["status"], adapter=FakeAdapter()) == 0
     monkeypatch.setattr(rig_tiles, "_inside_dev", lambda: True)
@@ -1920,7 +2181,9 @@ def test_main_runs_in_place_when_given_an_adapter_or_inside_dev(monkeypatch, cap
     assert capsys.readouterr().out.splitlines() == ["[]", "[]"]
 
 
-def test_main_builds_the_cli_adapter_from_the_herdr_session_variable(monkeypatch, capsys):
+def test_main_builds_the_cli_adapter_from_the_herdr_session_variable(
+    monkeypatch, capsys
+):
     made = []
 
     def build(session):
@@ -1945,7 +2208,9 @@ def test_main_prints_reconcile_and_status_results_as_json(monkeypatch, capsys):
     assert [a["kind"] for a in printed["actions"]][:2] == ["create_tab", "split"]
     state = actual([pane("p.owner")], [dict(TAB)])
     assert rig_tiles.main(["status"], adapter=FakeAdapter(state=state)) == 0
-    assert json.loads(capsys.readouterr().out) == [{"seat": "p.builder", "reason": "missing tile"}]
+    assert json.loads(capsys.readouterr().out) == [
+        {"seat": "p.builder", "reason": "missing tile"}
+    ]
 
 
 def test_main_runs_the_watch_loop_for_watch_mode(monkeypatch):
@@ -2001,13 +2266,17 @@ def test_plan_and_reconcile_schedule_the_first_repair_from_time_zero():
     rig_tiles.plan(desired_of(), state, retries, launched=("p-owner@tile-test",))
     assert retries == {"pane-p.owner": {"count": 1, "next": 30}}
     retries = {}
-    rig_tiles.reconcile(FakeAdapter(state=state), retries, launched=("p-owner@tile-test",))
+    rig_tiles.reconcile(
+        FakeAdapter(state=state), retries, launched=("p-owner@tile-test",)
+    )
     assert retries["pane-p.owner"] == {"count": 1, "next": 30}
 
 
 def test_plan_identifies_an_unlabelled_pane_by_its_attach_process():
     attached = pane("", "t1", True, "loose", True)
-    attached["processes"] = [{"args": ["rig", "terminal", "attach", "p-owner@tile-test"]}]
+    attached["processes"] = [
+        {"args": ["rig", "terminal", "attach", "p-owner@tile-test"]}
+    ]
     state = actual([attached, pane("p.builder")], [dict(TAB)])
     result = rig_tiles.plan(desired_of(), state)
     assert result["issues"] == [] and result["actions"] == []
@@ -2029,7 +2298,12 @@ class MalformedReplies(FakeAdapter):
         ({"create_tab": {"tab_id": "t"}}, "create_tab: missing or invalid pane_id"),
         ({"create_tab": {"pane_id": "p"}}, "create_tab: missing or invalid tab_id"),
         (
-            {"create_tab": {"tab_id": "t1", "pane_id": "root-t1"}, "rename_pane": {}, "run": {}, "split": {}},
+            {
+                "create_tab": {"tab_id": "t1", "pane_id": "root-t1"},
+                "rename_pane": {},
+                "run": {},
+                "split": {},
+            },
             "split: missing or invalid pane_id",
         ),
     ],
@@ -2094,7 +2368,9 @@ def test_read_rig_ps_runs_the_listing_and_checks_its_shape(monkeypatch):
     assert recorder.calls[0][0] == ["rig", "ps", "--nodes", "-A", "--json"]
     monkeypatch.setattr(rig_tiles.subprocess, "run", Recorder(stdout="{}"))
     assert message(rig_tiles.CLIAdapter().read_rig_ps) == "rig ps: expected list"
-    monkeypatch.setattr(rig_tiles.subprocess, "run", Recorder(returncode=1, stderr="down"))
+    monkeypatch.setattr(
+        rig_tiles.subprocess, "run", Recorder(returncode=1, stderr="down")
+    )
     with pytest.raises(ConnectionError) as caught:
         rig_tiles.CLIAdapter().read_rig_ps()
     assert str(caught.value) == "127.0.0.1:7433: rig ps --nodes failed: down"

@@ -67,9 +67,27 @@ def live():
     else:
         assert len(matches) == 1
         workspace = matches[0]
-    assert not _herdr(session, "tab", "list", "--workspace", workspace["workspace_id"])[
-        "tabs"
-    ], "isolated workspace must start empty"
+    seat_labels = {row["logicalId"] for row in rows}
+    panes = _herdr(session, "pane", "list", "--workspace", workspace["workspace_id"])[
+        "panes"
+    ]
+    assert not any(
+        pane.get("label") in seat_labels
+        or any(
+            rig_tiles._attached(
+                {
+                    "processes": rig_tiles._processes(
+                        _herdr(
+                            session, "pane", "process-info", "--pane", pane["pane_id"]
+                        )
+                    )
+                },
+                row["canonicalSessionName"],
+            )
+            for row in rows
+        )
+        for pane in panes
+    ), "isolated workspace must start without seat tiles"
     return {
         "rig": rig,
         "session": session,
@@ -108,7 +126,9 @@ def test_01_creates_one_tile_per_running_seat(live):
     expected_tabs = [
         spec["label"] for spec in result["desired"][live["agent"]["rigId"]]
     ]
-    assert [tab["label"] for tab in tabs] == expected_tabs
+    assert [
+        tab["label"] for tab in tabs if tab["label"] in expected_tabs
+    ] == expected_tabs
     for row in (live["agent"], live["terminal"]):
         logical, name = row["logicalId"], row["canonicalSessionName"]
         pane = _pane(live, logical)

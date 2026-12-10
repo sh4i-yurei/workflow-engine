@@ -32,6 +32,17 @@ def _field(value, name, source, kind=str):
     return value[name]
 
 
+def _label(value, source):
+    if not isinstance(value, dict):
+        raise ValueError(f"{source}: missing or invalid label")
+    label = value.get("label")
+    if label is None:
+        return ""
+    if not isinstance(label, str):
+        raise ValueError(f"{source}: missing or invalid label")
+    return label
+
+
 def _slug(label):
     label = re.sub(r"\s*\[[^\[\]]*\]$|\s*\([^()]*\)$", "", label)
     return re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
@@ -149,9 +160,7 @@ def plan(desired, actual, retries=None, now=0, launched=()):
         if not specs:
             continue
         rig_name = _field(specs[0]["rows"][0], "rigName", "rig ps")
-        matches = [
-            w for w in workspaces if _slug(_field(w, "label", "workspace")) == rig_name
-        ]
+        matches = [w for w in workspaces if _slug(_label(w, "workspace")) == rig_name]
         if len(matches) != 1:
             issues.append(
                 {
@@ -166,9 +175,9 @@ def plan(desired, actual, retries=None, now=0, launched=()):
         rows = {row["logicalId"]: row for spec in specs for row in spec["rows"]}
         identified = defaultdict(list)
         for pane in ws_panes:
-            label = _field(pane, "label", "pane")
+            label = _label(pane, "pane")
             tab = next((t for t in ws_tabs if t["tab_id"] == pane["tab_id"]), None)
-            if tab is None or JOBS.fullmatch(_field(tab, "label", "tab")):
+            if tab is None or JOBS.fullmatch(_label(tab, "tab")):
                 continue
             if JOB_PANE.fullmatch(label):
                 issues.append({"pane": pane["pane_id"], "reason": "orphaned job pane"})
@@ -206,7 +215,7 @@ def plan(desired, actual, retries=None, now=0, launched=()):
                     if logical in identified:
                         issues.append({"seat": logical, "reason": "seat stopped"})
                 continue
-            matches = [t for t in ws_tabs if t["label"] == spec["label"]]
+            matches = [t for t in ws_tabs if _label(t, "tab") == spec["label"]]
             tab = matches[0] if len(matches) == 1 else None
             if len(matches) > 1:
                 issues.append({"tab": spec["label"], "reason": "duplicate tabs"})
@@ -338,9 +347,11 @@ def reconcile(adapter, retries=None, now=0, launched=()):
             for r in spec["rows"]
         }
         references = {
-            p["label"]: p["pane_id"] for p in actual["panes"] if p["label"] in rows
+            _label(p, "pane"): p["pane_id"]
+            for p in actual["panes"]
+            if _label(p, "pane") in rows
         }
-        tabs = {t["label"]: t["tab_id"] for t in actual["tabs"]}
+        tabs = {_label(t, "tab"): t["tab_id"] for t in actual["tabs"]}
         for action in result["actions"]:
             kind = action["kind"]
             if kind == "create_tab":
