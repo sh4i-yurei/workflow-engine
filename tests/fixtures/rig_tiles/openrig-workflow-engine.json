@@ -1,0 +1,133 @@
+{
+  "recordedAt": "2026-12-10",
+  "versions": {
+    "OpenRig": "0.7.30",
+    "herdr": "0.9.5"
+  },
+  "sources": {
+    "ps": "rig ps --nodes -A --json",
+    "nodes": "GET /api/rigs/01M7Y3D064YSYQ86WXWWB4TG1W/nodes",
+    "graph": "GET /api/rigs/01M7Y3D064YSYQ86WXWWB4TG1W/graph"
+  },
+  "ps": [
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "logicalId": "program.manager",
+      "canonicalSessionName": "program-manager@workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "logicalId": "openrig-team.reviewer",
+      "canonicalSessionName": "openrig-team-reviewer@workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "logicalId": "token-baseline-and-quick-wins.owner",
+      "canonicalSessionName": "token-baseline-and-quick-wins-owner@workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "logicalId": "work-system.owner",
+      "canonicalSessionName": "work-system-owner@workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "logicalId": "openrig-team.builder",
+      "canonicalSessionName": "openrig-team-builder@workflow-engine",
+      "runtime": "codex",
+      "sessionStatus": "running"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "logicalId": "openrig-team.owner",
+      "canonicalSessionName": "openrig-team-owner@workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running"
+    }
+  ],
+  "nodes": [
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "logicalId": "program.manager",
+      "podId": "01M8DAA7KRVRDZKBB3KA9Y3HTM",
+      "podNamespace": "program"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "logicalId": "openrig-team.reviewer",
+      "podId": "01M7Y5RQY2BQZBK1JNPFM925ZJ",
+      "podNamespace": "openrig-team"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "logicalId": "token-baseline-and-quick-wins.owner",
+      "podId": "01M7Y5RVHX2Y7MTXWA3TSKKN0Q",
+      "podNamespace": "token-baseline-and-quick-wins"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "logicalId": "work-system.owner",
+      "podId": "01M7Y5RMD9NSK7BTB5TKDSBKGM",
+      "podNamespace": "work-system"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "logicalId": "openrig-team.builder",
+      "podId": "01M7Y5RQY2BQZBK1JNPFM925ZJ",
+      "podNamespace": "openrig-team"
+    },
+    {
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "logicalId": "openrig-team.owner",
+      "podId": "01M7Y5RQY2BQZBK1JNPFM925ZJ",
+      "podNamespace": "openrig-team"
+    }
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "type": "podGroup",
+        "data": {
+          "podId": "01M8DAA7KRVRDZKBB3KA9Y3HTM",
+          "podLabel": "Workflow engine program manager"
+        }
+      },
+      {
+        "type": "podGroup",
+        "data": {
+          "podId": "01M7Y5RQY2BQZBK1JNPFM925ZJ",
+          "podLabel": "OpenRig team"
+        }
+      },
+      {
+        "type": "podGroup",
+        "data": {
+          "podId": "01M7Y5RVHX2Y7MTXWA3TSKKN0Q",
+          "podLabel": "Token baseline and quick wins"
+        }
+      },
+      {
+        "type": "podGroup",
+        "data": {
+          "podId": "01M7Y5RMD9NSK7BTB5TKDSBKGM",
+          "podLabel": "Work system"
+        }
+      }
+    ],
+    "edges": []
+  }
+}

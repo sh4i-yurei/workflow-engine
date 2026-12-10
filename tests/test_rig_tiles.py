@@ -1,6 +1,8 @@
 """The tile reconciler's observable plan and adapter effects."""
 
 from copy import deepcopy
+import json
+from pathlib import Path
 
 import pytest
 
@@ -479,3 +481,33 @@ def test_26_workspace_slug_discards_suffix():
     )
     run(fake)
     assert len(fake.state["tabs"]) == 1
+
+
+def test_recorded_openrig_snapshot_preserves_pod_order():
+    fixture = json.loads(
+        (
+            Path(__file__).parent / "fixtures/rig_tiles/openrig-workflow-engine.json"
+        ).read_text()
+    )
+    desired = rig_tiles.desired_state(fixture["ps"], fixture["nodes"], fixture["graph"])
+    rig_id = fixture["ps"][0]["rigId"]
+    assert [tab["pod"] for tab in desired[rig_id]] == [
+        "program",
+        "openrig-team",
+        "openrig-team",
+        "token-baseline-and-quick-wins",
+        "work-system",
+    ]
+    assert desired[rig_id][1]["label"] == "OpenRig team: owner, builder"
+
+
+def test_plan_is_pure_and_issues_no_action_for_matching_tiles():
+    rows, nodes, graph = source()
+    desired = rig_tiles.desired_state(rows, nodes, graph)
+    state = actual(
+        [pane("p.owner"), pane("p.builder")],
+        [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+    )
+    before = deepcopy(state)
+    assert rig_tiles.plan(desired, state) == {"actions": [], "issues": []}
+    assert state == before
