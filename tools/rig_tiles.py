@@ -518,7 +518,12 @@ class CLIAdapter:
                 )
                 pane = dict(_field(detail, "pane", "pane get", dict))
                 pane["processes"] = _processes(
-                    self._herdr("pane", "process-info", "--pane", pane_id)
+                    _field(
+                        self._herdr("pane", "process-info", "--pane", pane_id),
+                        "result",
+                        "pane process-info",
+                        dict,
+                    )
                 )
                 pane["report_source"] = (
                     "rig-tiles" if pane_id in self.reported else None
@@ -701,7 +706,7 @@ def _herdr_events(wakeups, adapter):
                 client.connect(str(_herdr_socket(adapter.herdr_session)))
                 subscriptions = [
                     {"type": name}
-                    for name in ("pane.exited", "pane.closed", "pane.agent_detected")
+                    for name in ("pane_exited", "pane_closed", "pane_agent_detected")
                 ]
                 request = {
                     "id": "rig-tiles",
@@ -716,9 +721,9 @@ def _herdr_events(wakeups, adapter):
                     except ValueError:
                         continue
                     if event.get("event") in {
-                        "pane.exited",
-                        "pane.closed",
-                        "pane.agent_detected",
+                        "pane_exited",
+                        "pane_closed",
+                        "pane_agent_detected",
                     }:
                         wakeups.put(("herdr", ()))
         except OSError:

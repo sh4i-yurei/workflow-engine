@@ -924,3 +924,48 @@ def test_cli_adapter_apply_uses_safe_herdr_commands(monkeypatch):
             "rig terminal attach p-owner@tile-test",
         ],
     ]
+
+
+def test_openrig_event_stream_resumes_after_last_id(monkeypatch):
+    requests = []
+    wakes = queue.Queue()
+
+    class Stream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def __iter__(self):
+            return iter(
+                [
+                    b"id: 42\n",
+                    b'data: {"type":"node.launched","canonicalSessionName":"p-owner@tile-test"}\n',
+                    b"\n",
+                ]
+            )
+
+    def urlopen(request, **_):
+        requests.append(request)
+        if len(requests) == 1:
+            return Stream()
+        raise StopIteration
+
+    monkeypatch.setattr(rig_tiles.urllib.request, "urlopen", urlopen)
+    with pytest.raises(StopIteration):
+        rig_tiles._openrig_events(wakes)
+    assert wakes.get_nowait() == ("openrig", ("p-owner@tile-test",))
+    assert requests[0].full_url == "http://127.0.0.1:7433/api/events?replay=0"
+    assert requests[0].headers == {}
+    assert requests[1].full_url == "http://127.0.0.1:7433/api/events"
+    assert requests[1].headers == {"Last-event-id": "42"}
+
+
+def test_main_reports_daemon_failure_without_mutation(monkeypatch, capsys):
+    fake = FakeAdapter()
+    fake.fail_daemon = True
+    monkeypatch.setattr(rig_tiles, "_inside_dev", lambda: True)
+    assert rig_tiles.main(["reconcile"], adapter=fake) == 1
+    assert capsys.readouterr().err.startswith("rig-tiles: 127.0.0.1:7433 refused")
+    assert fake.mutations == []
