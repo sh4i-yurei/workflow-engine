@@ -114,13 +114,13 @@ already apply to every session: the vault rules, and the pane and testing rules.
    that write the same files or the same decision never run at once: the second waits for the
    first. Two builds whose file lists overlap never run at once either. OpenRig doesn't check this,
    so look at `rig workflow list --status active` before you start one.
-   At most three project seats work at once across OpenRig. Operator (`hq`) and OpenRig's own seats
-   (`kernel`) are not project work and don't count. A seat counts while `rig ps` shows it working,
-   so an owner idle while its builder runs doesn't count and the builder does, and your own seat
-   counts while you are checking. Before you start a build or wake another seat, count with
-   `rig ps --nodes -A --json | jq '[.[] | select(.activity == "working" and
-   (.canonicalSessionName | test("@(hq|kernel)$") | not))] | length'`. At three or more, leave
-   the row queued and look again when one of your jobs ends. OpenRig doesn't enforce this either.
+   Every pod runs its own build alongside the other pods, with one build in flight per pod. If
+   your pod already has a build in that list, the next one waits until it ends. There is no count
+   of working seats across OpenRig. The earlier limit of three was an unmeasured guess at keeping
+   Claude's five-hour usage window: it counted Codex builders, which draw nothing from Claude, and
+   it ignored context size, which is what actually drains the window. If the five-hour limit is
+   hit again, the fix goes at the token rate, with smaller contexts and heavy jobs moved off
+   Claude, and not back to a seat count.
 5. **Requests between seats go on the queue,** with
    `rig queue create --destination <OpenRig address>`. Every queue task you create carries two
    tags: `project:<slug>`, the project note's file name in lower case with hyphens, and
