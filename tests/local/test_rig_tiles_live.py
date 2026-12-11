@@ -111,6 +111,36 @@ def _attached(live, logical, session_name):
     return rig_tiles._attached(_pane(live, logical), session_name)
 
 
+def _serve(session):
+    """Start the isolated herdr server and wait until it answers."""
+    server = subprocess.Popen(
+        ["herdr", "--session", session, "server"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    def server_ready():
+        if server.poll() is not None:
+            pytest.fail(f"isolated herdr server exited {server.returncode}")
+        try:
+            return _herdr(session, "workspace", "list")
+        except subprocess.CalledProcessError:
+            return None
+
+    try:
+        _until(server_ready)
+    except BaseException:
+        _stop(server)
+        raise
+    return server
+
+
+def _stop(server):
+    server.terminate()
+    server.wait(timeout=10)
+
+
 def test_01_creates_one_tile_per_running_seat(live):
     result = rig_tiles.reconcile(live["adapter"], now=time.monotonic())
     tabs = [
@@ -267,23 +297,8 @@ def test_10_restart_restores_agent_and_repairs_terminal(live):
         "the report must belong to the agent process running now"
     )
     _call("herdr", "session", "stop", live["session"])
-    server = subprocess.Popen(
-        ["herdr", "--session", live["session"], "server"],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
+    server = _serve(live["session"])
     try:
-
-        def server_ready():
-            if server.poll() is not None:
-                pytest.fail(f"isolated herdr server exited {server.returncode}")
-            try:
-                return _herdr(live["session"], "workspace", "list")
-            except subprocess.CalledProcessError:
-                return None
-
-        _until(server_ready)
 
         def panes_restored():
             panes = live["adapter"].read_herdr()["panes"]
@@ -319,16 +334,56 @@ def test_10_restart_restores_agent_and_repairs_terminal(live):
             )
         )
     finally:
-        server.terminate()
-        server.wait(timeout=10)
+        _stop(server)
 
 
 # --- Slice 04: pod workspaces (L1 to L3) ---
 # These run after case 10, with the rig's tiles in the rig workspace, and point
 # rig-tiles at a temporary map through RIG_TILES_WORKSPACES. The home label is
-# chosen so its slug names no rig.
+# chosen so its slug names no rig. Case 10 stops the server it restarted, so
+# pod_server starts one and attaches both seats again before L1.
 
 POD_HOME = "Tile test home"
+
+
+@pytest.fixture(scope="module")
+def pod_server(live):
+    """Make sure the isolated herdr server is up, with both seats attached.
+
+    A server that is already running is left as it is and not stopped here. A
+    server this fixture starts restores the saved layout; it is stopped after L3.
+    """
+    try:
+        _herdr(live["session"], "workspace", "list")
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        yield
+        return
+    server = _serve(live["session"])
+    try:
+        agent, terminal = live["agent"], live["terminal"]
+        _until(
+            lambda: (
+                set(_seat_tiles(live)) == {agent["logicalId"], terminal["logicalId"]}
+            )
+        )
+        _until(
+            lambda: _attached(live, agent["logicalId"], agent["canonicalSessionName"])
+        )
+        rig_tiles.reconcile(
+            live["adapter"],
+            now=time.monotonic(),
+            launched=(terminal["canonicalSessionName"],),
+        )
+        _until(
+            lambda: _attached(
+                live, terminal["logicalId"], terminal["canonicalSessionName"]
+            )
+        )
+        yield
+    finally:
+        _stop(server)
 
 
 @pytest.fixture(scope="module")
@@ -388,7 +443,9 @@ def _still_running(live):
     }
 
 
-def test_11_declared_pod_moves_to_its_own_workspace(live, pod_map, monkeypatch):
+def test_11_declared_pod_moves_to_its_own_workspace(
+    live, pod_server, pod_map, monkeypatch
+):
     assert not _home(live), f"{POD_HOME!r} must not exist before L1"
     before = _seat_tiles(live)
     assert {w for w, _, _ in before.values()} == {live["workspace"]}
@@ -426,7 +483,7 @@ def test_11_declared_pod_moves_to_its_own_workspace(live, pod_map, monkeypatch):
     )
 
 
-def test_12_undeclared_pod_moves_back(live, pod_map, monkeypatch):
+def test_12_undeclared_pod_moves_back(live, pod_server, pod_map, monkeypatch):
     (home,) = _home(live)
     before = _seat_tiles(live)
     assert {w for w, _, _ in before.values()} == {home["workspace_id"]}
@@ -441,7 +498,9 @@ def test_12_undeclared_pod_moves_back(live, pod_map, monkeypatch):
     print(json.dumps({"case": "L2", "tiles": after}))
 
 
-def test_13_missing_home_is_created_with_new_tiles(live, pod_map, monkeypatch):
+def test_13_missing_home_is_created_with_new_tiles(
+    live, pod_server, pod_map, monkeypatch
+):
     assert not _home(live)
     # A placeholder tab keeps the rig workspace open once its seat tiles close.
     _herdr(
