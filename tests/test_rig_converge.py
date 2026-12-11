@@ -1,5 +1,6 @@
 """Observable seat-convergence behavior against recorded OpenRig shapes."""
 
+import contextlib
 import copy
 import io
 import json
@@ -8,6 +9,7 @@ from pathlib import Path
 import threading
 import sys
 import runpy
+import signal
 from types import SimpleNamespace
 
 import pytest
@@ -34,6 +36,28 @@ def no_real_machine(monkeypatch, tmp_path):
 
     monkeypatch.setattr(converge.subprocess, "run", refuse)
     monkeypatch.setattr(converge.Path, "home", lambda: tmp_path / "home")
+
+
+@contextlib.contextmanager
+def ends_within(seconds):
+    """Fail a call that is still running after the given number of seconds.
+
+    A process walk that loses its cycle guard never returns. Without a limit,
+    the test of a parent cycle would hang until mutmut's timeout, and how that
+    long run ends depends on the machine's memory, so the verdict could differ
+    between machines. With the limit it fails in about a second everywhere.
+    """
+
+    def stop(_signum, _frame):
+        raise TimeoutError(f"still running after {seconds} seconds")
+
+    previous = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def snapshot():
@@ -426,9 +450,10 @@ def test_process_parent_cycle_does_not_end_the_walk_early():
     other = dict(shell, pid=900002, ppid=shell["pid"], cmdline=["bash"])
     middle = dict(shell, pid=900003, ppid=other["pid"], cmdline=["bash"])
     deep = dict(agent, pid=900004, ppid=middle["pid"])
-    found = converge.find_seat_process(
-        shell["pid"], [child, looped, other, middle, deep], "claude-code"
-    )
+    with ends_within(1):
+        found = converge.find_seat_process(
+            shell["pid"], [child, looped, other, middle, deep], "claude-code"
+        )
     assert found["pid"] == deep["pid"]
 
 
@@ -1314,9 +1339,10 @@ def test_process_walk_handles_a_broken_parent_cycle():
     cycle = dict(ps[0], pid=999991, ppid=ps[0]["pid"])
     back = dict(ps[0], pid=ps[0]["pid"], ppid=999991)
     agent = dict(ps[1], ppid=999991)
-    found = converge.find_seat_process(
-        ps[0]["pid"], [cycle, back, agent], "claude-code"
-    )
+    with ends_within(1):
+        found = converge.find_seat_process(
+            ps[0]["pid"], [cycle, back, agent], "claude-code"
+        )
     assert found["pid"] == ps[1]["pid"]
 
 

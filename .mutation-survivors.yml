@@ -377,11 +377,6 @@
   reason: >-
     Starting the shell at depth 1 instead of 0 shifts every depth by one. Only
     the order of depths picks the nearest agent, so the result is the same.
-- mutant: tools.rig_converge.x_find_seat_process__mutmut_11
-  reason: >-
-    Recording None instead of the visited pid removes the cycle guard. The test
-    of a parent cycle then never returns, so the mutant is caught as a timeout;
-    no test of the walk can fail faster than a walk that never ends.
 - mutant: tools.rig_converge.x_find_seat_process__mutmut_22
   reason: >-
     Counting two levels per generation instead of one keeps depths in the same
