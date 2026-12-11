@@ -39,7 +39,7 @@ def live_setup(case):
     rigs_dir = os.environ["CODEX_LIMITS_LIVE_RIGS_DIR"]
     assert rig_name.startswith("codex-limits-test-"), "use a disposable rig"
     assert seat_name.endswith(f"@{rig_name}")
-    entries = json.loads(command("rig", "ps", "--nodes", "-A", "--json"))["entries"]
+    entries = codex_limits.seats()
     seat = next(item for item in entries if item["canonicalSessionName"] == seat_name)
     assert seat["rigName"] == rig_name
     assert any(
@@ -78,7 +78,7 @@ def rollout(tmp_path, used, reset):
 def wait_runtime(seat_name, runtime):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
-        entries = json.loads(command("rig", "ps", "--nodes", "-A", "--json"))["entries"]
+        entries = codex_limits.seats()
         row = next(
             item for item in entries if item["canonicalSessionName"] == seat_name
         )
@@ -134,7 +134,7 @@ def test_l3_stopped_seat_remains_stopped(tmp_path):
         codex_limits.main(["pass", "--codex-home", str(home), "--rigs-dir", rigs_dir])
         == 0
     )
-    entries = json.loads(command("rig", "ps", "--nodes", "-A", "--json"))["entries"]
+    entries = codex_limits.seats()
     after = next(
         item
         for item in entries
