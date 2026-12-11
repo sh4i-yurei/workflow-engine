@@ -355,3 +355,130 @@
     sys.stderr is line-buffered since Python 3.9, even when redirected to a file
     or pipe. The refusal line ends in a newline, so it is flushed at once whether
     flush is True or False.
+- mutant: tools.rig_converge.x_posture_kind__mutmut_29
+  reason: >-
+    The Codex posture kind is only ever told apart from "claude-auto" (in
+    _posture_ok and before the posture sequence), so any other spelling of the
+    Codex label selects the same checks and the same report.
+- mutant: tools.rig_converge.x_posture_kind__mutmut_30
+  reason: >-
+    The Codex posture kind is only ever told apart from "claude-auto" (in
+    _posture_ok and before the posture sequence), so any other spelling of the
+    Codex label selects the same checks and the same report.
+- mutant: tools.rig_converge.x_make_plan__mutmut_33
+  reason: >-
+    A rig with no recorded rows is tested with "not rig_rows", which treats
+    None and an empty list alike, so the rig-not-running entry is unchanged.
+- mutant: tools.rig_converge.x_make_plan__mutmut_35
+  reason: >-
+    A rig with no recorded rows is tested with "not rig_rows", which treats
+    None and an empty list alike, so the rig-not-running entry is unchanged.
+- mutant: tools.rig_converge.x_find_seat_process__mutmut_3
+  reason: >-
+    Starting the shell at depth 1 instead of 0 shifts every depth by one. Only
+    the order of depths picks the nearest agent, so the result is the same.
+- mutant: tools.rig_converge.x_find_seat_process__mutmut_11
+  reason: >-
+    Recording None instead of the visited pid removes the cycle guard. The test
+    of a parent cycle then never returns, so the mutant is caught as a timeout;
+    no test of the walk can fail faster than a walk that never ends.
+- mutant: tools.rig_converge.x_find_seat_process__mutmut_22
+  reason: >-
+    Counting two levels per generation instead of one keeps depths in the same
+    order, so the nearest agent and the ambiguity check are unchanged.
+- mutant: tools.rig_converge.x_find_seat_process__mutmut_44
+  reason: >-
+    Every match gets the same offset from its parent's depth, so the order of
+    match depths, which alone picks the nearest agent, is unchanged.
+- mutant: tools.rig_converge.x_find_seat_process__mutmut_45
+  reason: >-
+    Every match gets the same offset from its parent's depth, so the order of
+    match depths, which alone picks the nearest agent, is unchanged.
+- mutant: tools.rig_converge.x_run_mode__mutmut_22
+  reason: >-
+    The pending folder's mkdir with parents has already created ~/.openrig, the
+    log folder's only missing parent, so creating the log folder without
+    parents succeeds in every case.
+- mutant: tools.rig_converge.x_run_mode__mutmut_24
+  reason: >-
+    The pending folder's mkdir with parents has already created ~/.openrig, the
+    log folder's only missing parent, so creating the log folder without
+    parents succeeds in every case.
+- mutant: tools.rig_converge.x_run_mode__mutmut_26
+  reason: >-
+    The pending folder's mkdir with parents has already created ~/.openrig, the
+    log folder's only missing parent, so creating the log folder without
+    parents succeeds in every case.
+- mutant: tools.rig_converge.x_run_mode__mutmut_30
+  reason: >-
+    The lock file's name is not part of the spec or the documentation; runs
+    still exclude each other with any fixed name, which the concurrent-apply
+    test checks. Pinning the name would test an internal detail.
+- mutant: tools.rig_converge.x_run_mode__mutmut_31
+  reason: >-
+    The lock file's name is not part of the spec or the documentation; runs
+    still exclude each other with any fixed name, which the concurrent-apply
+    test checks. Pinning the name would test an internal detail.
+- mutant: tools.rig_converge.x_run_mode__mutmut_207
+  reason: >-
+    The only real process reader, main's lambda over read_processes, ignores
+    its argument and reads all of /proc; the walk itself starts from the pane
+    pid. Passing None reads the same processes.
+- mutant: tools.rig_converge.x_run_mode__mutmut_308
+  reason: >-
+    The temporary folder's prefix only names a folder that is deleted after
+    the add; rig add receives its path either way.
+- mutant: tools.rig_converge.x_run_mode__mutmut_309
+  reason: >-
+    The temporary folder's prefix only names a folder that is deleted after
+    the add; rig add receives its path either way.
+- mutant: tools.rig_converge.x_run_mode__mutmut_310
+  reason: >-
+    The temporary folder's prefix only names a folder that is deleted after
+    the add; rig add receives its path either way.
+- mutant: tools.rig_converge.x_run_mode__mutmut_314
+  reason: >-
+    rig add 0.7.30 reads the fragment with readFileSync and parses its text as
+    YAML (dist/commands/add.js lines 36 and 47) without looking at the file
+    name, so the fragment's name changes nothing.
+- mutant: tools.rig_converge.x_run_mode__mutmut_315
+  reason: >-
+    rig add 0.7.30 reads the fragment with readFileSync and parses its text as
+    YAML (dist/commands/add.js lines 36 and 47) without looking at the file
+    name, so the fragment's name changes nothing.
+- mutant: tools.rig_converge.x_run_mode__mutmut_318
+  reason: >-
+    Key order in the YAML fragment does not change the mapping rig add parses,
+    so sorting the keys or not yields the same member.
+- mutant: tools.rig_converge.x_run_mode__mutmut_320
+  reason: >-
+    Key order in the YAML fragment does not change the mapping rig add parses,
+    so sorting the keys or not yields the same member.
+- mutant: tools.rig_converge.x_run_mode__mutmut_321
+  reason: >-
+    Key order in the YAML fragment does not change the mapping rig add parses,
+    so sorting the keys or not yields the same member.
+- mutant: tools.rig_converge.x_run_mode__mutmut_367
+  reason: >-
+    A seat added in this run is only asked whether its activity is "working".
+    Any other value, None included, takes the same path.
+- mutant: tools.rig_converge.x_run_mode__mutmut_368
+  reason: >-
+    A seat added in this run is only asked whether its activity is "working".
+    Any other value takes the same path.
+- mutant: tools.rig_converge.x_run_mode__mutmut_369
+  reason: >-
+    A seat added in this run is only asked whether its activity is "working".
+    Any other value takes the same path.
+- mutant: tools.rig_converge.x_run_mode__mutmut_370
+  reason: >-
+    The stopped flag is only tested for truth, and None and False are both
+    false, so a new seat is still stopped before its fresh launch.
+- mutant: tools.rig_converge.x_run_mode__mutmut_461
+  reason: >-
+    The failed flag is only tested for truth, and None and False are both
+    false, so a posture sequence with no failed step still goes on to its check.
+- mutant: tools.rig_converge.x_main__mutmut_22
+  reason: >-
+    The in-dev flag is only tested for truth, and None and False are both
+    false, so a run outside dev still re-enters dev.

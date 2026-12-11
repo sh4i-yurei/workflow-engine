@@ -1,0 +1,7 @@
+[Unit]
+Description=Converge OpenRig seats with merged team files
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/rig-converge apply

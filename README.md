@@ -92,6 +92,28 @@ systemctl --user daemon-reload
 systemctl --user enable --now rig-tiles.service
 ```
 
+## Converging merged team seats
+
+`rig-converge plan` fetches `origin/main` and reports missing seats and other differences.
+`rig-converge apply` adds missing seats only in pods that already have a running seat.
+It applies the declared auto permission posture to a new Claude seat and checks its
+launched process. A seat added by the command has a pending marker until that check
+passes. Existing seats, stopped pods, and undeployed pods are reported without
+changing them. A report-only difference does not make the command fail.
+
+After this change is merged, install copies from the merged checkout on the host:
+
+```bash
+install -D -m 0755 tools/rig_converge.py ~/.local/bin/rig-converge
+install -D -m 0644 -t ~/.config/systemd/user/ systemd/rig-converge.service systemd/rig-converge.timer
+systemctl --user daemon-reload
+systemctl --user enable --now rig-converge.timer
+```
+
+`rig-converge plan` is the status view. The run log is at
+`~/.openrig/logs/rig-converge.log`; pending markers are at
+`~/.openrig/state/rig-converge/pending/`.
+
 ## Following Codex's usage limit
 
 `codex-limits status` reads Codex's rollout records and shows which running seats a
