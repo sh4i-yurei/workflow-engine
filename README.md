@@ -74,6 +74,21 @@ At login, the desktop runs rigs-up by itself through an autostart entry. It open
 install -D -m 0644 autostart/rigs-up.desktop ~/.config/autostart/rigs-up.desktop
 ```
 
+## Keeping seat tiles current
+
+`rig-tiles reconcile` makes one pass over running OpenRig seats and their herdr tiles.
+`rig-tiles status` reports layout problems without changing panes. The user service runs
+`rig-tiles watch`, which also reacts to seat and pane events and polls every 60 seconds.
+It leaves Jobs tabs and their panes to job-pane. After this change is merged, install
+the copies from the merged checkout on the host:
+
+```bash
+install -D -m 0755 tools/rig_tiles.py ~/.local/bin/rig-tiles
+install -D -m 0644 systemd/rig-tiles.service ~/.config/systemd/user/rig-tiles.service
+systemctl --user daemon-reload
+systemctl --user enable --now rig-tiles.service
+```
+
 ## Running a job in a pane
 
 A seat runs each job with one line, `job-pane run <item> <job> <log> -- <command>`, from its own
