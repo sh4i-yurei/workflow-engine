@@ -10,4 +10,4 @@ jobs:
       caller_workflow: .github/workflows/ci.yml
       caller_job: python
       coverage_floor: 100
-      install_command: python -m pip install pytest==9.1.1 pytest-cov==7.1.0
+      install_command: python -m pip install pytest==9.1.1 pytest-cov==7.1.0 pyyaml==6.0.3

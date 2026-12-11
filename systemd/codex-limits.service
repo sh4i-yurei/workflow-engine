@@ -1,0 +1,7 @@
+[Unit]
+Description=Follow the shared Codex usage limit for OpenRig seats
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/codex-limits pass

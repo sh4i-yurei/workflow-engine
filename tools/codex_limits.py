@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Follow the shared Codex usage limit for declared-Codex OpenRig seats."""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import yaml
+
+
+def utc(value):
+    return (
+        value.astimezone(timezone.utc)
+        .isoformat(timespec="seconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def parse_time(value):
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def reverse_lines(path):
+    """Yield nonempty lines from the end without loading an entire rollout."""
+    with path.open("rb") as handle:
+        handle.seek(0, 2)
+        position = handle.tell()
+        remainder = b""
+        while position:
+            size = min(position, 65536)
+            position -= size
+            handle.seek(position)
+            data = handle.read(size) + remainder
+            lines = data.split(b"\n")
+            remainder = lines.pop(0)
+            for line in reversed(lines):
+                if line:
+                    yield line
+        if remainder:
+            yield remainder
+
+
+def latest_records(home):
+    sessions = home / "sessions"
+    if not sessions.exists():
+        return None, None
+    files = sorted(
+        sessions.glob("**/rollout-*.jsonl"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    rate = error = None
+    for path in files:
+        if rate and path.stat().st_mtime <= rate[0].timestamp():
+            break
+        for line in reverse_lines(path):
+            try:
+                entry = json.loads(line)
+                if not isinstance(entry, dict) or entry.get("type") != "event_msg":
+                    continue
+                when = parse_time(entry.get("timestamp"))
+                payload = entry.get("payload")
+                if when is None or not isinstance(payload, dict):
+                    continue
+                if payload.get("type") == "token_count":
+                    limits = payload.get("rate_limits")
+                    primary = (
+                        limits.get("primary") if isinstance(limits, dict) else None
+                    )
+                    if (
+                        isinstance(limits, dict)
+                        and limits.get("limit_id") == "codex"
+                        and isinstance(primary, dict)
+                        and isinstance(primary.get("used_percent"), (int, float))
+                    ):
+                        if rate is None or when > rate[0]:
+                            rate = when, limits
+                elif payload.get("type") == "task_complete":
+                    fault = payload.get("error")
+                    if (
+                        isinstance(fault, dict)
+                        and fault.get("codex_error_info") == "usage_limit_exceeded"
+                    ):
+                        if error is None or when > error:
+                            error = when
+            except (UnicodeDecodeError, ValueError):
+                continue
+    return rate, error
+
+
+def reset_at(window):
+    if not isinstance(window, dict):
+        return None
+    value = window.get("resets_at")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(value, timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def limit_until(rate, error):
+    if rate:
+        _, limits = rate
+        full = []
+        for name in ("primary", "secondary"):
+            window = limits.get(name)
+            reset = reset_at(window)
+            if (
+                reset
+                and isinstance(window.get("used_percent"), (int, float))
+                and window["used_percent"] >= 100
+            ):
+                full.append(reset)
+        if full:
+            return max(full)
+    if error and rate and error > rate[0]:
+        primary = rate[1].get("primary")
+        reset = reset_at(primary)
+        if reset and reset > error:
+            return reset
+        minutes = primary.get("window_minutes") if isinstance(primary, dict) else None
+        if isinstance(minutes, (int, float)):
+            return error + timedelta(minutes=minutes)
+    if error and not rate:
+        return error + timedelta(minutes=300)
+    return None
+
+
+def declared_codex(rigs_dir):
+    managed = set()
+    for path in sorted(rigs_dir.glob("*.yaml")):
+        try:
+            spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+            if not isinstance(spec, dict):
+                continue
+            rig = spec.get("name")
+            for pod in spec.get("pods") or []:
+                for member in pod.get("members") or []:
+                    if member.get("runtime") == "codex":
+                        managed.add((rig, f"{pod['id']}.{member['id']}"))
+        except (OSError, yaml.YAMLError, KeyError, TypeError, AttributeError):
+            print(f"Skipping invalid team file {path}", file=sys.stderr)
+    return managed
+
+
+def rig(*args):
+    return subprocess.run(
+        ["rig", *args],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def seats():
+    result = rig("ps", "--nodes", "-A", "--json")
+    if result.returncode:
+        raise RuntimeError("could not read rig seat list")
+    try:
+        payload = json.loads(result.stdout)
+        entries = payload.get("entries") if isinstance(payload, dict) else payload
+        if not isinstance(entries, list):
+            raise ValueError("missing entries")
+        return entries
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("could not read rig seat list") from exc
+
+
+def candidates(entries, managed, limited):
+    for entry in entries:
+        if (
+            not isinstance(entry, dict)
+            or (entry.get("rigName"), entry.get("logicalId")) not in managed
+        ):
+            continue
+        if (
+            entry.get("sessionStatus") != "running"
+            or entry.get("intentionallyStopped") is True
+        ):
+            continue
+        if limited:
+            if entry.get("runtime") == "codex" and entry.get("activity") != "working":
+                yield entry, "claude-code"
+        elif (
+            entry.get("runtime") == "claude-code"
+            and entry.get("activity") == "idle"
+            and entry.get("assignedWorkCount") == 0
+        ):
+            yield entry, "codex"
+
+
+def claimed_rows():
+    result = rig("queue", "list", "--state", "in-progress", "--full", "-A", "--json")
+    if result.returncode:
+        return {}
+    try:
+        rows = json.loads(result.stdout)
+        return {
+            row["destinationSession"]: row["qitemId"]
+            for row in rows
+            if row.get("state") == "in-progress" and row.get("claimedAt")
+        }
+    except (ValueError, TypeError, KeyError):
+        return {}
+
+
+def basis_for(target, until, rate, error):
+    if target == "claude-code":
+        return f"Codex limited until {utc(until)} UTC"
+    if rate and (error is None or rate[0] >= error):
+        used = rate[1]["primary"]["used_percent"]
+        return f"Codex usage {used:g}% at {utc(rate[0])} UTC"
+    if error:
+        return f"Codex limit hit at {utc(error)} UTC ended at {utc(until)} UTC"
+    return "no Codex usage records found"
+
+
+def note(row, message):
+    rig("queue", "update", row, "--source", "codex-limits@external", "--note", message)
+
+
+def failure_already_noted(row, target):
+    result = rig("queue", "transitions", row, "--full", "--json")
+    if result.returncode:
+        return False
+    try:
+        transitions = json.loads(result.stdout)
+        latest = next(
+            (
+                item.get("transitionNote", "")
+                for item in reversed(transitions)
+                if item.get("actorSession") == "codex-limits@external"
+            ),
+            "",
+        )
+        return latest.startswith(f"Failed to move to {target}:")
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def run_pass(entries, managed, until, rate, error, now):
+    limited = until is not None and until > now
+    rows = claimed_rows()
+    owners = {
+        (item.get("rigName"), item.get("logicalId")): item.get("canonicalSessionName")
+        for item in entries
+        if isinstance(item, dict)
+    }
+    for entry, target in candidates(entries, managed, limited):
+        seat = entry["canonicalSessionName"]
+        row = rows.get(seat)
+        basis = basis_for(target, until, rate, error)
+        result = rig(
+            "seat", "set-runtime", seat, "--runtime", target, "--reason", basis
+        )
+        if result.returncode:
+            print(
+                f"Refused {seat} to {target}: {(result.stderr or result.stdout).strip()}",
+                file=sys.stderr,
+            )
+            print(f"refused {seat} to {target}")
+            if row and not failure_already_noted(row, target):
+                note(
+                    row,
+                    f"Failed to move to {target}: {basis}; {(result.stderr or result.stdout).strip()}",
+                )
+            continue
+        match = re.search(r"switch ([A-Za-z0-9]+)", result.stdout)
+        switch_id = match.group(1) if match else "unknown"
+        message = f"Moved {seat} to {target}: {basis}; switch {switch_id}."
+        print(message)
+        if row:
+            note(row, message)
+            if target == "claude-code":
+                rig(
+                    "send",
+                    "--verify",
+                    seat,
+                    f"Codex hit its usage limit and this seat is now on Claude. Resume {row}.",
+                )
+        else:
+            owner_logical = f"{entry['logicalId'].rsplit('.', 1)[0]}.owner"
+            owner = owners.get((entry["rigName"], owner_logical))
+            if owner:
+                rig("send", "--verify", owner, message)
+
+
+def main(argv=None, now=None):
+    parser = argparse.ArgumentParser(prog="codex-limits")
+    parser.add_argument("action", choices=("pass", "status"))
+    parser.add_argument("--codex-home", type=Path, default=Path.home() / ".codex")
+    parser.add_argument(
+        "--rigs-dir", type=Path, default=Path.home() / "Documents/workflow-engine/rigs"
+    )
+    args = parser.parse_args(argv)
+    now = now or datetime.now(timezone.utc)
+    rate, error = latest_records(args.codex_home)
+    until = limit_until(rate, error)
+    limited = until is not None and until > now
+    managed = declared_codex(args.rigs_dir)
+    try:
+        entries = seats()
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    if args.action == "status":
+        print(f"limited until {utc(until)}" if limited else "not limited")
+        for entry, target in candidates(entries, managed, limited):
+            print(f"would move {entry['canonicalSessionName']} to {target}")
+        return 0
+    run_pass(entries, managed, until, rate, error, now)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

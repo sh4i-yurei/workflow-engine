@@ -1,4 +1,89 @@
 # Equivalent mutants confirmed by a scoped local mutmut run.
+- mutant: tools.codex_limits.x_parse_time__mutmut_6
+  reason: >-
+    Python 3.14 datetime.fromisoformat accepts a terminal Z directly, so changing
+    the replacement search string leaves UTC rollout timestamps parsed identically.
+- mutant: tools.codex_limits.x_parse_time__mutmut_7
+  reason: >-
+    Python 3.14 datetime.fromisoformat accepts a terminal Z directly; replacing
+    lowercase z instead leaves the supported uppercase-Z timestamps unchanged.
+- mutant: tools.codex_limits.x_reverse_lines__mutmut_8
+  reason: >-
+    Seeking one byte beyond EOF instead of to EOF adds an empty read before the
+    same backward scan. It yields the same lines and bounded read sizes.
+- mutant: tools.codex_limits.x_reverse_lines__mutmut_18
+  reason: >-
+    A 65537-byte chunk instead of 65536 bytes remains bounded and yields the
+    same complete lines. Pinning the exact chunk size would test an internal detail.
+- mutant: tools.codex_limits.x_latest_records__mutmut_75
+  reason: >-
+    The change only replaces a rate record when two records have identical
+    timestamps. The contract chooses the newest by timestamp and defines no
+    ordering within an exact timestamp tie.
+- mutant: tools.codex_limits.x_latest_records__mutmut_97
+  reason: >-
+    The change only replaces an error record when two errors have identical
+    timestamps. Their event time and error type are identical, so the computed
+    limit and all effects are unchanged.
+- mutant: tools.codex_limits.x_limit_until__mutmut_34
+  reason: >-
+    The rollout reader admits an R only when its primary window is a mapping
+    with numeric used_percent. The altered fallback guard therefore sees the
+    same mapping for every accepted R.
+- mutant: tools.codex_limits.x_declared_codex__mutmut_8
+  reason: >-
+    The deployment Python locale is UTF-8, so default text decoding and the
+    explicit UTF-8 decode read the same team-file bytes. A locale-specific test
+    would not test this tool's supported deployment behavior.
+- mutant: tools.codex_limits.x_declared_codex__mutmut_10
+  reason: >-
+    UTF-8 and uppercase UTF-8 are aliases of the same Python codec and decode
+    every team file identically.
+- mutant: tools.codex_limits.x_seats__mutmut_30
+  reason: >-
+    The inner ValueError text is always replaced by the same public RuntimeError
+    before main prints its one-line failure. No user-facing effect changes.
+- mutant: tools.codex_limits.x_seats__mutmut_31
+  reason: >-
+    The inner ValueError text is always replaced by the same public RuntimeError
+    before main prints its one-line failure. No user-facing effect changes.
+- mutant: tools.codex_limits.x_seats__mutmut_32
+  reason: >-
+    The inner ValueError text is always replaced by the same public RuntimeError
+    before main prints its one-line failure. No user-facing effect changes.
+- mutant: tools.codex_limits.x_failure_already_noted__mutmut_25
+  reason: >-
+    With no external note, either default fails startswith and permits the first
+    failure note. An absent note never has a direction to deduplicate.
+- mutant: tools.codex_limits.x_failure_already_noted__mutmut_29
+  reason: >-
+    External note transitions have transitionNote text. If that field is absent,
+    both versions return false and permit a failure note.
+- mutant: tools.codex_limits.x_failure_already_noted__mutmut_31
+  reason: >-
+    Omitting get's explicit empty-string default has the same effect for all
+    external note transitions, which contain transitionNote text.
+- mutant: tools.codex_limits.x_failure_already_noted__mutmut_35
+  reason: >-
+    The altered default is used only if an external transition lacks its note
+    text. Neither default starts with the failure prefix, so both permit a note.
+- mutant: tools.codex_limits.x_failure_already_noted__mutmut_44
+  reason: >-
+    With no external note, neither default starts with the failure prefix, so
+    both permit the first failure note.
+- mutant: tools.codex_limits.x_run_pass__mutmut_91
+  reason: >-
+    The changed branch is reached only if a successful set-runtime response
+    omits its switch id. The documented command prints an id; a test that
+    fabricates its absence would pin an unsupported response shape.
+- mutant: tools.codex_limits.x_run_pass__mutmut_94
+  reason: >-
+    The changed fallback text is used only if a successful set-runtime response
+    omits its documented switch id. All supported responses use the parsed id.
+- mutant: tools.codex_limits.x_run_pass__mutmut_95
+  reason: >-
+    The changed fallback text is used only if a successful set-runtime response
+    omits its documented switch id. All supported responses use the parsed id.
 - mutant: tools.openrig_backup.x_check_copy__mutmut_6
   reason: >-
     SQLite reads keywords and pragma names without regard to case, so
