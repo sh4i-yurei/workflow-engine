@@ -10,8 +10,10 @@ rig or the default herdr session.
 
 import json
 import os
+import queue
 import signal
 import subprocess
+import threading
 import time
 
 import pytest
@@ -225,6 +227,33 @@ def test_03_plain_relaunch_repairs_same_pane(live):
     print(json.dumps({"case": 3, "pane_id": before, "reattached": True}))
 
 
+def test_04_herdr_events_hold_one_subscription(live):
+    wakes = queue.Queue()
+    started = time.monotonic()
+    threading.Thread(
+        target=rig_tiles._herdr_events, args=(wakes, live["adapter"]), daemon=True
+    ).start()
+    pane_id = _herdr(
+        live["session"],
+        "tab",
+        "create",
+        "--workspace",
+        live["workspace"],
+        "--label",
+        "L1 events",
+        "--no-focus",
+    )["root_pane"]["pane_id"]
+    _call("herdr", "--session", live["session"], "pane", "rename", pane_id, "l1 events")
+    time.sleep(1)
+    _call("herdr", "--session", live["session"], "pane", "run", pane_id, "exit")
+    time.sleep(max(0, started + 12 - time.monotonic()))
+    seen = [wakes.get_nowait()[0] for _ in range(wakes.qsize())]
+    assert seen[:1] == ["herdr-reconnect"], seen
+    assert seen.count("herdr-reconnect") == 1, seen
+    assert "herdr" in seen[1:], seen
+    print(json.dumps({"case": "L1", "pane_id": pane_id, "wakes": seen}))
+
+
 def test_10_restart_restores_agent_and_repairs_terminal(live):
     agent, terminal = live["agent"], live["terminal"]
     agent_logical, terminal_logical = agent["logicalId"], terminal["logicalId"]
@@ -232,10 +261,11 @@ def test_10_restart_restores_agent_and_repairs_terminal(live):
     terminal_id = _pane(live, terminal_logical)["pane_id"]
     expected_agent = "codex" if agent["runtime"] == "codex" else "claude"
     _until(lambda: _pane(live, agent_logical).get("agent") == expected_agent)
-    # Earlier cases may have reported the previous agent session in this pane.
-    live["adapter"].reported.discard(agent_id)
     rig_tiles.reconcile(live["adapter"], now=time.monotonic())
     assert agent_id in live["adapter"].reported, "agent resume command must be reported"
+    assert _pane(live, agent_logical)["report_source"] == "rig-tiles", (
+        "the report must belong to the agent process running now"
+    )
     _call("herdr", "session", "stop", live["session"])
     server = subprocess.Popen(
         ["herdr", "--session", live["session"], "server"],

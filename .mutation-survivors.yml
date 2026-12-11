@@ -268,3 +268,18 @@
   reason: >-
     Python resolves UTF-8 and utf-8 to the same codec, so both decode every
     event line identically.
+- mutant: tools.rig_tiles.x__herdr_events__mutmut_75
+  reason: >-
+    sys.stderr is line-buffered since Python 3.9, even when redirected to a file
+    or pipe. The refusal line ends in a newline, so it is flushed at once whether
+    flush is True or None.
+- mutant: tools.rig_tiles.x__herdr_events__mutmut_78
+  reason: >-
+    sys.stderr is line-buffered since Python 3.9, even when redirected to a file
+    or pipe. The refusal line ends in a newline, so it is flushed at once without
+    flush=True.
+- mutant: tools.rig_tiles.x__herdr_events__mutmut_81
+  reason: >-
+    sys.stderr is line-buffered since Python 3.9, even when redirected to a file
+    or pipe. The refusal line ends in a newline, so it is flushed at once whether
+    flush is True or False.
