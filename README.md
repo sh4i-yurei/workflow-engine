@@ -79,6 +79,7 @@ install -D -m 0644 autostart/rigs-up.desktop ~/.config/autostart/rigs-up.desktop
 `rig-tiles reconcile` makes one pass over running OpenRig seats and their herdr tiles.
 `rig-tiles status` reports layout problems without changing panes. The user service runs
 `rig-tiles watch`, which also reacts to seat and pane events and polls every 60 seconds.
+It never types into a pane unless an idle shell has its foreground.
 It leaves Jobs tabs and their panes to job-pane. After this change is merged, install
 the copies from the merged checkout on the host:
 

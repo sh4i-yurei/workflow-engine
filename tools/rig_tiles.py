@@ -127,6 +127,15 @@ def desired_state(ps, nodes, graph):
 def _attached(pane, session):
     for process in pane.get("processes", []):
         args = process.get("args", []) if isinstance(process, dict) else []
+        if (
+            isinstance(args, list)
+            and len(args) >= 5
+            and isinstance(args[0], str)
+            and Path(args[0]).name == "sh"
+            and args[1] == "-c"
+            and args[3:5] == ["openrig-tile", session]
+        ):
+            return True
         if isinstance(args, list) and any(
             Path(args[i]).name == "rig"
             and args[i + 1 : i + 4] == ["terminal", "attach", session]
@@ -134,6 +143,12 @@ def _attached(pane, session):
         ):
             return True
     return False
+
+
+def _idle_shell(process_info):
+    shell = process_info.get("shell_pid")
+    foreground = process_info.get("foreground_process_group_id")
+    return type(shell) is int and type(foreground) is int and shell == foreground
 
 
 def _retry(retries, pane_id, now, reset):
@@ -275,6 +290,9 @@ def plan(desired, actual, retries=None, now=0, launched=()):
                     if isinstance(process, dict)
                 ):
                     issues.append({"seat": logical, "reason": "pane process unknown"})
+                    continue
+                elif not _idle_shell(pane):
+                    issues.append({"seat": logical, "reason": "pane busy"})
                     continue
                 else:
                     ready, limit = _retry(
@@ -563,8 +581,16 @@ class CLIAdapter:
                     if error.code == "pane_not_found":
                         continue
                     raise
-                pane["processes"] = _processes(
-                    _field(process_reply, "result", "pane process-info", dict)
+                process_result = _field(
+                    process_reply, "result", "pane process-info", dict
+                )
+                pane["processes"] = _processes(process_result)
+                process_info = _field(
+                    process_result, "process_info", "pane process-info", dict
+                )
+                pane["shell_pid"] = process_info.get("shell_pid")
+                pane["foreground_process_group_id"] = process_info.get(
+                    "foreground_process_group_id"
                 )
                 pane["report_source"] = (
                     "rig-tiles" if pane_id in self.reported else None
@@ -613,6 +639,16 @@ class CLIAdapter:
         if kind == "rename_pane":
             self._call("herdr", "pane", "rename", action["pane_id"], action["label"])
         elif kind == "run":
+            process_reply = self._herdr(
+                "pane", "process-info", "--pane", action["pane_id"]
+            )
+            process_result = _field(process_reply, "result", "pane process-info", dict)
+            _processes(process_result)
+            process_info = _field(
+                process_result, "process_info", "pane process-info", dict
+            )
+            if not _idle_shell(process_info):
+                return {"skipped": "pane busy"}
             self._call(
                 "herdr", "pane", "run", action["pane_id"], shlex.join(action["argv"])
             )
