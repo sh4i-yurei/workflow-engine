@@ -1482,7 +1482,7 @@ def test_live_restart_waits_for_agent_field(monkeypatch):
     live = {
         "agent": seat("owner"),
         "terminal": seat("builder", runtime="terminal"),
-        "adapter": object(),
+        "adapter": SimpleNamespace(reported=set()),
     }
     with pytest.raises(RuntimeError, match="reached reconcile"):
         case(live)
@@ -1533,7 +1533,12 @@ def test_live_restart_waits_for_restored_panes(monkeypatch):
         "_attached",
         lambda *args: (_ for _ in ()).throw(RuntimeError("reached attach")),
     )
-    monkeypatch.setattr(rig_tiles, "reconcile", lambda *args, **kwargs: None)
+
+    def reconcile(adapter, **_kwargs):
+        assert "p1" not in adapter.reported
+        adapter.reported.add("p1")
+
+    monkeypatch.setattr(rig_tiles, "reconcile", reconcile)
     monkeypatch.setattr(
         globals_["subprocess"],
         "Popen",

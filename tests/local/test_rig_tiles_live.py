@@ -232,6 +232,8 @@ def test_10_restart_restores_agent_and_repairs_terminal(live):
     terminal_id = _pane(live, terminal_logical)["pane_id"]
     expected_agent = "codex" if agent["runtime"] == "codex" else "claude"
     _until(lambda: _pane(live, agent_logical).get("agent") == expected_agent)
+    # Earlier cases may have reported the previous agent session in this pane.
+    live["adapter"].reported.discard(agent_id)
     rig_tiles.reconcile(live["adapter"], now=time.monotonic())
     assert agent_id in live["adapter"].reported, "agent resume command must be reported"
     _call("herdr", "session", "stop", live["session"])
