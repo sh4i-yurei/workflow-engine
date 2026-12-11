@@ -15,6 +15,11 @@ from tools import rig_tiles
 RIG = "tile-test"
 RID = "rig-1"
 WORKSPACE = "w1"
+STARTED = b'{"id":"rig-tiles","result":{"type":"subscription_started"}}\n'
+REFUSED = (
+    b'{"id":"rig-tiles","error":{"code":"invalid_request",'
+    b'"message":"invalid request: unknown variant `pane_exited`"}}\n'
+)
 
 
 def seat(role, pod="p", running=True, runtime="claude-code"):
@@ -534,7 +539,7 @@ def test_initial_herdr_connection_schedules_pass(monkeypatch):
             pass
 
         def makefile(self, _):
-            return []
+            return [STARTED]
 
     wakes = queue.Queue()
     monkeypatch.setattr(rig_tiles.socket, "socket", lambda *_: Socket())
@@ -590,6 +595,7 @@ def test_herdr_exit_and_agent_events_schedule_pass(monkeypatch):
 
         def makefile(self, _):
             return [
+                STARTED,
                 b'{"event":"pane_exited"}\n',
                 b'{"event":"pane_agent_detected","released":true}\n',
             ]
@@ -846,6 +852,7 @@ def test_cli_adapter_reads_herdr_snapshot_and_reports_agent(monkeypatch):
         },
         ("pane", "process-info", "--pane", "p1"): {
             "process_info": {
+                "foreground_process_group_id": 303,
                 "foreground_processes": [
                     {
                         "argv": [
@@ -856,7 +863,7 @@ def test_cli_adapter_reads_herdr_snapshot_and_reports_agent(monkeypatch):
                             "p-owner@tile-test",
                         ]
                     }
-                ]
+                ],
             }
         },
     }
@@ -892,7 +899,7 @@ def test_cli_adapter_reads_herdr_snapshot_and_reports_agent(monkeypatch):
                     }
                 ],
                 "shell_pid": None,
-                "foreground_process_group_id": None,
+                "foreground_process_group_id": 303,
                 "report_source": None,
             }
         ],
@@ -1506,6 +1513,9 @@ def test_live_restart_waits_for_restored_panes(monkeypatch):
 
     def read_herdr():
         nonlocal reads_after_restart
+        panes[0]["report_source"] = (
+            "rig-tiles" if live["adapter"].reported.get("p1") == 8 else None
+        )
         if restarted:
             reads_after_restart += 1
             if reads_after_restart == 1:
@@ -1535,8 +1545,10 @@ def test_live_restart_waits_for_restored_panes(monkeypatch):
     )
 
     def reconcile(adapter, **_kwargs):
-        assert "p1" not in adapter.reported
-        adapter.reported.add("p1")
+        # Case 10 leaves the adapter's memory alone: an earlier report of pgid 7
+        # is still there, and the pass itself renews it for the current pgid 8.
+        assert adapter.reported == {"p1": 7}
+        adapter.reported["p1"] = 8
 
     monkeypatch.setattr(rig_tiles, "reconcile", reconcile)
     monkeypatch.setattr(
@@ -1549,7 +1561,7 @@ def test_live_restart_waits_for_restored_panes(monkeypatch):
     live = {
         "agent": seat("owner"),
         "terminal": seat("builder", runtime="terminal"),
-        "adapter": SimpleNamespace(read_herdr=read_herdr, reported={"p1"}),
+        "adapter": SimpleNamespace(read_herdr=read_herdr, reported={"p1": 7}),
         "session": "rig-tiles-test",
         "workspace": WORKSPACE,
     }
@@ -2439,6 +2451,14 @@ def test_herdr_socket_path_follows_config_home_and_session(monkeypatch):
 
 class ScriptedSocket:
     created = []
+    lines = [
+        b"not json\n",
+        STARTED,
+        b'{"event":"pane_closed"}\n',
+        b'{"event":"pane_exited"}\n',
+        b'{"event":"something_else"}\n',
+        b'{"event":"pane_agent_detected"}\n',
+    ]
 
     def __init__(self, *args):
         self.args, self.sent, self.path, self.mode = args, [], None, None
@@ -2458,16 +2478,11 @@ class ScriptedSocket:
 
     def makefile(self, mode):
         self.mode = mode
-        return [
-            b"not json\n",
-            b'{"event":"pane_closed"}\n',
-            b'{"event":"pane_exited"}\n',
-            b'{"event":"something_else"}\n',
-            b'{"event":"pane_agent_detected"}\n',
-        ]
+        return ScriptedSocket.lines
 
 
 def test_herdr_events_subscribe_over_the_session_socket(monkeypatch):
+    # R9: the subscription names are herdr's dotted names.
     ScriptedSocket.created = []
     sleeps, wakes = [], queue.Queue()
 
@@ -2492,9 +2507,9 @@ def test_herdr_events_subscribe_over_the_session_socket(monkeypatch):
                     "method": "events.subscribe",
                     "params": {
                         "subscriptions": [
-                            {"type": "pane_exited"},
-                            {"type": "pane_closed"},
-                            {"type": "pane_agent_detected"},
+                            {"type": "pane.exited"},
+                            {"type": "pane.closed"},
+                            {"type": "pane.agent_detected"},
                         ]
                     },
                 }
@@ -2953,3 +2968,329 @@ def test_read_rig_nodes_and_graph_use_the_rig_paths():
     assert paths == ["/api/rigs/r1/nodes", "/api/rigs/r1/graph"]
     adapter._api = lambda path: {}
     assert message(adapter.read_rig_nodes, "r1") == "/nodes: expected list"
+
+
+# Slice 03: a report belongs to one agent process, a tile running the wrong
+# agent is reported, and herdr's event subscription is confirmed before use.
+
+REPORT_ARGV = [
+    "env",
+    "HERDR_AGENT=claude",
+    "rig",
+    "terminal",
+    "attach",
+    "p-owner@tile-test",
+]
+REPORT = {"kind": "report", "pane_id": "p1", "agent": "claude", "argv": REPORT_ARGV}
+OWNER_TAB = {"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner"}
+
+
+def pgid_adapter(monkeypatch, pgid, report_code=0):
+    """A CLIAdapter over a scripted herdr whose agent pgid the test can change."""
+    state = {"pgid": pgid, "pane": True}
+    calls = []
+
+    def replies():
+        info = {
+            "shell_pid": 100,
+            "foreground_processes": [
+                {"argv": ["rig", "terminal", "attach", "p-owner@tile-test"]}
+            ],
+        }
+        if state["pgid"] is not None:
+            info["foreground_process_group_id"] = state["pgid"]
+        return {
+            ("workspace", "list"): {
+                "workspaces": [{"workspace_id": WORKSPACE, "label": RIG}]
+            },
+            ("tab", "list", "--workspace", WORKSPACE): {"tabs": [dict(OWNER_TAB)]},
+            ("pane", "list", "--workspace", WORKSPACE): {
+                "panes": [{"pane_id": "p1"}] if state["pane"] else []
+            },
+            ("pane", "get", "p1"): {
+                "pane": {
+                    "pane_id": "p1",
+                    "tab_id": "t1",
+                    "workspace_id": WORKSPACE,
+                    "label": "p.owner",
+                    "agent": "claude",
+                }
+            },
+            ("pane", "process-info", "--pane", "p1"): {"process_info": info},
+        }
+
+    def fake_run(command, **_kwargs):
+        args = tuple(command[3:])
+        calls.append(args)
+        if args[:2] == ("pane", "report-agent-session"):
+            return SimpleNamespace(returncode=report_code, stdout="", stderr="refused")
+        payload = {"result": replies()[args]}
+        return SimpleNamespace(returncode=0, stdout=json.dumps(payload), stderr="")
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", fake_run)
+    return rig_tiles.CLIAdapter("rig-tiles-test"), calls, state
+
+
+def p1_source(adapter):
+    (found,) = adapter.read_herdr()["panes"]
+    return found["report_source"]
+
+
+def test_r1_report_is_not_kept_for_a_new_agent_process(monkeypatch):
+    adapter, _calls, state = pgid_adapter(monkeypatch, 500)
+    adapter.apply(REPORT)
+    state["pgid"] = 600
+    snapshot = adapter.read_herdr()
+    assert snapshot["panes"][0]["report_source"] is None
+    assert rig_tiles.plan(desired_of([seat("owner")]), snapshot)["actions"] == [REPORT]
+
+
+def test_r2_report_holds_while_the_same_agent_process_runs(monkeypatch):
+    adapter, _calls, _state = pgid_adapter(monkeypatch, 500)
+    adapter.apply(REPORT)
+    assert p1_source(adapter) == "rig-tiles"
+    snapshot = adapter.read_herdr()
+    assert snapshot["panes"][0]["report_source"] == "rig-tiles"
+    assert rig_tiles.plan(desired_of([seat("owner")]), snapshot) == {
+        "actions": [],
+        "issues": [],
+    }
+
+
+def test_r3_report_records_the_process_read_inside_apply(monkeypatch):
+    adapter, calls, state = pgid_adapter(monkeypatch, 500)
+    (action,) = rig_tiles.plan(desired_of([seat("owner")]), adapter.read_herdr())[
+        "actions"
+    ]
+    assert action == REPORT
+    state["pgid"] = 700
+    calls.clear()
+    adapter.apply(action)
+    applied = list(calls)
+    assert p1_source(adapter) == "rig-tiles"
+    state["pgid"] = 500
+    assert p1_source(adapter) is None
+    assert applied == [
+        ("pane", "process-info", "--pane", "p1"),
+        (
+            "pane",
+            "report-agent-session",
+            "--source",
+            "rig-tiles",
+            "--agent",
+            "claude",
+            "p1",
+            "--",
+            *REPORT_ARGV,
+        ),
+    ]
+
+
+def test_r4_report_without_a_process_group_is_not_kept(monkeypatch):
+    adapter, _calls, _state = pgid_adapter(monkeypatch, None)
+    adapter.apply(REPORT)
+    assert p1_source(adapter) is None
+
+
+def test_r5_refused_report_records_nothing(monkeypatch):
+    adapter, _calls, _state = pgid_adapter(monkeypatch, 500, report_code=1)
+    with pytest.raises(rig_tiles.HerdrCommandError):
+        adapter.apply(REPORT)
+    assert not adapter.reported
+    assert p1_source(adapter) is None
+
+
+def test_report_of_process_group_zero_is_kept(monkeypatch):
+    adapter, _calls, _state = pgid_adapter(monkeypatch, 0)
+    adapter.apply(REPORT)
+    assert p1_source(adapter) == "rig-tiles"
+
+
+def test_reported_pane_that_vanished_is_skipped(monkeypatch):
+    adapter, _calls, state = pgid_adapter(monkeypatch, 500)
+    adapter.apply(REPORT)
+    state["pane"] = False
+    assert adapter.read_herdr()["panes"] == []
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({}, "pane process-info: missing or invalid result"),
+        ({"result": {}}, "pane process-info: missing or invalid process_info"),
+    ],
+)
+def test_report_needs_a_valid_process_reading(reply, expected):
+    adapter = rig_tiles.CLIAdapter()
+    adapter._herdr = lambda *args: deepcopy(reply)
+    adapter._call = lambda *args: pytest.fail("reported without a process reading")
+    assert message(adapter.apply, REPORT) == expected
+    assert not adapter.reported
+
+
+def owner_plan(runtime, agent, idle, retries=None, now=100):
+    found = pane("p.owner")
+    found["agent"] = agent
+    if idle:
+        found["processes"] = [{"args": ["bash"]}]
+        found["foreground_process_group_id"] = found["shell_pid"]
+    return rig_tiles.plan(
+        desired_of([seat("owner", runtime=runtime)]),
+        actual([found], [dict(OWNER_TAB)]),
+        retries if retries is not None else {},
+        now=now,
+        launched=("p-owner@tile-test",),
+    )
+
+
+@pytest.mark.parametrize("idle", [False, True], ids=["attached", "idle"])
+def test_r6_tile_running_the_wrong_agent_is_reported(idle):
+    retries = {}
+    expected = {
+        "actions": [],
+        "issues": [{"seat": "p.owner", "reason": "pane agent differs"}],
+    }
+    assert owner_plan("codex", "claude", idle, retries, now=100) == expected
+    assert owner_plan("codex", "claude", idle, retries, now=200) == expected
+
+
+def test_r7_tile_without_a_known_agent_keeps_todays_plan():
+    assert owner_plan("codex", None, idle=False) == {"actions": [], "issues": []}
+    assert owner_plan("codex", None, idle=True) == {
+        "actions": [
+            {
+                "kind": "run",
+                "pane_id": "pane-p.owner",
+                "argv": [
+                    "env",
+                    "HERDR_AGENT=codex",
+                    "rig",
+                    "terminal",
+                    "attach",
+                    "p-owner@tile-test",
+                ],
+            }
+        ],
+        "issues": [],
+    }
+
+
+def test_r8_runtime_without_an_expected_agent_keeps_todays_plan():
+    assert owner_plan("terminal", "claude", idle=False) == {
+        "actions": [],
+        "issues": [],
+    }
+    assert owner_plan("terminal", "claude", idle=True) == {
+        "actions": [
+            {
+                "kind": "run",
+                "pane_id": "pane-p.owner",
+                "argv": ["rig", "terminal", "attach", "p-owner@tile-test"],
+            }
+        ],
+        "issues": [],
+    }
+
+
+def run_events(monkeypatch, lines):
+    ScriptedSocket.created = []
+    monkeypatch.setattr(ScriptedSocket, "lines", lines)
+    sleeps, wakes = [], queue.Queue()
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        raise StopIteration
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/cfg")
+    monkeypatch.setattr(rig_tiles.socket, "socket", ScriptedSocket)
+    monkeypatch.setattr(rig_tiles.time, "sleep", sleep)
+    with pytest.raises(StopIteration):
+        rig_tiles._herdr_events(wakes, SimpleNamespace(herdr_session=None))
+    return [wakes.get_nowait() for _ in range(wakes.qsize())], sleeps
+
+
+def test_r10_confirmed_subscription_wakes_on_pane_events(monkeypatch):
+    wakes, sleeps = run_events(
+        monkeypatch,
+        [
+            STARTED,
+            b'{"event":"pane_closed"}\n',
+            b'{"event":"pane_exited"}\n',
+            b'{"event":"something_else"}\n',
+            b'{"event":"pane_agent_detected"}\n',
+        ],
+    )
+    assert wakes == [
+        ("herdr-reconnect", ()),
+        ("herdr", ()),
+        ("herdr", ()),
+        ("herdr", ()),
+    ]
+    assert sleeps == [5]
+
+
+def test_herdr_events_skip_noise_around_the_confirmation(monkeypatch):
+    wakes, _sleeps = run_events(
+        monkeypatch,
+        [
+            b"not json\n",
+            STARTED,
+            b"{bad json\n",
+            b'{"event":"pane_agent_detected","released":true}\n',
+        ],
+    )
+    assert wakes == [("herdr-reconnect", ()), ("herdr", ())]
+
+
+def test_herdr_events_need_their_own_confirmation(monkeypatch):
+    wakes, sleeps = run_events(
+        monkeypatch,
+        [
+            b'{"id":"other","result":{"type":"subscription_started"}}\n',
+            b'{"id":"rig-tiles","result":{"type":"something_else"}}\n',
+            b'{"id":"rig-tiles","result":"subscription_started"}\n',
+            b'{"id":"rig-tiles"}\n',
+        ],
+    )
+    assert wakes == []
+    assert sleeps == [5]
+
+
+def test_r11_refused_subscription_logs_herdrs_message(monkeypatch, capsys):
+    wakes, sleeps = run_events(monkeypatch, [REFUSED])
+    assert wakes == []
+    assert sleeps == [5]
+    (line,) = capsys.readouterr().err.splitlines()
+    assert "invalid request: unknown variant `pane_exited`" in line
+
+
+def test_refusal_log_line_is_rig_tiles_and_herdrs_message_alone(monkeypatch, capsys):
+    run_events(monkeypatch, [REFUSED])
+    assert capsys.readouterr().err == (
+        "rig-tiles: herdr refused the event subscription: "
+        "invalid request: unknown variant `pane_exited`\n"
+    )
+
+
+def test_refused_subscription_stops_reading_the_stream(monkeypatch, capsys):
+    wakes, sleeps = run_events(
+        monkeypatch, [REFUSED, STARTED, b'{"event":"pane_exited"}\n']
+    )
+    assert wakes == []
+    assert sleeps == [5]
+    assert len(capsys.readouterr().err.splitlines()) == 1
+
+
+def test_refusal_without_an_error_object_is_still_logged(monkeypatch, capsys):
+    wakes, _sleeps = run_events(
+        monkeypatch, [b'{"id":"rig-tiles","error":"subscriptions closed"}\n']
+    )
+    assert wakes == []
+    (line,) = capsys.readouterr().err.splitlines()
+    assert "subscriptions closed" in line
+
+
+def test_r12_stream_closed_before_a_reply_wakes_nothing(monkeypatch):
+    wakes, sleeps = run_events(monkeypatch, [])
+    assert wakes == []
+    assert sleeps == [5]

@@ -151,6 +151,12 @@ def _idle_shell(process_info):
     return type(shell) is int and type(foreground) is int and shell == foreground
 
 
+def _agent_differs(row, pane):
+    """True when herdr names an agent in the pane other than the seat's own."""
+    agent = _command(row)[1]
+    return bool(agent) and pane.get("agent") is not None and pane["agent"] != agent
+
+
 def _retry(retries, pane_id, now, reset):
     if reset:
         retries[pane_id] = {"count": 0, "next": now}
@@ -294,7 +300,7 @@ def plan(desired, actual, retries=None, now=0, launched=()):
                 elif not _idle_shell(pane):
                     issues.append({"seat": logical, "reason": "pane busy"})
                     continue
-                else:
+                elif not _agent_differs(row, pane):
                     ready, limit = _retry(
                         retries,
                         pane["pane_id"],
@@ -317,6 +323,8 @@ def plan(desired, actual, retries=None, now=0, launched=()):
             if logical in duplicate or not _running(rows[logical]):
                 continue
             pane = found[0]
+            if _agent_differs(rows[logical], pane):
+                issues.append({"seat": logical, "reason": "pane agent differs"})
             argv, agent = _command(rows[logical])
             if (
                 agent
@@ -476,7 +484,8 @@ class CLIAdapter:
 
     def __init__(self, herdr_session=None):
         self.herdr_session = herdr_session
-        self.reported = set()
+        # Pane id -> the agent's foreground process group when it was reported.
+        self.reported = {}
 
     def _call(self, program, *args):
         command = [program, *args]
@@ -592,8 +601,12 @@ class CLIAdapter:
                 pane["foreground_process_group_id"] = process_info.get(
                     "foreground_process_group_id"
                 )
+                foreground = pane["foreground_process_group_id"]
                 pane["report_source"] = (
-                    "rig-tiles" if pane_id in self.reported else None
+                    "rig-tiles"
+                    if type(foreground) is int
+                    and self.reported.get(pane_id) == foreground
+                    else None
                 )
                 panes.append(pane)
         return {"workspaces": workspaces, "tabs": tabs, "panes": panes}
@@ -653,6 +666,15 @@ class CLIAdapter:
                 "herdr", "pane", "run", action["pane_id"], shlex.join(action["argv"])
             )
         elif kind == "report":
+            process_result = _field(
+                self._herdr("pane", "process-info", "--pane", action["pane_id"]),
+                "result",
+                "pane process-info",
+                dict,
+            )
+            foreground = _field(
+                process_result, "process_info", "pane process-info", dict
+            ).get("foreground_process_group_id")
             self._call(
                 "herdr",
                 "pane",
@@ -665,7 +687,7 @@ class CLIAdapter:
                 "--",
                 *action["argv"],
             )
-            self.reported.add(action["pane_id"])
+            self.reported[action["pane_id"]] = foreground
         else:
             raise ValueError(f"unknown action {kind}")
         return {}
@@ -781,9 +803,10 @@ def _herdr_events(wakeups, adapter):
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.connect(str(_herdr_socket(adapter.herdr_session)))
+                # herdr subscribes by dotted names but emits underscore events.
                 subscriptions = [
                     {"type": name}
-                    for name in ("pane_exited", "pane_closed", "pane_agent_detected")
+                    for name in ("pane.exited", "pane.closed", "pane.agent_detected")
                 ]
                 request = {
                     "id": "rig-tiles",
@@ -791,13 +814,33 @@ def _herdr_events(wakeups, adapter):
                     "params": {"subscriptions": subscriptions},
                 }
                 client.sendall((json.dumps(request) + "\n").encode())
-                wakeups.put(("herdr-reconnect", ()))
                 for raw in client.makefile("rb"):
                     try:
                         event = json.loads(raw)
                     except ValueError:
                         continue
-                    if event.get("event") in {
+                    if event.get("id") == "rig-tiles":
+                        result = event.get("result")
+                        if (
+                            isinstance(result, dict)
+                            and result.get("type") == "subscription_started"
+                        ):
+                            wakeups.put(("herdr-reconnect", ()))
+                        elif "error" in event:
+                            error = event["error"]
+                            detail = (
+                                error.get("message")
+                                if isinstance(error, dict)
+                                else error
+                            )
+                            print(
+                                "rig-tiles: herdr refused the event subscription: "
+                                f"{detail}",
+                                file=sys.stderr,
+                                flush=True,
+                            )
+                            break
+                    elif event.get("event") in {
                         "pane_exited",
                         "pane_closed",
                         "pane_agent_detected",
