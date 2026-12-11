@@ -339,11 +339,63 @@ def test_29_stopped_unmarked_seat_ignored():
     )
 
 
-def test_25_missing_full_field_fails_loudly():
+@pytest.mark.parametrize(
+    "field",
+    [
+        "rigId",
+        "rigName",
+        "logicalId",
+        "podNamespace",
+        "canonicalSessionName",
+        "runtime",
+        "model",
+        "agentRef",
+        "sessionStatus",
+        "intentionallyStopped",
+        "hasAssignedWork",
+    ],
+)
+def test_25_missing_full_field_fails_loudly(field):
     seat = row()
-    del seat["agentRef"]
-    with pytest.raises(ValueError, match="agentRef"):
-        plan(rows=[seat])
+    del seat[field]
+    with pytest.raises(ValueError, match=f"rig ps full row missing {field}$"):
+        plan(rows=[seat], compact_rows=compact(row()))
+
+
+def without_stopped_server_args(rows):
+    """Drop the key the way rig ps has since 2026-12-11 16:19Z (fact F13)."""
+    result = copy.deepcopy(rows)
+    for record in result:
+        if record["tmuxServerArgs"] is None:
+            del record["tmuxServerArgs"]
+    return result
+
+
+def test_33_absent_server_args_plans_like_null():
+    data = snapshot()
+    absent = without_stopped_server_args(data["full"])
+    assert sum("tmuxServerArgs" not in r for r in absent) == 11
+    assert plan(data["files"], absent, data["compact"]) == plan(
+        data["files"], data["full"], data["compact"]
+    )
+
+
+def test_33_absent_server_args_plan_mode_matches_null(tmp_path):
+    data = snapshot()
+    null_world = World(files=data["files"], rows=data["full"])
+    null_code, null_output, _ = run(
+        null_world, tmp_path / "null", mode="plan", processes=lambda _: []
+    )
+    absent_world = World(
+        files=data["files"], rows=without_stopped_server_args(data["full"])
+    )
+    code, output, calls = run(
+        absent_world, tmp_path / "absent", mode="plan", processes=lambda _: []
+    )
+    assert "unreadable" not in output
+    assert code == null_code == 1
+    assert output == null_output
+    assert state_calls(calls) == []
 
 
 def test_22_claude_process_is_shallowest_even_with_hook():
@@ -436,7 +488,14 @@ class World:
         if args[:3] == ["rig", "ps", "--nodes"]:
             if "--full" in args:
                 rows = self.rows + (self.added if self.after_row else [])
-                if not self.after_tmux:
+                if self.after_tmux == "absent":
+                    rows = [
+                        {k: v for k, v in r.items() if k != "tmuxServerArgs"}
+                        if r in self.added
+                        else r
+                        for r in rows
+                    ]
+                elif not self.after_tmux:
                     rows = [
                         dict(r, tmuxServerArgs=None) if r in self.added else r
                         for r in rows
@@ -763,9 +822,7 @@ def test_13_each_openrig_refusal_shape_reports_its_message(tmp_path, payload, me
 
 
 @pytest.mark.parametrize("printed", ["null", "[]", '"refused"'])
-def test_13_add_printing_json_that_is_not_an_object_is_a_failed_add(
-    tmp_path, printed
-):
+def test_13_add_printing_json_that_is_not_an_object_is_a_failed_add(tmp_path, printed):
     world = World(
         files=declared([member("owner"), member(), member("reviewer")]),
         add_response=(1, printed),
@@ -982,7 +1039,9 @@ def test_31_post_add_read_uses_new_terminal(tmp_path):
     )
 
 
-@pytest.mark.parametrize("after_row,after_tmux", [(False, True), (True, False)])
+@pytest.mark.parametrize(
+    "after_row,after_tmux", [(False, True), (True, False), (True, "absent")]
+)
 def test_32_missing_post_add_terminal_keeps_marker(tmp_path, after_row, after_tmux):
     world = World(after_row=after_row, after_tmux=after_tmux)
     code, output, calls = run(world, tmp_path)
@@ -1602,13 +1661,18 @@ def test_operator_failure_reports_each_marked_seat(tmp_path):
     assert state_calls(calls) == []
 
 
-def test_stopped_marked_seat_reports_missing_process_before_relaunch(tmp_path):
+@pytest.mark.parametrize("server_args", ["null", "absent"])
+def test_stopped_marked_seat_reports_missing_process_before_relaunch(
+    tmp_path, server_args
+):
     seat = row(
         "builder",
         sessionStatus="exited",
         intentionallyStopped=True,
         tmuxServerArgs=None,
     )
+    if server_args == "absent":
+        del seat["tmuxServerArgs"]
     world = World(rows=[row(), seat])
     pending = tmp_path / ".openrig/state/rig-converge/pending"
     pending.mkdir(parents=True)

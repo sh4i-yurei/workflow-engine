@@ -27,6 +27,8 @@ FULL_FIELDS = (
     "hasAssignedWork",
     "tmuxServerArgs",
 )
+# rig ps leaves this key out of a stopped seat's row; absent reads as null.
+OPTIONAL_FULL_FIELDS = {"tmuxServerArgs": None}
 REASON = "rig-converge: declared posture"
 NEEDS_ACTION = {"add", "posture", "error"}
 
@@ -58,8 +60,9 @@ def make_plan(files, full, compact, markers, process_check):
     """Return ordered, observable entries from declared and recorded state."""
     for record in full:
         for field in FULL_FIELDS:
-            if field not in record:
+            if field not in record and field not in OPTIONAL_FULL_FIELDS:
                 raise ValueError(f"rig ps full row missing {field}")
+    full = [{**OPTIONAL_FULL_FIELDS, **record} for record in full]
     for record in compact:
         for field in ("canonicalSessionName", "activity"):
             if field not in record:
