@@ -321,3 +321,161 @@ def test_10_restart_restores_agent_and_repairs_terminal(live):
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+
+# --- Slice 04: pod workspaces (L1 to L3) ---
+# These run after case 10, with the rig's tiles in the rig workspace, and point
+# rig-tiles at a temporary map through RIG_TILES_WORKSPACES. The home label is
+# chosen so its slug names no rig.
+
+POD_HOME = "Tile test home"
+
+
+@pytest.fixture(scope="module")
+def pod_map(tmp_path_factory):
+    return tmp_path_factory.mktemp("pod-map") / "workspaces.toml"
+
+
+def _declare(monkeypatch, path, text):
+    path.write_text(text)
+    monkeypatch.setenv("RIG_TILES_WORKSPACES", str(path))
+
+
+def _pods(live):
+    desired, _ = rig_tiles._read(live["adapter"])
+    return sorted({spec["pod"] for spec in desired[live["agent"]["rigId"]]})
+
+
+def _pod_map_text(live):
+    lines = [f"[{live['rig']}]"]
+    lines += [f'{pod} = "{POD_HOME}"' for pod in _pods(live)]
+    return "\n".join(lines) + "\n"
+
+
+def _home(live):
+    return [
+        w
+        for w in live["adapter"].read_herdr()["workspaces"]
+        if rig_tiles._slug(rig_tiles._label(w, "workspace"))
+        == rig_tiles._slug(POD_HOME)
+    ]
+
+
+def _seat_tiles(live):
+    """Each seat's tile, wherever it is: (workspace_id, terminal_id, shell_pid)."""
+    found = {}
+    for pane in live["adapter"].read_herdr()["panes"]:
+        for row in (live["agent"], live["terminal"]):
+            if pane.get("label") == row["logicalId"]:
+                assert row["logicalId"] not in found, ("duplicate tile", pane)
+                found[row["logicalId"]] = (
+                    pane["workspace_id"],
+                    pane.get("terminal_id"),
+                    pane.get("shell_pid"),
+                )
+    return found
+
+
+def _still_running(live):
+    names = {
+        live["agent"]["canonicalSessionName"],
+        live["terminal"]["canonicalSessionName"],
+    }
+    return {
+        r["canonicalSessionName"]: r["sessionStatus"]
+        for r in live["adapter"].read_rig_ps()
+        if r["canonicalSessionName"] in names
+    }
+
+
+def test_11_declared_pod_moves_to_its_own_workspace(live, pod_map, monkeypatch):
+    assert not _home(live), f"{POD_HOME!r} must not exist before L1"
+    before = _seat_tiles(live)
+    assert {w for w, _, _ in before.values()} == {live["workspace"]}
+    _declare(monkeypatch, pod_map, _pod_map_text(live))
+    rig_tiles.reconcile(live["adapter"], now=time.monotonic())
+    (home,) = _home(live)
+    after = _seat_tiles(live)
+    assert {w for w, _, _ in after.values()} == {home["workspace_id"]}
+    for logical, (_, terminal_id, shell_pid) in before.items():
+        assert after[logical][1:] == (terminal_id, shell_pid), logical
+    assert set(_still_running(live).values()) == {"running"}
+    # The move gives each pane a new id, so the next pass renews the agent's
+    # session report on its new pane (slice 03's rule, unchanged); after that a
+    # pass plans nothing.
+    agent_pane = next(
+        p["pane_id"]
+        for p in live["adapter"].read_herdr()["panes"]
+        if p.get("label") == live["agent"]["logicalId"]
+    )
+    second = rig_tiles.reconcile(live["adapter"], now=time.monotonic())
+    assert all(
+        a["kind"] == "report" and a["pane_id"] == agent_pane for a in second["actions"]
+    ), second["actions"]
+    third = rig_tiles.reconcile(live["adapter"], now=time.monotonic())
+    assert third["actions"] == [], third["actions"]
+    print(
+        json.dumps(
+            {
+                "case": "L1",
+                "home": home["workspace_id"],
+                "tiles": after,
+                "second": second["actions"],
+            }
+        )
+    )
+
+
+def test_12_undeclared_pod_moves_back(live, pod_map, monkeypatch):
+    (home,) = _home(live)
+    before = _seat_tiles(live)
+    assert {w for w, _, _ in before.values()} == {home["workspace_id"]}
+    _declare(monkeypatch, pod_map, "")
+    rig_tiles.reconcile(live["adapter"], now=time.monotonic())
+    after = _seat_tiles(live)
+    assert {w for w, _, _ in after.values()} == {live["workspace"]}
+    for logical, (_, terminal_id, shell_pid) in before.items():
+        assert after[logical][1:] == (terminal_id, shell_pid), logical
+    _until(lambda: not _home(live))
+    assert set(_still_running(live).values()) == {"running"}
+    print(json.dumps({"case": "L2", "tiles": after}))
+
+
+def test_13_missing_home_is_created_with_new_tiles(live, pod_map, monkeypatch):
+    assert not _home(live)
+    # A placeholder tab keeps the rig workspace open once its seat tiles close.
+    _herdr(
+        live["session"],
+        "tab",
+        "create",
+        "--workspace",
+        live["workspace"],
+        "--label",
+        "L3 keep",
+        "--no-focus",
+    )
+    for logical in (live["agent"]["logicalId"], live["terminal"]["logicalId"]):
+        pane_id = _pane(live, logical)["pane_id"]
+        _call("herdr", "--session", live["session"], "pane", "close", pane_id)
+    _until(lambda: not _seat_tiles(live))
+    _declare(monkeypatch, pod_map, _pod_map_text(live))
+    result = rig_tiles.reconcile(live["adapter"], now=time.monotonic())
+    (home,) = _home(live)
+    tabs = [
+        tab
+        for tab in live["adapter"].read_herdr()["tabs"]
+        if tab["workspace_id"] == home["workspace_id"]
+    ]
+    expected = [spec["label"] for spec in result["desired"][live["agent"]["rigId"]]]
+    assert [tab.get("label") for tab in tabs] == expected
+    tiles = _seat_tiles(live)
+    assert {w for w, _, _ in tiles.values()} == {home["workspace_id"]}
+    for row in (live["agent"], live["terminal"]):
+        logical, name = row["logicalId"], row["canonicalSessionName"]
+        _until(
+            lambda logical=logical, name=name: any(
+                p.get("label") == logical and rig_tiles._attached(p, name)
+                for p in live["adapter"].read_herdr()["panes"]
+            )
+        )
+    print(json.dumps({"case": "L3", "home": home["workspace_id"], "tabs": expected}))

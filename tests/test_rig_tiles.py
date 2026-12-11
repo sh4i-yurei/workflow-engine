@@ -22,6 +22,12 @@ REFUSED = (
 )
 
 
+@pytest.fixture(autouse=True)
+def no_pod_workspaces(monkeypatch, tmp_path):
+    # Every test reads a map path of its own, so none sees the real ~/.config file.
+    monkeypatch.setenv("RIG_TILES_WORKSPACES", str(tmp_path / "absent-workspaces.toml"))
+
+
 def seat(role, pod="p", running=True, runtime="claude-code"):
     logical = f"{pod}.{role}"
     return {
@@ -2510,6 +2516,7 @@ def test_herdr_events_subscribe_over_the_session_socket(monkeypatch):
                             {"type": "pane.exited"},
                             {"type": "pane.closed"},
                             {"type": "pane.agent_detected"},
+                            {"type": "pane.moved"},
                         ]
                     },
                 }
@@ -3294,3 +3301,1289 @@ def test_r12_stream_closed_before_a_reply_wakes_nothing(monkeypatch):
     wakes, sleeps = run_events(monkeypatch, [])
     assert wakes == []
     assert sleeps == [5]
+
+
+# --- Slice 04: pod workspaces (W1 to W20) ---
+
+
+def tile(logical, tab, workspace, pane_id=None, **kwargs):
+    one = pane(logical, tab, pane_id=pane_id, **kwargs)
+    one["workspace_id"] = workspace
+    return one
+
+
+def declare(monkeypatch, tmp_path, text):
+    path = tmp_path / "workspaces.toml"
+    path.write_text(text)
+    monkeypatch.setenv("RIG_TILES_WORKSPACES", str(path))
+    return path
+
+
+Q_HOME = '[tile-test]\nq = "Q home"\n'
+RIG_W = {"workspace_id": "w1", "label": RIG}
+Q_W = {"workspace_id": "w2", "label": "Q home"}
+
+
+class WorkspaceFake(FakeAdapter):
+    """FakeAdapter whose herdr has several workspaces and moves panes between them."""
+
+    def __init__(self, rows=None, nodes=None, graph=None, state=None, rigs=None):
+        super().__init__(rows, nodes, graph, state)
+        self.rigs = rigs or {}
+        self.fail_move = None
+        self.count = 0
+
+    def read_rig_nodes(self, rig_id):
+        if rig_id in self.rigs:
+            return deepcopy(self.rigs[rig_id][0])
+        return super().read_rig_nodes(rig_id)
+
+    def read_rig_graph(self, rig_id):
+        if rig_id in self.rigs:
+            return deepcopy(self.rigs[rig_id][1])
+        return super().read_rig_graph(rig_id)
+
+    def _new(self, prefix):
+        self.count += 1
+        return f"{prefix}{self.count}"
+
+    def _tab(self, workspace, label):
+        tab_id = self._new("nt")
+        self.state["tabs"].append(
+            {"tab_id": tab_id, "workspace_id": workspace, "label": label}
+        )
+        return tab_id
+
+    def _workspace(self, label):
+        workspace = self._new("nw")
+        self.state["workspaces"].append({"workspace_id": workspace, "label": label})
+        return workspace
+
+    def apply(self, action):
+        kind = action["kind"]
+        if kind == "create_tab":
+            self.mutations.append(action)
+            tab_id = self._tab(action["workspace_id"], action["label"])
+            root = tile(
+                "",
+                tab_id,
+                action["workspace_id"],
+                f"root-{tab_id}",
+                running=False,
+                reported=False,
+            )
+            self.state["panes"].append(root)
+            return {"tab_id": tab_id, "pane_id": root["pane_id"]}
+        if kind == "split":
+            self.mutations.append(action)
+            tab = next(t for t in self.state["tabs"] if t["tab_id"] == action["tab_id"])
+            new = tile(
+                "",
+                tab["tab_id"],
+                tab["workspace_id"],
+                self._new("split-"),
+                running=False,
+                reported=False,
+            )
+            self.state["panes"].append(new)
+            return {"pane_id": new["pane_id"]}
+        if kind == "create_workspace":
+            self.mutations.append(action)
+            workspace = self._workspace(action["label"])
+            tab_id = self._tab(workspace, "1")
+            root = tile(
+                "", tab_id, workspace, f"root-{tab_id}", running=False, reported=False
+            )
+            self.state["panes"].append(root)
+            return {
+                "workspace_id": workspace,
+                "tab_id": tab_id,
+                "pane_id": root["pane_id"],
+            }
+        if kind == "rename_tab":
+            self.mutations.append(action)
+            tab = next(t for t in self.state["tabs"] if t["tab_id"] == action["tab_id"])
+            tab["label"] = action["label"]
+            return {}
+        if kind == "move_pane":
+            self.mutations.append(action)
+            if action["pane_id"] == self.fail_move:
+                raise RuntimeError(f"herdr pane move failed: {action['pane_id']}")
+            moved = next(
+                p for p in self.state["panes"] if p["pane_id"] == action["pane_id"]
+            )
+            if "tab_id" in action:
+                tab_id = action["tab_id"]
+                workspace = next(
+                    t["workspace_id"]
+                    for t in self.state["tabs"]
+                    if t["tab_id"] == tab_id
+                )
+            elif "workspace_id" in action:
+                workspace = action["workspace_id"]
+                tab_id = self._tab(workspace, action["label"])
+            else:
+                workspace = self._workspace(action["new_workspace"])
+                tab_id = self._tab(workspace, action["label"])
+            self.state["panes"].remove(moved)
+            moved.update(
+                pane_id=self._new("moved-"), tab_id=tab_id, workspace_id=workspace
+            )
+            self.state["panes"].append(moved)
+            # herdr closes a tab and a workspace emptied by moves.
+            used = {p["tab_id"] for p in self.state["panes"]}
+            self.state["tabs"] = [t for t in self.state["tabs"] if t["tab_id"] in used]
+            live = {t["workspace_id"] for t in self.state["tabs"]}
+            self.state["workspaces"] = [
+                w for w in self.state["workspaces"] if w["workspace_id"] in live
+            ]
+            return {
+                "pane_id": moved["pane_id"],
+                "tab_id": tab_id,
+                "workspace_id": workspace,
+            }
+        return super().apply(action)
+
+
+def q_fake(tiles, tabs, workspaces, roles=("owner", "builder"), extra=()):
+    rows = [seat("owner"), *[seat(role, "q") for role in roles], *extra]
+    rows, nodes, graph = source(rows, {"p": "P", "q": "Q"})
+    p_tile = tile("p.owner", "t1", "w1")
+    p_tab = {"tab_id": "t1", "workspace_id": "w1", "label": "P: owner"}
+    return WorkspaceFake(
+        rows, nodes, graph, actual([p_tile, *tiles], [p_tab, *tabs], workspaces)
+    )
+
+
+def planned(result, kinds=None):
+    return [a for a in result["actions"] if kinds is None or a["kind"] in kinds]
+
+
+def seats_in(fake, workspace_label):
+    workspace = next(
+        w["workspace_id"]
+        for w in fake.state["workspaces"]
+        if w["label"] == workspace_label
+    )
+    tabs = {
+        t["tab_id"]: t["label"]
+        for t in fake.state["tabs"]
+        if t["workspace_id"] == workspace
+    }
+    return [
+        (tabs[p["tab_id"]], p["label"])
+        for p in fake.state["panes"]
+        if p["workspace_id"] == workspace
+    ]
+
+
+def test_w01_tiles_in_another_workspace_move_to_the_rig_workspace():
+    fake = q_fake(
+        [tile("q.owner", "t9", "w2"), tile("q.builder", "t9", "w2")],
+        [{"tab_id": "t9", "workspace_id": "w2", "label": "Q: owner, builder"}],
+        [RIG_W, Q_W],
+    )
+    result = run(fake)
+    assert planned(result, ("create_tab", "split")) == []
+    assert planned(result, ("move_tab",)) == [
+        {
+            "kind": "move_tab",
+            "tab_id": "t9",
+            "label": "Q: owner, builder",
+            "panes": ["pane-q.owner", "pane-q.builder"],
+            "seats": ["q.owner", "q.builder"],
+            "workspace_label": RIG,
+            "workspace_id": "w1",
+        }
+    ]
+    assert seats_in(fake, RIG)[1:] == [
+        ("Q: owner, builder", "q.owner"),
+        ("Q: owner, builder", "q.builder"),
+    ]
+
+
+def test_w02_a_declared_pod_moves_whole_to_its_workspace(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake(
+        [tile("q.builder", "t5", "w1"), tile("q.owner", "t5", "w1")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner, builder"}],
+        [RIG_W, Q_W],
+    )
+    result = run(fake)
+    assert result["actions"] == [
+        {
+            "kind": "move_tab",
+            "tab_id": "t5",
+            "label": "Q: owner, builder",
+            "panes": ["pane-q.builder", "pane-q.owner"],
+            "seats": ["q.builder", "q.owner"],
+            "workspace_label": "Q home",
+            "workspace_id": "w2",
+        }
+    ]
+    assert result["issues"] == []
+    assert seats_in(fake, "Q home") == [
+        ("Q: owner, builder", "q.builder"),
+        ("Q: owner, builder", "q.owner"),
+    ]
+    assert [m["kind"] for m in fake.mutations] == ["move_pane", "move_pane"]
+
+
+def test_w03_a_missing_pod_workspace_is_named_in_the_move(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake(
+        [tile("q.owner", "t5", "w1"), tile("q.builder", "t5", "w1")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner, builder"}],
+        [RIG_W],
+    )
+    result = run(fake)
+    assert [
+        (m["workspace_id"], m["workspace_label"])
+        for m in planned(result, ("move_tab",))
+    ] == [(None, "Q home")]
+    assert seats_in(fake, "Q home") == [
+        ("Q: owner, builder", "q.owner"),
+        ("Q: owner, builder", "q.builder"),
+    ]
+
+
+def test_w04_tiles_already_home_plan_nothing_but_todays_rules(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake(
+        [
+            tile("q.owner", "t9", "w2"),
+            tile("q.builder", "t9", "w2", reported=False),
+        ],
+        [{"tab_id": "t9", "workspace_id": "w2", "label": "Q: owner, builder"}],
+        [RIG_W, Q_W],
+    )
+    result = run(fake)
+    assert result["issues"] == []
+    assert [(a["kind"], a.get("pane_id")) for a in result["actions"]] == [
+        ("report", "pane-q.builder")
+    ]
+
+
+def test_w05_one_tile_in_each_workspace_is_a_duplicate(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake(
+        [tile("q.owner", "t5", "w1", "A"), tile("q.owner", "t6", "w2", "B")],
+        [
+            {"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"},
+            {"tab_id": "t6", "workspace_id": "w2", "label": "Q: owner"},
+        ],
+        [RIG_W, Q_W],
+        roles=("owner",),
+    )
+    result = run(fake)
+    assert result["issues"] == [
+        {"seat": "q.owner", "reason": "duplicate tiles", "panes": ["A", "B"]}
+    ]
+    assert result["actions"] == []
+    assert fake.mutations == []
+
+
+def test_w06_a_tab_with_a_shell_beside_the_tile_is_mixed(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    shell = tile("", "t5", "w1", "shell", running=False)
+    fake = q_fake(
+        [tile("q.owner", "t5", "w1"), shell],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"}],
+        [RIG_W, Q_W],
+        roles=("owner",),
+    )
+    result = run(fake)
+    assert result["issues"] == [{"tab": "t5", "reason": "mixed tab"}]
+    assert result["actions"] == []
+    assert fake.mutations == []
+
+
+def test_w07_a_tab_with_two_homes_is_mixed(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    rows, nodes, graph = source(
+        [seat("owner"), seat("owner", "q")], {"p": "P", "q": "Q"}
+    )
+    state = actual(
+        [tile("p.owner", "t5", "w1"), tile("q.owner", "t5", "w1")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Mixed"}],
+        [RIG_W, Q_W],
+    )
+    fake = WorkspaceFake(rows, nodes, graph, state)
+    result = run(fake)
+    assert result["issues"] == [{"tab": "t5", "reason": "mixed tab"}]
+    assert result["actions"] == []
+    assert fake.mutations == []
+
+
+def test_w08_new_tiles_of_a_declared_pod_create_its_workspace(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake([], [], [RIG_W])
+    result = run(fake)
+    assert planned(result, ("create_tab", "split")) == [
+        {
+            "kind": "create_tab",
+            "workspace_id": None,
+            "workspace_label": "Q home",
+            "label": "Q: owner, builder",
+            "seat": "q.owner",
+        },
+        {
+            "kind": "split",
+            "seat": "q.builder",
+            "tab_label": "Q: owner, builder",
+            "beside": "q.owner",
+        },
+    ]
+    assert seats_in(fake, "Q home") == [
+        ("Q: owner, builder", "q.owner"),
+        ("Q: owner, builder", "q.builder"),
+    ]
+
+
+def test_w09_an_undeclared_pod_in_a_loose_workspace_goes_home():
+    fake = q_fake(
+        [tile("q.owner", "t7", "w3"), tile("q.builder", "t7", "w3")],
+        [{"tab_id": "t7", "workspace_id": "w3", "label": "Q: owner, builder"}],
+        [RIG_W, {"workspace_id": "w3", "label": "Old home"}],
+    )
+    result = run(fake)
+    assert [
+        (m["tab_id"], m["workspace_id"], m["workspace_label"])
+        for m in planned(result, ("move_tab",))
+    ] == [("t7", "w1", RIG)]
+    assert planned(result, ("create_tab", "split")) == []
+
+
+def other_rig(roles, pod, rig_id="rig-2", rig_name="other"):
+    rows, nodes, graph = source([seat(role, pod) for role in roles], {pod: pod.upper()})
+    for row in rows:
+        row["rigId"], row["rigName"] = rig_id, rig_name
+        row["canonicalSessionName"] = row["canonicalSessionName"].replace(RIG, rig_name)
+    for node in nodes:
+        node["rigId"] = rig_id
+    return rows, nodes, graph
+
+
+def test_w10_a_shared_label_in_a_loose_workspace_counts_by_attachment():
+    mine = rig_tiles.desired_state(*source([seat("owner", "x")], {"x": "X"}))
+    theirs = rig_tiles.desired_state(*other_rig(["owner"], "x"))
+    loose = tile("x.owner", "t7", "w3", "loose")
+    loose["processes"] = [{"args": ["rig", "terminal", "attach", "x-owner@other"]}]
+    state = actual(
+        [loose],
+        [{"tab_id": "t7", "workspace_id": "w3", "label": "X: owner"}],
+        [
+            RIG_W,
+            {"workspace_id": "w2", "label": "other"},
+            {"workspace_id": "w3", "label": "Loose"},
+        ],
+    )
+    result = rig_tiles.plan({**mine, **theirs}, state)
+    assert result == {
+        "actions": [
+            {
+                "kind": "create_tab",
+                "workspace_id": "w1",
+                "label": "X: owner",
+                "seat": "x.owner",
+            },
+            {
+                "kind": "move_tab",
+                "tab_id": "t7",
+                "label": "X: owner",
+                "panes": ["loose"],
+                "seats": ["x.owner"],
+                "workspace_label": "other",
+                "workspace_id": "w2",
+            },
+        ],
+        "issues": [],
+    }
+
+
+def test_w11_jobs_in_a_loose_workspace_raise_nothing():
+    fake = q_fake(
+        [
+            tile("q.owner", "j1", "w3", "in-jobs"),
+            tile("q: tests", "t8", "w3", "job"),
+            tile("q.owner", "t7", "w3"),
+        ],
+        [
+            {"tab_id": "j1", "workspace_id": "w3", "label": "Jobs"},
+            {"tab_id": "t8", "workspace_id": "w3", "label": "Scratch"},
+            {"tab_id": "t7", "workspace_id": "w3", "label": "Q: owner"},
+        ],
+        [RIG_W, {"workspace_id": "w3", "label": "Loose"}],
+        roles=("owner",),
+    )
+    result = run(fake)
+    assert result["issues"] == []
+    assert result["actions"] == [
+        {
+            "kind": "move_tab",
+            "tab_id": "t7",
+            "label": "Q: owner",
+            "panes": ["pane-q.owner"],
+            "seats": ["q.owner"],
+            "workspace_label": RIG,
+            "workspace_id": "w1",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "text, reason",
+    [
+        ('[tile-test]\nq = "Tile test"\n', "names a rig key"),
+        ('[tile-test]\nq = "Q home"\nr = "q home"\n', "share a slug"),
+        ('[tile-test]\nq = "Q home"\n[other]\nq = "Q home"\n', "under two rigs"),
+        ("[tile-test]\nq = 3\n", "not a non-empty string"),
+        ('[tile-test]\nq = ""\n', "not a non-empty string"),
+        ('tile-test = "Q home"\n', "not a table"),
+        ("[tile-test\n", "invalid TOML"),
+        (b"\xff\xfe".decode("latin-1"), "invalid TOML"),
+    ],
+)
+def test_w12_a_bad_map_stops_the_pass_and_names_the_file(
+    monkeypatch, tmp_path, text, reason
+):
+    path = declare(monkeypatch, tmp_path, "")
+    path.write_bytes(text.encode("latin-1") if "\xff" in text else text.encode())
+    for call in (rig_tiles.reconcile, rig_tiles.status):
+        fake = q_fake([], [], [RIG_W])
+        error = message(call, fake)
+        assert error.startswith(f"rig-tiles: {path}: ")
+        assert reason in error
+        assert fake.mutations == []
+
+
+def test_w13_a_label_naming_a_rig_keeps_the_pod_home(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, '[tile-test]\nq = "Platform"\n')
+    rows, nodes, graph = source([seat("owner", "q")], {"q": "Q"})
+    theirs = other_rig(["owner"], "z", "rig-2", "platform")
+    state = actual(
+        [tile("q.owner", "t5", "w1"), tile("z.owner", "t6", "w2")],
+        [
+            {"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"},
+            {"tab_id": "t6", "workspace_id": "w2", "label": "Z: owner"},
+        ],
+        [RIG_W, {"workspace_id": "w2", "label": "Platform"}],
+    )
+    fake = WorkspaceFake(
+        rows + theirs[0], nodes, graph, state, rigs={"rig-2": theirs[1:]}
+    )
+    for row in fake.rows[1:]:
+        row["canonicalSessionName"] = "z-owner@platform"
+    fake.state["panes"][1]["processes"] = [
+        {"args": ["rig", "terminal", "attach", "z-owner@platform"]}
+    ]
+    result = run(fake)
+    assert result["issues"] == [{"pod": "q", "reason": "workspace label names a rig"}]
+    assert result["actions"] == []
+
+
+def test_w14_without_a_map_the_plan_is_todays(monkeypatch):
+    rows = [
+        seat("owner", "p", running=False),
+        seat("builder", "p", running=False),
+        seat("reviewer", "p"),
+        seat("rules", "p"),
+        seat("owner", "q"),
+        seat("builder", "q"),
+        seat("reviewer", "q"),
+    ]
+    rows, nodes, graph = source(rows, {"p": "P", "q": "Q"})
+    tabs = [
+        {"tab_id": "d1", "workspace_id": WORKSPACE, "label": "P: reviewer, rules"},
+        {"tab_id": "d2", "workspace_id": WORKSPACE, "label": "P: reviewer, rules"},
+        {"tab_id": "u1", "workspace_id": WORKSPACE, "label": "Q: owner, builder"},
+    ]
+    stray = pane("", tab="u1", running=False, pane_id="stray", reported=False)
+    fake = FakeAdapter(rows, nodes, graph, actual([stray], tabs))
+    assert rig_tiles.status(fake) == [
+        {"tab": "P: reviewer, rules", "reason": "duplicate tabs"},
+        {"pane": "stray", "reason": "non-seat pane"},
+    ]
+    assert run(fake)["actions"][0] == {
+        "kind": "create_tab",
+        "workspace_id": WORKSPACE,
+        "label": "Q: reviewer",
+        "seat": "q.reviewer",
+    }
+
+
+def test_w15_a_declared_pod_of_a_rig_without_a_workspace_is_skipped(
+    monkeypatch, tmp_path
+):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake(
+        [tile("q.owner", "t9", "w2")],
+        [{"tab_id": "t9", "workspace_id": "w2", "label": "Q: owner"}],
+        [Q_W],
+        roles=("owner",),
+    )
+    fake.state["panes"] = fake.state["panes"][1:]
+    fake.state["tabs"] = fake.state["tabs"][1:]
+    result = run(fake)
+    assert result["issues"] == [{"rig": RIG, "reason": "no workspace"}]
+    assert result["actions"] == []
+    assert fake.mutations == []
+
+
+class FixedCLI(rig_tiles.CLIAdapter):
+    """The real adapter's apply over a fixed OpenRig and herdr snapshot."""
+
+    def __init__(self, fake):
+        super().__init__("rig-tiles-test")
+        self.fake = fake
+
+    def read_rig_ps(self):
+        return self.fake.read_rig_ps()
+
+    def read_rig_nodes(self, rig_id):
+        return self.fake.read_rig_nodes(rig_id)
+
+    def read_rig_graph(self, rig_id):
+        return self.fake.read_rig_graph(rig_id)
+
+    def read_herdr(self):
+        return self.fake.read_herdr()
+
+
+def scripted_herdr(monkeypatch, replies, fail=None):
+    """Answer herdr commands in order; `replies` maps a command pair to results."""
+    calls = []
+
+    def fake_run(command, **_):
+        calls.append(command)
+        key = tuple(command[3:5])
+        if fail and command[3:6] == ["pane", "move", fail]:
+            return SimpleNamespace(
+                returncode=1,
+                stdout="",
+                stderr='{"error":{"code":"pane_not_found","message":"gone"}}',
+            )
+        if key == ("pane", "process-info"):
+            result = {
+                "process_info": {
+                    "shell_pid": 101,
+                    "foreground_process_group_id": 101,
+                    "foreground_processes": [{"argv": ["bash"]}],
+                }
+            }
+        else:
+            result = replies.get(key, [{}]).pop(0) if replies.get(key) else {}
+        return SimpleNamespace(
+            returncode=0, stdout=json.dumps({"result": result}), stderr=""
+        )
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", fake_run)
+    return calls
+
+
+def moved(pane_id, tab_id, workspace_id):
+    return {
+        "move_result": {
+            "pane": {"pane_id": pane_id, "tab_id": tab_id, "workspace_id": workspace_id}
+        }
+    }
+
+
+HERDR = ["herdr", "--session", "rig-tiles-test"]
+
+
+def test_w16_two_tabs_to_one_missing_workspace_create_it_once(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake(
+        [
+            tile("q.owner", "t5", "w1", "a"),
+            tile("q.builder", "t5", "w1", "b"),
+            tile("q.reviewer", "t6", "w1", "c"),
+        ],
+        [
+            {"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner, builder"},
+            {"tab_id": "t6", "workspace_id": "w1", "label": "Q: reviewer"},
+        ],
+        [RIG_W],
+        roles=("owner", "builder", "reviewer"),
+    )
+    calls = scripted_herdr(
+        monkeypatch,
+        {
+            ("pane", "move"): [
+                moved("w9:p1", "w9:1", "w9"),
+                moved("w9:p2", "w9:1", "w9"),
+                moved("w9:p3", "w9:2", "w9"),
+            ]
+        },
+    )
+    rig_tiles.reconcile(FixedCLI(fake))
+    assert [c for c in calls if c[3:5] == ["pane", "move"]] == [
+        [
+            *HERDR,
+            "pane",
+            "move",
+            "a",
+            "--new-workspace",
+            "--label",
+            "Q home",
+            "--tab-label",
+            "Q: owner, builder",
+            "--no-focus",
+        ],
+        [
+            *HERDR,
+            "pane",
+            "move",
+            "b",
+            "--tab",
+            "w9:1",
+            "--target-pane",
+            "w9:p1",
+            "--split",
+            "right",
+            "--no-focus",
+        ],
+        [
+            *HERDR,
+            "pane",
+            "move",
+            "c",
+            "--workspace",
+            "w9",
+            "--new-tab",
+            "--label",
+            "Q: reviewer",
+            "--no-focus",
+        ],
+    ]
+
+
+def test_w17_a_moved_pane_wakes_the_watch(monkeypatch):
+    wakes, _sleeps = run_events(monkeypatch, [STARTED, b'{"event":"pane_moved"}\n'])
+    (client,) = ScriptedSocket.created
+    sent = json.loads(client.sent[0])
+    assert {"type": "pane.moved"} in sent["params"]["subscriptions"]
+    assert wakes == [("herdr-reconnect", ()), ("herdr", ())]
+
+
+def test_w18_a_new_tile_in_a_missing_workspace_creates_it(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake([], [], [RIG_W], roles=("owner",))
+    calls = scripted_herdr(
+        monkeypatch,
+        {
+            ("workspace", "create"): [
+                {
+                    "workspace": {"workspace_id": "w9"},
+                    "tab": {"tab_id": "w9:1"},
+                    "root_pane": {"pane_id": "w9:p1"},
+                }
+            ],
+            # Answers today's wrong command too, so the test fails on the calls.
+            ("tab", "create"): [
+                {"tab": {"tab_id": "w1:9"}, "root_pane": {"pane_id": "w1:p9"}}
+            ],
+        },
+    )
+    rig_tiles.reconcile(FixedCLI(fake))
+    assert calls == [
+        [
+            *HERDR,
+            "workspace",
+            "create",
+            "--label",
+            "Q home",
+            "--cwd",
+            rig_tiles.os.getcwd(),
+            "--no-focus",
+        ],
+        [*HERDR, "tab", "rename", "w9:1", "Q: owner"],
+        [*HERDR, "pane", "rename", "w9:p1", "q.owner"],
+        [*HERDR, "pane", "process-info", "--pane", "w9:p1"],
+        [
+            *HERDR,
+            "pane",
+            "run",
+            "w9:p1",
+            "env HERDR_AGENT=claude rig terminal attach q-owner@tile-test",
+        ],
+    ]
+
+
+def test_w19_the_map_is_read_from_the_config_home(monkeypatch, tmp_path):
+    monkeypatch.delenv("RIG_TILES_WORKSPACES")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "rig-tiles").mkdir()
+    (tmp_path / "rig-tiles" / "workspaces.toml").write_text(Q_HOME)
+    fake = q_fake(
+        [tile("q.owner", "t5", "w1")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"}],
+        [RIG_W, Q_W],
+        roles=("owner",),
+    )
+    assert [m["workspace_id"] for m in planned(run(fake), ("move_tab",))] == ["w2"]
+
+
+def test_w20_a_failed_move_stops_that_tab_and_is_reported(
+    monkeypatch, tmp_path, capsys
+):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake(
+        [tile("q.owner", "t5", "w1", "a"), tile("q.builder", "t5", "w1", "b")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner, builder"}],
+        [RIG_W, Q_W],
+    )
+    calls = scripted_herdr(monkeypatch, {}, fail="a")
+    assert rig_tiles.main(["reconcile"], adapter=FixedCLI(fake)) == 1
+    assert [c[5] for c in calls if c[3:5] == ["pane", "move"]] == ["a"]
+    assert capsys.readouterr().err == "rig-tiles: herdr pane move failed: " + (
+        '{"error":{"code":"pane_not_found","message":"gone"}}\n'
+    )
+
+
+# --- Slice 04: inputs the spec implies, and the adapter's new replies ---
+
+
+def test_the_map_falls_back_to_the_home_config_folder(monkeypatch, tmp_path):
+    monkeypatch.setenv("RIG_TILES_WORKSPACES", "")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".config" / "rig-tiles").mkdir(parents=True)
+    (tmp_path / ".config" / "rig-tiles" / "workspaces.toml").write_text(Q_HOME)
+    assert rig_tiles._workspace_map() == {RIG: {"q": "Q home"}}
+
+
+def test_an_empty_xdg_config_home_falls_back_to_home(monkeypatch, tmp_path):
+    monkeypatch.delenv("RIG_TILES_WORKSPACES")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".config" / "rig-tiles").mkdir(parents=True)
+    (tmp_path / ".config" / "rig-tiles" / "workspaces.toml").write_text(Q_HOME)
+    assert rig_tiles._workspace_map() == {RIG: {"q": "Q home"}}
+
+
+def test_the_repository_map_is_valid(monkeypatch):
+    path = Path(__file__).resolve().parents[1] / "rigs" / "herdr-workspaces.toml"
+    monkeypatch.setenv("RIG_TILES_WORKSPACES", str(path))
+    assert rig_tiles._workspace_map() == {
+        "workflow-engine": {
+            "workstation-model-service": "Workstation model service",
+            "jev-decision-layer": "Jev",
+        }
+    }
+
+
+def _q_in_rig_workspace():
+    return q_fake(
+        [tile("q.owner", "t5", "w1")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"}],
+        [RIG_W, Q_W],
+        roles=("owner",),
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        '[other-rig]\nq = "Elsewhere"\n',
+        '[tile-test]\nzz = "Nowhere"\n',
+    ],
+    ids=["empty map", "rig not running", "pod the rig lacks"],
+)
+def test_a_map_declaring_nothing_here_plans_as_today(monkeypatch, tmp_path, text):
+    declare(monkeypatch, tmp_path, text)
+    fake = _q_in_rig_workspace()
+    result = run(fake)
+    assert result == {"actions": [], "issues": [], "desired": result["desired"]}
+    assert fake.mutations == []
+
+
+def test_a_declared_pod_with_every_seat_stopped_is_not_moved(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    rows, nodes, graph = source(
+        [seat("owner"), seat("owner", "q", running=False)], {"p": "P", "q": "Q"}
+    )
+    state = actual(
+        [tile("p.owner", "t1", "w1"), tile("q.owner", "t5", "w1", running=False)],
+        [
+            {"tab_id": "t1", "workspace_id": "w1", "label": "P: owner"},
+            {"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"},
+        ],
+        [RIG_W, Q_W],
+    )
+    fake = WorkspaceFake(rows, nodes, graph, state)
+    result = run(fake)
+    assert planned(result, ("move_tab", "create_tab", "split")) == []
+    assert {"seat": "q.owner", "reason": "seat stopped"} in result["issues"]
+    assert fake.mutations == []
+
+
+def test_two_workspaces_matching_a_pod_label_skip_the_pod(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake(
+        [tile("q.owner", "t5", "w1")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"}],
+        [RIG_W, Q_W, {"workspace_id": "w3", "label": "Q Home"}],
+        roles=("owner",),
+    )
+    result = run(fake)
+    assert result["issues"] == [{"pod": "q", "reason": "two workspaces match"}]
+    assert result["actions"] == []
+    assert fake.mutations == []
+
+
+def test_two_pods_sharing_a_missing_home_create_it_once(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, '[tile-test]\nq = "Q home"\nr = "Q home"\n')
+    rows, nodes, graph = source(
+        [seat("owner"), seat("owner", "q"), seat("owner", "r")],
+        {"p": "P", "q": "Q", "r": "R"},
+    )
+    state = actual(
+        [tile("p.owner", "t1", "w1")],
+        [{"tab_id": "t1", "workspace_id": "w1", "label": "P: owner"}],
+        [RIG_W],
+    )
+    fake = WorkspaceFake(rows, nodes, graph, state)
+    run(fake)
+    created = [
+        m for m in fake.mutations if m["kind"] in ("create_workspace", "create_tab")
+    ]
+    assert created == [
+        {"kind": "create_workspace", "label": "Q home"},
+        {
+            "kind": "create_tab",
+            "workspace_id": "nw1",
+            "label": "R: owner",
+            "seat": "r.owner",
+        },
+    ]
+    assert seats_in(fake, "Q home") == [
+        ("Q: owner", "q.owner"),
+        ("R: owner", "r.owner"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({}, "workspace create: missing or invalid result"),
+        ({"result": {}}, "workspace create: missing or invalid workspace"),
+        ({"result": {"workspace": {}}}, "workspace create: missing or invalid tab"),
+        (
+            {"result": {"workspace": {}, "tab": {}}},
+            "workspace create: missing or invalid root_pane",
+        ),
+        (
+            {"result": {"workspace": {}, "tab": {}, "root_pane": {}}},
+            "workspace create: missing or invalid workspace_id",
+        ),
+        (
+            {
+                "result": {
+                    "workspace": {"workspace_id": "w"},
+                    "tab": {},
+                    "root_pane": {},
+                }
+            },
+            "workspace create: missing or invalid tab_id",
+        ),
+        (
+            {
+                "result": {
+                    "workspace": {"workspace_id": "w"},
+                    "tab": {"tab_id": "t"},
+                    "root_pane": {},
+                }
+            },
+            "workspace create: missing or invalid pane_id",
+        ),
+    ],
+)
+def test_apply_create_workspace_names_the_malformed_reply(reply, expected):
+    adapter = rig_tiles.CLIAdapter()
+    adapter._herdr = lambda *args: reply
+    assert (
+        message(adapter.apply, {"kind": "create_workspace", "label": "L"}) == expected
+    )
+
+
+def test_apply_create_workspace_returns_its_ids():
+    adapter = rig_tiles.CLIAdapter()
+    adapter._herdr = lambda *args: {
+        "result": {
+            "workspace": {"workspace_id": "w"},
+            "tab": {"tab_id": "t"},
+            "root_pane": {"pane_id": "p"},
+        }
+    }
+    assert adapter.apply({"kind": "create_workspace", "label": "L"}) == {
+        "workspace_id": "w",
+        "tab_id": "t",
+        "pane_id": "p",
+    }
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({}, "pane move: missing or invalid result"),
+        ({"result": {}}, "pane move: missing or invalid move_result"),
+        ({"result": {"move_result": {}}}, "pane move: missing or invalid pane"),
+        (
+            {"result": {"move_result": {"pane": {}}}},
+            "pane move: missing or invalid pane_id",
+        ),
+        (
+            {"result": {"move_result": {"pane": {"pane_id": "p"}}}},
+            "pane move: missing or invalid tab_id",
+        ),
+        (
+            {"result": {"move_result": {"pane": {"pane_id": "p", "tab_id": "t"}}}},
+            "pane move: missing or invalid workspace_id",
+        ),
+    ],
+)
+def test_apply_move_pane_names_the_malformed_reply(reply, expected):
+    adapter = rig_tiles.CLIAdapter()
+    adapter._herdr = lambda *args: reply
+    action = {"kind": "move_pane", "pane_id": "a", "workspace_id": "w", "label": "L"}
+    assert message(adapter.apply, action) == expected
+
+
+def test_apply_rename_tab_calls_herdr(monkeypatch):
+    calls = scripted_herdr(monkeypatch, {})
+    adapter = rig_tiles.CLIAdapter("rig-tiles-test")
+    assert adapter.apply({"kind": "rename_tab", "tab_id": "t", "label": "Q: x"}) == {}
+    assert calls == [[*HERDR, "tab", "rename", "t", "Q: x"]]
+
+
+def test_a_move_reply_without_a_workspace_names_it(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+
+    class NoWorkspace(WorkspaceFake):
+        def apply(self, action):
+            reply = super().apply(action)
+            if action["kind"] == "move_pane":
+                reply.pop("workspace_id")
+            return reply
+
+    fake = q_fake(
+        [tile("q.owner", "t5", "w1")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"}],
+        [RIG_W],
+        roles=("owner",),
+    )
+    fake.__class__ = NoWorkspace
+    assert (
+        message(rig_tiles.reconcile, fake)
+        == "move_pane: missing or invalid workspace_id"
+    )
+
+
+# --- Slice 04: inputs that tell each planning rule apart ---
+
+
+def two_rigs(rows, labels, theirs):
+    return {**rig_tiles.desired_state(*source(rows, labels)), **theirs}
+
+
+def test_a_slug_clash_names_both_labels(monkeypatch, tmp_path):
+    path = declare(monkeypatch, tmp_path, '[tile-test]\nq = "q home"\nr = "Q home"\n')
+    assert message(rig_tiles._workspace_map) == (
+        f"rig-tiles: {path}: labels Q home, q home share a slug"
+    )
+
+
+def test_plan_reads_the_map_it_is_given():
+    desired = rig_tiles.desired_state(
+        *source([seat("owner"), seat("owner", "q")], {"p": "P", "q": "Q"})
+    )
+    state = actual(
+        [tile("p.owner", "t1", "w1"), tile("q.owner", "t5", "w1")],
+        [
+            {"tab_id": "t1", "workspace_id": "w1", "label": "P: owner"},
+            {"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"},
+        ],
+        [RIG_W, Q_W],
+    )
+    assert rig_tiles.plan(desired, state, pod_workspaces={RIG: {"q": "Q home"}}) == {
+        "actions": [
+            {
+                "kind": "move_tab",
+                "tab_id": "t5",
+                "label": "Q: owner",
+                "panes": ["pane-q.owner"],
+                "seats": ["q.owner"],
+                "workspace_label": "Q home",
+                "workspace_id": "w2",
+            }
+        ],
+        "issues": [],
+    }
+
+
+def test_status_reports_a_pod_issue_from_the_map(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, Q_HOME)
+    fake = q_fake(
+        [tile("q.owner", "t5", "w1")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"}],
+        [RIG_W, Q_W, {"workspace_id": "w3", "label": "Q Home"}],
+        roles=("owner",),
+    )
+    assert rig_tiles.status(fake) == [{"pod": "q", "reason": "two workspaces match"}]
+
+
+def test_a_labelled_idle_tile_in_a_loose_workspace_is_found_by_its_label():
+    # Not attached, so only its label names it: one rig declares q.owner.
+    fake = q_fake(
+        [tile("q.owner", "t7", "w3", running=False)],
+        [{"tab_id": "t7", "workspace_id": "w3", "label": "Q: owner"}],
+        [RIG_W, {"workspace_id": "w3", "label": "Loose"}],
+        roles=("owner",),
+    )
+    desired = rig_tiles.desired_state(fake.rows, fake.nodes, fake.graph)
+    assert rig_tiles.plan(desired, fake.state) == {
+        "actions": [
+            {
+                "kind": "move_tab",
+                "tab_id": "t7",
+                "label": "Q: owner",
+                "panes": ["pane-q.owner"],
+                "seats": ["q.owner"],
+                "workspace_label": RIG,
+                "workspace_id": "w1",
+            }
+        ],
+        "issues": [],
+    }
+
+
+def test_a_label_naming_a_rig_still_plans_that_pod_and_the_next():
+    desired = two_rigs(
+        [seat("owner"), seat("owner", "q"), seat("owner", "r")],
+        {"p": "P", "q": "Q", "r": "R"},
+        rig_tiles.desired_state(*other_rig(["owner"], "z", "rig-2", "platform")),
+    )
+    state = actual(
+        [tile("p.owner", "t1", "w1"), tile("z.owner", "t6", "w2")],
+        [
+            {"tab_id": "t1", "workspace_id": "w1", "label": "P: owner"},
+            {"tab_id": "t6", "workspace_id": "w2", "label": "Z: owner"},
+        ],
+        [RIG_W, {"workspace_id": "w2", "label": "Platform"}],
+    )
+    state["panes"][1]["processes"] = [
+        {"args": ["rig", "terminal", "attach", "z-owner@platform"]}
+    ]
+    result = rig_tiles.plan(desired, state, pod_workspaces={RIG: {"q": "Platform"}})
+    assert result == {
+        "actions": [
+            {
+                "kind": "create_tab",
+                "workspace_id": "w1",
+                "label": "Q: owner",
+                "seat": "q.owner",
+            },
+            {
+                "kind": "create_tab",
+                "workspace_id": "w1",
+                "label": "R: owner",
+                "seat": "r.owner",
+            },
+        ],
+        "issues": [{"pod": "q", "reason": "workspace label names a rig"}],
+    }
+
+
+@pytest.mark.parametrize("declared", [True, False], ids=["pod home", "loose"])
+def test_a_workspace_without_an_id_is_named(declared):
+    desired = rig_tiles.desired_state(
+        *source([seat("owner"), seat("owner", "q")], {"p": "P", "q": "Q"})
+    )
+    state = actual(workspaces=[RIG_W, {"label": "Q home"}])
+    pod_workspaces = {RIG: {"q": "Q home"}} if declared else None
+    assert (
+        message(rig_tiles.plan, desired, state, None, 0, (), pod_workspaces)
+        == "workspace: missing or invalid workspace_id"
+    )
+
+
+def test_a_tab_without_panes_or_a_workspace_is_named():
+    state = actual(tabs=[{"tab_id": "t9", "label": "Empty"}])
+    assert (
+        message(rig_tiles.plan, desired_of(), state)
+        == "tab: missing or invalid workspace_id"
+    )
+
+
+def test_a_tile_in_another_rigs_workspace_is_not_searched():
+    desired = two_rigs(
+        [seat("owner"), seat("owner", "q")],
+        {"p": "P", "q": "Q"},
+        rig_tiles.desired_state(*other_rig(["owner"], "x")),
+    )
+    state = actual(
+        [tile("p.owner", "t1", "w1"), tile("q.owner", "t7", "w2")],
+        [
+            {"tab_id": "t1", "workspace_id": "w1", "label": "P: owner"},
+            {"tab_id": "t7", "workspace_id": "w2", "label": "Q: owner"},
+        ],
+        [RIG_W, {"workspace_id": "w2", "label": "other"}],
+    )
+    assert rig_tiles.plan(desired, state) == {
+        "actions": [
+            {
+                "kind": "create_tab",
+                "workspace_id": "w1",
+                "label": "Q: owner",
+                "seat": "q.owner",
+            },
+            {
+                "kind": "create_tab",
+                "workspace_id": "w2",
+                "label": "X: owner",
+                "seat": "x.owner",
+            },
+        ],
+        "issues": [],
+    }
+
+
+def test_two_pods_moving_get_no_report_until_they_are_home():
+    desired = rig_tiles.desired_state(
+        *source(
+            [seat("owner"), seat("owner", "q"), seat("owner", "r")],
+            {"p": "P", "q": "Q", "r": "R"},
+        )
+    )
+    state = actual(
+        [
+            tile("p.owner", "t1", "w1"),
+            tile("q.owner", "t5", "w1", reported=False),
+            tile("r.owner", "t6", "w1", reported=False),
+        ],
+        [
+            {"tab_id": "t1", "workspace_id": "w1", "label": "P: owner"},
+            {"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"},
+            {"tab_id": "t6", "workspace_id": "w1", "label": "R: owner"},
+        ],
+        [RIG_W, Q_W, {"workspace_id": "w3", "label": "R home"}],
+    )
+    result = rig_tiles.plan(
+        desired, state, pod_workspaces={RIG: {"q": "Q home", "r": "R home"}}
+    )
+    assert result == {
+        "actions": [
+            {
+                "kind": "move_tab",
+                "tab_id": "t5",
+                "label": "Q: owner",
+                "panes": ["pane-q.owner"],
+                "seats": ["q.owner"],
+                "workspace_label": "Q home",
+                "workspace_id": "w2",
+            },
+            {
+                "kind": "move_tab",
+                "tab_id": "t6",
+                "label": "R: owner",
+                "panes": ["pane-r.owner"],
+                "seats": ["r.owner"],
+                "workspace_label": "R home",
+                "workspace_id": "w3",
+            },
+        ],
+        "issues": [],
+    }
+
+
+def test_duplicate_tabs_of_one_pod_leave_the_next_pod_planned():
+    desired = rig_tiles.desired_state(
+        *source([seat("owner"), seat("owner", "q")], {"p": "P", "q": "Q"})
+    )
+    state = actual(
+        tabs=[
+            {"tab_id": "d1", "workspace_id": "w1", "label": "P: owner"},
+            {"tab_id": "d2", "workspace_id": "w1", "label": "P: owner"},
+        ]
+    )
+    assert rig_tiles.plan(desired, state) == {
+        "actions": [
+            {
+                "kind": "create_tab",
+                "workspace_id": "w1",
+                "label": "Q: owner",
+                "seat": "q.owner",
+            }
+        ],
+        "issues": [{"tab": "P: owner", "reason": "duplicate tabs"}],
+    }
+
+
+def test_a_moving_pod_leaves_the_next_pod_planned():
+    desired = rig_tiles.desired_state(
+        *source(
+            [seat("owner"), seat("owner", "q"), seat("owner", "r")],
+            {"p": "P", "q": "Q", "r": "R"},
+        )
+    )
+    state = actual(
+        [tile("p.owner", "t1", "w1"), tile("q.owner", "t5", "w1")],
+        [
+            {"tab_id": "t1", "workspace_id": "w1", "label": "P: owner"},
+            {"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"},
+        ],
+        [RIG_W, Q_W],
+    )
+    assert rig_tiles.plan(desired, state, pod_workspaces={RIG: {"q": "Q home"}}) == {
+        "actions": [
+            {
+                "kind": "move_tab",
+                "tab_id": "t5",
+                "label": "Q: owner",
+                "panes": ["pane-q.owner"],
+                "seats": ["q.owner"],
+                "workspace_label": "Q home",
+                "workspace_id": "w2",
+            },
+            {
+                "kind": "create_tab",
+                "workspace_id": "w1",
+                "label": "R: owner",
+                "seat": "r.owner",
+            },
+        ],
+        "issues": [],
+    }
+
+
+@pytest.mark.parametrize("object_kind", ["pane", "tab"])
+def test_reconcile_names_invalid_label_in_a_workspace_no_rig_searches(object_kind):
+    state = actual(
+        tabs=[{"tab_id": "t2", "workspace_id": "gone", "label": "Other"}],
+        panes=[{"pane_id": "p2", "tab_id": "t2", "workspace_id": "gone", "label": "x"}],
+    )
+    state["panes" if object_kind == "pane" else "tabs"][0]["label"] = 42
+    assert message(rig_tiles.reconcile, FakeAdapter(state=state)) == (
+        f"{object_kind}: missing or invalid label"
+    )
+
+
+@pytest.mark.parametrize("key", ["workspace_id", "tab_id"])
+def test_a_create_workspace_reply_without_an_id_is_named(monkeypatch, tmp_path, key):
+    declare(monkeypatch, tmp_path, Q_HOME)
+
+    class Missing(WorkspaceFake):
+        def apply(self, action):
+            reply = super().apply(action)
+            if action["kind"] == "create_workspace":
+                reply.pop(key)
+            return reply
+
+    fake = q_fake([], [], [RIG_W], roles=("owner",))
+    fake.__class__ = Missing
+    assert message(rig_tiles.reconcile, fake) == (
+        f"create_workspace: missing or invalid {key}"
+    )
