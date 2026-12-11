@@ -516,6 +516,121 @@ pods:
             - "Bash(tee *)"
             - "Bash(sed -i *)"
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
+  - id: jev-decision-layer
+    label: Jev decision layer
+    members:
+      - id: owner
+        agent_ref: "local:../agents/project-manager"
+        runtime: claude-code
+        model: claude-opus-5-5
+        effort: medium
+        profile: default
+        env:
+          AGENT_NAME: jev-decision-layer
+        claude_permissions:
+          deny:
+            - AskUserQuestion
+            - EnterPlanMode
+            - ExitPlanMode
+            - mcp__claude_ai_Gmail
+            - mcp__claude_ai_Google_Calendar
+            - mcp__claude_ai_Indeed
+            - mcp__claude_ai_Notion
+            - mcp__claude_ai_Claude_Docs
+            - mcp__claude_ai_Google_Drive
+            - Agent
+            - Workflow
+            - "Edit(~/Documents/**/*.py)"
+            - "Edit(~/Documents/**/*.sh)"
+            - "Edit(~/Documents/**/*.js)"
+            - "Edit(~/Documents/**/*.ts)"
+            - "Edit(~/Documents/**/*.go)"
+            - "Edit(~/Documents/**/*.rs)"
+            - "Edit(~/Documents/**/.github/workflows/**)"
+            - "Edit(~/.claude/hooks/**)"
+            - "Edit(~/Documents/workflow-engine/rigs/**)"
+            - "Edit(~/Documents/workflow-engine/agents/**)"
+            - "Edit(~/.openrig/*.json)"
+            - "Edit(~/.openrig/workspace/**/.claude/**)"
+            - "Edit(~/Documents/workflow-engine/.claude/**)"
+            - "Edit(~/Documents/claude-config/.claude/**)"
+            - "Edit(~/.claude/CLAUDE.md)"
+            - "Bash(rig seat set-permissions *)"
+        cwd: "/var/home/sh4i_yurei/Documents/claude-config"
+        startup:
+          files:
+            - path: startup/jev-decision-layer.md
+              delivery_hint: send_text
+              required: true
+      # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to
+      # (Workflow engine decisions 51 and 52). They copy the OpenRig team pod's pair in
+      # workflow-engine.yaml, which explains the model, the cold start and the permissions. They
+      # work in ~/Documents/workflow-engine like that pair, because the owner's workspace folder isn't
+      # a git repository and the idle reaper's clean-checkout check fails there. Each build still
+      # runs in the worktree its packet names.
+      - id: builder
+        agent_ref: "local:../agents/builder"
+        runtime: codex
+        profile: default
+        cold_start: true
+        env:
+          AGENT_NAME: jev-decision-layer-builder
+        codex_permissions:
+          approval: never
+          network_access: true
+          filesystem:
+            ":root": read
+            ":tmpdir": write
+            ":slash_tmp": write
+            "~/Documents/worktrees": write
+            "~/Documents/workflow-engine/.git": write
+            "~/Documents/claude-config/.git": write
+            "~/Documents/keepbreathing-infra/.git": write
+            "~/Documents/ci-workflows/.git": write
+            "~/.openrig/workspace": write
+            "~/.openrig/topology/rigs/workflow-engine/seats/jev-decision-layer-builder": write
+            "~/.openrig/shared-docs/rigs/workflow-engine/state/jev": write
+            "~/.cache": write
+            "~/Documents/lockbox": deny
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
+      - id: reviewer
+        agent_ref: "local:../agents/reviewer"
+        runtime: claude-code
+        model: claude-sonnet-5-5
+        effort: medium
+        profile: default
+        cold_start: true
+        env:
+          AGENT_NAME: jev-decision-layer-reviewer
+        claude_permissions:
+          deny:
+            - AskUserQuestion
+            - EnterPlanMode
+            - ExitPlanMode
+            - mcp__claude_ai_Gmail
+            - mcp__claude_ai_Google_Calendar
+            - mcp__claude_ai_Indeed
+            - mcp__claude_ai_Notion
+            - mcp__claude_ai_Claude_Docs
+            - mcp__claude_ai_Google_Drive
+            - Agent
+            - Workflow
+            - Edit
+            - Write
+            - NotebookEdit
+            - "Bash(rig seat set-permissions *)"
+            - "Bash(git push)"
+            - "Bash(git push *)"
+            - "Bash(gh *)"
+            - "Bash(vault-run *)"
+            - "Bash(vault-commit *)"
+            - "Read(~/Documents/lockbox/**)"
+            - WebSearch
+            - WebFetch
+            - "Bash(git commit *)"
+            - "Bash(tee *)"
+            - "Bash(sed -i *)"
+        cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
   - id: program
     label: Workflow engine program manager
     members:
