@@ -71,6 +71,8 @@ def pane(logical, tab="t1", running=True, pane_id=None, reported=True):
             if running
             else [{"args": ["bash"]}]
         ),
+        "shell_pid": 101,
+        "foreground_process_group_id": 202 if running else 101,
         "agent": "claude" if running else None,
         "agent_status": "working" if running else "unknown",
         "report_source": "rig-tiles" if reported else None,
@@ -797,7 +799,11 @@ def test_plan_defers_repair_when_process_argv_is_unknown():
                 **state,
                 "panes": [
                     state["panes"][0],
-                    {**state["panes"][1], "processes": [{"args": ["bash"]}]},
+                    {
+                        **state["panes"][1],
+                        "processes": [{"args": ["bash"]}],
+                        "foreground_process_group_id": state["panes"][1]["shell_pid"],
+                    },
                 ],
             },
             now=30,
@@ -809,6 +815,7 @@ def test_plan_defers_repair_when_process_argv_is_unknown():
 def test_plan_repairs_pane_when_process_list_is_absent():
     state = planned_state()
     state["panes"][0].pop("processes")
+    state["panes"][0]["foreground_process_group_id"] = state["panes"][0]["shell_pid"]
     result = rig_tiles.plan(
         desired_of(), state, now=30, launched=("p-owner@tile-test",)
     )
@@ -884,6 +891,8 @@ def test_cli_adapter_reads_herdr_snapshot_and_reports_agent(monkeypatch):
                         ]
                     }
                 ],
+                "shell_pid": None,
+                "foreground_process_group_id": None,
                 "report_source": None,
             }
         ],
@@ -975,6 +984,14 @@ def test_cli_adapter_apply_uses_safe_herdr_commands(monkeypatch):
             result = {"tab": {"tab_id": "t1"}, "root_pane": {"pane_id": "p1"}}
         elif command[3:5] == ["pane", "split"]:
             result = {"pane": {"pane_id": "p2"}}
+        elif command[3:5] == ["pane", "process-info"]:
+            result = {
+                "process_info": {
+                    "shell_pid": 101,
+                    "foreground_process_group_id": 101,
+                    "foreground_processes": [{"argv": ["bash"]}],
+                }
+            }
         else:
             result = {}
         return SimpleNamespace(
@@ -1026,6 +1043,15 @@ def test_cli_adapter_apply_uses_safe_herdr_commands(monkeypatch):
             "--no-focus",
         ],
         ["herdr", "--session", "rig-tiles-test", "pane", "rename", "p2", "p.owner"],
+        [
+            "herdr",
+            "--session",
+            "rig-tiles-test",
+            "pane",
+            "process-info",
+            "--pane",
+            "p2",
+        ],
         [
             "herdr",
             "--session",
@@ -1456,7 +1482,7 @@ def test_live_restart_waits_for_agent_field(monkeypatch):
     live = {
         "agent": seat("owner"),
         "terminal": seat("builder", runtime="terminal"),
-        "adapter": object(),
+        "adapter": SimpleNamespace(reported=set()),
     }
     with pytest.raises(RuntimeError, match="reached reconcile"):
         case(live)
@@ -1507,7 +1533,12 @@ def test_live_restart_waits_for_restored_panes(monkeypatch):
         "_attached",
         lambda *args: (_ for _ in ()).throw(RuntimeError("reached attach")),
     )
-    monkeypatch.setattr(rig_tiles, "reconcile", lambda *args, **kwargs: None)
+
+    def reconcile(adapter, **_kwargs):
+        assert "p1" not in adapter.reported
+        adapter.reported.add("p1")
+
+    monkeypatch.setattr(rig_tiles, "reconcile", reconcile)
     monkeypatch.setattr(
         globals_["subprocess"],
         "Popen",
@@ -1771,6 +1802,220 @@ def test_attached_ignores_panes_without_processes_and_odd_process_entries():
     assert rig_tiles._attached({"processes": ["bash", good]}, "s") is True
 
 
+TILE_ATTACH = [
+    "/bin/sh",
+    "-c",
+    "exec tmux",
+    "openrig-tile",
+    "p-owner@tile-test",
+    "/usr/bin/tmux",
+    "-S",
+    "/tmp/tmux-test",
+]
+
+
+def test_b1_openrig_tile_attach_never_retries_or_reports():
+    state = actual([pane("p.owner", reported=True)], [dict(TAB)])
+    state["panes"][0]["processes"] = [
+        {"args": TILE_ATTACH},
+        {"args": ["tmux", "attach"]},
+    ]
+    retries = {}
+    for now in (0, 100, 200, 300):
+        result = rig_tiles.plan(desired_of([seat("owner")]), state, retries, now)
+        assert result == {"actions": [], "issues": []}
+        assert retries == {}
+
+
+def test_b2_other_tile_attach_is_busy():
+    state = actual([pane("p.owner")], [dict(TAB)])
+    state["panes"][0]["processes"] = [{"args": TILE_ATTACH[:4] + ["another@tile-test"]}]
+    result = rig_tiles.plan(desired_of([seat("owner")]), state, now=100)
+    assert result == {
+        "actions": [],
+        "issues": [{"seat": "p.owner", "reason": "pane busy"}],
+    }
+
+
+def test_b3_busy_claude_never_retries():
+    state = actual([pane("p.owner")], [dict(TAB)])
+    state["panes"][0]["processes"] = [{"args": ["claude"]}]
+    retries = {}
+    for now in (0, 100, 200, 300):
+        result = rig_tiles.plan(desired_of([seat("owner")]), state, retries, now)
+        assert result == {
+            "actions": [],
+            "issues": [{"seat": "p.owner", "reason": "pane busy"}],
+        }
+        assert retries == {}
+
+
+def test_b4_idle_shell_still_retries_attach():
+    state = actual([pane("p.owner", running=False)], [dict(TAB)])
+    retries = {}
+    result = rig_tiles.plan(desired_of([seat("owner")]), state, retries, now=100)
+    assert result["actions"] == []
+    result = rig_tiles.plan(desired_of([seat("owner")]), state, retries, now=111)
+    assert result["actions"] == [
+        {
+            "kind": "run",
+            "pane_id": "pane-p.owner",
+            "argv": [
+                "env",
+                "HERDR_AGENT=claude",
+                "rig",
+                "terminal",
+                "attach",
+                "p-owner@tile-test",
+            ],
+        }
+    ]
+
+
+@pytest.mark.parametrize("shell_pid", [None, "101"])
+def test_b5_missing_or_string_shell_pid_is_busy(shell_pid):
+    state = actual([pane("p.owner", running=False)], [dict(TAB)])
+    if shell_pid is None:
+        del state["panes"][0]["shell_pid"]
+    else:
+        state["panes"][0]["shell_pid"] = shell_pid
+    result = rig_tiles.plan(desired_of([seat("owner")]), state, now=100)
+    assert result == {
+        "actions": [],
+        "issues": [{"seat": "p.owner", "reason": "pane busy"}],
+    }
+
+
+def test_b6_busy_middle_pane_does_not_block_other_seats():
+    rows = [seat("owner"), seat("builder"), seat("reviewer")]
+    tabs = [dict(TAB)]
+    panes = [
+        pane("p.owner", running=False),
+        pane("p.builder", running=False),
+        pane("p.reviewer", running=False),
+    ]
+    panes[1]["foreground_process_group_id"] = 202
+    desired = {
+        RID: [
+            {
+                "label": TAB["label"],
+                "seats": [row["logicalId"] for row in rows],
+                "rows": rows,
+                "running": [row["logicalId"] for row in rows],
+                "pod": "p",
+                "label_fallback": False,
+            }
+        ]
+    }
+    result = rig_tiles.plan(
+        desired,
+        actual(panes, tabs),
+        now=100,
+        launched=tuple(row["canonicalSessionName"] for row in rows),
+    )
+    assert [
+        action["pane_id"] for action in result["actions"] if action["kind"] == "run"
+    ] == ["pane-p.owner", "pane-p.reviewer"]
+    assert result["issues"] == [{"seat": "p.builder", "reason": "pane busy"}]
+
+
+@pytest.mark.parametrize(
+    "idle, expected", [(False, {"skipped": "pane busy"}), (True, {})]
+)
+def test_b7_b8_apply_checks_fresh_foreground_before_typing(idle, expected):
+    adapter = rig_tiles.CLIAdapter()
+    calls = []
+    adapter._herdr = lambda *args: (
+        calls.append(args)
+        or {
+            "result": {
+                "process_info": {
+                    "shell_pid": 101,
+                    "foreground_process_group_id": 101 if idle else 202,
+                    "foreground_processes": [
+                        {"argv": ["bash"] if idle else ["claude"]}
+                    ],
+                }
+            }
+        }
+    )
+    adapter._call = lambda *args: calls.append(args) or ""
+    action = {
+        "kind": "run",
+        "pane_id": "p1",
+        "argv": ["rig", "terminal", "attach", "s"],
+    }
+    assert adapter.apply(action) == expected
+    assert calls == (
+        [
+            ("pane", "process-info", "--pane", "p1"),
+            ("herdr", "pane", "run", "p1", "rig terminal attach s"),
+        ]
+        if idle
+        else [("pane", "process-info", "--pane", "p1")]
+    )
+
+
+def test_b9_tile_marker_must_match():
+    state = actual([pane("p.owner")], [dict(TAB)])
+    state["panes"][0]["processes"] = [
+        {"args": TILE_ATTACH[:3] + ["not-openrig-tile", "p-owner@tile-test"]}
+    ]
+    result = rig_tiles.plan(desired_of([seat("owner")]), state, now=100)
+    assert result == {
+        "actions": [],
+        "issues": [{"seat": "p.owner", "reason": "pane busy"}],
+    }
+
+
+@pytest.mark.parametrize(
+    "shell_pid, foreground, expected",
+    [
+        (101, 101, True),
+        (0, 0, True),
+        (101, 202, False),
+        (None, 101, False),
+        ("101", 101, False),
+        (True, 1, False),
+        (101, None, False),
+        (101, "101", False),
+    ],
+)
+def test_idle_shell_requires_equal_integer_process_groups(
+    shell_pid, foreground, expected
+):
+    assert (
+        rig_tiles._idle_shell(
+            {"shell_pid": shell_pid, "foreground_process_group_id": foreground}
+        )
+        is expected
+    )
+
+
+def test_tile_attach_can_be_second_process_and_short_argv_is_safe():
+    assert (
+        rig_tiles._attached(
+            {
+                "processes": [
+                    {"args": ["sh", "-c", "script", "openrig-tile"]},
+                    {"args": TILE_ATTACH},
+                ]
+            },
+            "p-owner@tile-test",
+        )
+        is True
+    )
+
+
+def test_tile_attach_with_exactly_five_words_is_attached():
+    assert (
+        rig_tiles._attached(
+            {"processes": [{"args": TILE_ATTACH[:5]}]}, "p-owner@tile-test"
+        )
+        is True
+    )
+
+
 @pytest.mark.parametrize(
     "reply, expected",
     [
@@ -1961,9 +2206,55 @@ def test_read_herdr_snapshot_from_valid_replies():
             "pane_id": "p1",
             "label": "p.owner",
             "processes": [{"args": ["rig"]}],
+            "shell_pid": None,
+            "foreground_process_group_id": None,
             "report_source": None,
         }
     ]
+
+
+def test_read_herdr_keeps_foreground_process_group_ids():
+    replies = herdr_replies()
+    info = replies[("pane", "process-info")]["result"]["process_info"]
+    info["shell_pid"] = 101
+    info["foreground_process_group_id"] = 101
+    pane = read_with(replies)["panes"][0]
+    assert pane["shell_pid"] == 101
+    assert pane["foreground_process_group_id"] == 101
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({}, "pane process-info: missing or invalid result"),
+        ({"result": {}}, "pane process-info: missing or invalid process_info"),
+    ],
+)
+def test_apply_run_names_malformed_fresh_process_reply(reply, expected):
+    adapter = rig_tiles.CLIAdapter()
+    adapter._herdr = lambda *args: reply
+    adapter._call = lambda *args: pytest.fail(
+        "must not type with malformed process info"
+    )
+    assert (
+        message(adapter.apply, {"kind": "run", "pane_id": "p1", "argv": ["rig"]})
+        == expected
+    )
+
+
+def test_apply_run_rejects_missing_foreground_processes_even_with_equal_ids():
+    adapter = rig_tiles.CLIAdapter()
+    adapter._herdr = lambda *args: {
+        "result": {
+            "process_info": {"shell_pid": 101, "foreground_process_group_id": 101}
+        }
+    }
+    adapter._call = lambda *args: pytest.fail(
+        "must not type with malformed process info"
+    )
+    assert message(
+        adapter.apply, {"kind": "run", "pane_id": "p1", "argv": ["rig"]}
+    ) == ("pane process-info: missing or invalid foreground_processes")
 
 
 @pytest.mark.parametrize(

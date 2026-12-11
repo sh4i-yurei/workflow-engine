@@ -192,6 +192,30 @@
   reason: >-
     Omitting the get default yields None for a process without args. None is
     not a list, so the same process is ignored.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁread_herdr__mutmut_218
+  reason: >-
+    _processes validates process_info before this second lookup. A missing or
+    invalid process_info raises there with the original source label.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁread_herdr__mutmut_226
+  reason: >-
+    _processes validates process_info before this second lookup. Changing the
+    second lookup's error label cannot change any reachable result.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁread_herdr__mutmut_227
+  reason: >-
+    _processes validates process_info before this second lookup. Changing the
+    second lookup's error label cannot change any reachable result.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_243
+  reason: >-
+    _processes validates process_info before this second lookup. A missing or
+    invalid process_info raises there with the original source label.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_251
+  reason: >-
+    _processes validates process_info before this second lookup. Changing the
+    second lookup's error label cannot change any reachable result.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_252
+  reason: >-
+    _processes validates process_info before this second lookup. Changing the
+    second lookup's error label cannot change any reachable result.
 - mutant: tools.rig_tiles.x_reconcile__mutmut_4
   reason: >-
     The replacement leaves retries as None only when it was None. plan then

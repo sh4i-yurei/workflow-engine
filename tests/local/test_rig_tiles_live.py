@@ -10,6 +10,7 @@ rig or the default herdr session.
 
 import json
 import os
+import signal
 import subprocess
 import time
 
@@ -129,6 +130,82 @@ def test_01_creates_one_tile_per_running_seat(live):
     print(json.dumps({"case": 1, "tabs": [tab.get("label") for tab in tabs]}))
 
 
+def test_02_busy_pane_keeps_its_foreground_and_screen(live):
+    row = live["terminal"]
+    pane_id = _pane(live, row["logicalId"])["pane_id"]
+    _call(
+        "rig",
+        "seat",
+        "stop",
+        row["canonicalSessionName"],
+        "--reason",
+        "isolated tile test",
+    )
+    _until(lambda: not _attached(live, row["logicalId"], row["canonicalSessionName"]))
+    _call("herdr", "--session", live["session"], "pane", "run", pane_id, "sleep 600")
+
+    def foreground_sleep():
+        info = _herdr(live["session"], "pane", "process-info", "--pane", pane_id)[
+            "process_info"
+        ]
+        return next(
+            (
+                process["pid"]
+                for process in info["foreground_processes"]
+                if process.get("argv", [None])[0] == "sleep"
+            ),
+            None,
+        )
+
+    sleep_pid = _until(foreground_sleep)
+    before_screen = _call(
+        "herdr",
+        "--session",
+        live["session"],
+        "pane",
+        "read",
+        pane_id,
+        "--format",
+        "text",
+    )
+    try:
+        _call("rig", "launch", live["rig"], row["logicalId"])
+        _until(
+            lambda: any(
+                r["canonicalSessionName"] == row["canonicalSessionName"]
+                and r["sessionStatus"] == "running"
+                for r in live["adapter"].read_rig_ps()
+            )
+        )
+        for now in (100, 200, 300):
+            result = rig_tiles.reconcile(
+                live["adapter"], now=now, launched=(row["canonicalSessionName"],)
+            )
+            assert {"seat": row["logicalId"], "reason": "pane busy"} in result["issues"]
+            assert foreground_sleep() == sleep_pid
+        screen = _call(
+            "herdr",
+            "--session",
+            live["session"],
+            "pane",
+            "read",
+            pane_id,
+            "--format",
+            "text",
+        )
+        assert screen == before_screen
+        print(json.dumps({"case": "L1", "pane_id": pane_id, "sleep_pid": sleep_pid}))
+    finally:
+        os.kill(sleep_pid, signal.SIGTERM)
+        _until(lambda: not foreground_sleep())
+        rig_tiles.reconcile(
+            live["adapter"],
+            now=time.monotonic(),
+            launched=(row["canonicalSessionName"],),
+        )
+        _until(lambda: _attached(live, row["logicalId"], row["canonicalSessionName"]))
+
+
 def test_03_plain_relaunch_repairs_same_pane(live):
     row = live["agent"]
     logical, name = row["logicalId"], row["canonicalSessionName"]
@@ -155,6 +232,8 @@ def test_10_restart_restores_agent_and_repairs_terminal(live):
     terminal_id = _pane(live, terminal_logical)["pane_id"]
     expected_agent = "codex" if agent["runtime"] == "codex" else "claude"
     _until(lambda: _pane(live, agent_logical).get("agent") == expected_agent)
+    # Earlier cases may have reported the previous agent session in this pane.
+    live["adapter"].reported.discard(agent_id)
     rig_tiles.reconcile(live["adapter"], now=time.monotonic())
     assert agent_id in live["adapter"].reported, "agent resume command must be reported"
     _call("herdr", "session", "stop", live["session"])
