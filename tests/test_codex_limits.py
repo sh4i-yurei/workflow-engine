@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -335,6 +336,28 @@ def test_c10_limited_switch_notes_row_and_resumes(setup):
     send = next(c for c in commands if c[1] == "send")
     assert send[:3] == ["rig", "send", "--verify"] and send[3] == SEAT
     assert ROW in send[-1] and "usage limit" in send[-1]
+
+
+def test_limited_switch_note_uses_utc_in_non_utc_timezone(setup, monkeypatch):
+    _, _, rig, write, call = setup
+    reset = datetime(2026, 12, 11, 12, 46, 17, tzinfo=timezone.utc)
+    write(1, [record(T, "token_count", primary=window(100, reset))])
+    rig.seats = [seat()]
+    rig.row = ROW
+
+    try:
+        with monkeypatch.context() as zone:
+            zone.setenv("TZ", "EST+5")
+            time.tzset()
+            assert call("pass") == 0
+    finally:
+        time.tzset()
+
+    expected = "Codex limited until 2026-12-11T12:46:17Z UTC"
+    switch = next(c for c in rig.calls if c[1:3] == ["seat", "set-runtime"])
+    note = next(c for c in rig.calls if c[1:3] == ["queue", "update"])
+    assert switch[switch.index("--reason") + 1] == expected
+    assert expected in note[note.index("--note") + 1]
 
 
 def test_c11_working_codex_seat_waits(setup):
