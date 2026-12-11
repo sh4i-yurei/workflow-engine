@@ -365,11 +365,11 @@
     The Codex posture kind is only ever told apart from "claude-auto" (in
     _posture_ok and before the posture sequence), so any other spelling of the
     Codex label selects the same checks and the same report.
-- mutant: tools.rig_converge.x_make_plan__mutmut_33
+- mutant: tools.rig_converge.x_make_plan__mutmut_36
   reason: >-
     A rig with no recorded rows is tested with "not rig_rows", which treats
     None and an empty list alike, so the rig-not-running entry is unchanged.
-- mutant: tools.rig_converge.x_make_plan__mutmut_35
+- mutant: tools.rig_converge.x_make_plan__mutmut_38
   reason: >-
     A rig with no recorded rows is tested with "not rig_rows", which treats
     None and an empty list alike, so the rig-not-running entry is unchanged.
