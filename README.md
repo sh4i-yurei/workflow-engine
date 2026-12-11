@@ -92,6 +92,31 @@ systemctl --user daemon-reload
 systemctl --user enable --now rig-tiles.service
 ```
 
+## Following Codex's usage limit
+
+`codex-limits status` reads Codex's rollout records and shows which running seats a
+pass would move. `codex-limits pass` makes one pass. While Codex is limited it moves
+eligible declared-Codex seats to Claude; after the limit ends, it moves them back
+only when they are idle with no assigned work. It leaves stopped seats alone and
+records switches on a claimed row, or informs the pod owner when there is no row.
+
+After this change is merged, install copies from the merged checkout on the host:
+
+```bash
+install -D -m 0755 tools/codex_limits.py ~/.local/bin/codex-limits
+install -D -m 0644 -t ~/.config/systemd/user/ systemd/codex-limits.service systemd/codex-limits.timer
+systemctl --user daemon-reload
+systemctl --user enable --now codex-limits.timer
+```
+
+To undo the timer, on the host run:
+
+```bash
+systemctl --user disable --now codex-limits.timer
+rm ~/.local/bin/codex-limits ~/.config/systemd/user/codex-limits.service ~/.config/systemd/user/codex-limits.timer
+systemctl --user daemon-reload
+```
+
 ## Running a job in a pane
 
 A seat runs each job with one line, `job-pane run <item> <job> <log> -- <command>`, from its own

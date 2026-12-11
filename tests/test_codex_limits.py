@@ -1,0 +1,1129 @@
+"""Behaviour of the one-pass Codex usage follower (slice cases C1-C21)."""
+
+import json
+import os
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from tools import codex_limits
+
+
+T = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
+STAMP = "2026-12-11T12:00:00Z"
+RESET = "2026-12-11T13:00:00Z"
+SEAT = "p-builder@r"
+ROW = "qitem-test"
+
+
+def record(when, kind, *, primary=None, secondary=None, limit_id="codex"):
+    payload = {"type": kind}
+    if kind == "token_count":
+        payload["rate_limits"] = {
+            "limit_id": limit_id,
+            "primary": primary,
+            "secondary": secondary,
+        }
+    else:
+        payload["error"] = {"codex_error_info": "usage_limit_exceeded"}
+    return {
+        "timestamp": when.isoformat().replace("+00:00", "Z"),
+        "type": "event_msg",
+        "payload": payload,
+    }
+
+
+def window(used, reset, minutes=300):
+    return {
+        "used_percent": used,
+        "resets_at": int(reset.timestamp()),
+        "window_minutes": minutes,
+    }
+
+
+def seat(**changes):
+    value = {
+        "rigName": "r",
+        "logicalId": "p.builder",
+        "canonicalSessionName": SEAT,
+        "runtime": "codex",
+        "sessionStatus": "running",
+        "activity": "idle",
+        "assignedWorkCount": 0,
+        "intentionallyStopped": False,
+    }
+    value.update(changes)
+    return value
+
+
+def owner():
+    return seat(
+        logicalId="p.owner", canonicalSessionName="p-owner@r", runtime="claude-code"
+    )
+
+
+class Rig:
+    def __init__(
+        self, monkeypatch, seats=(), row=None, fail_ps=False, fail_switch=False
+    ):
+        self.calls = []
+        self.seats = list(seats)
+        self.row = row
+        self.fail_ps = fail_ps
+        self.fail_switch = fail_switch
+        self.switch_output = None
+        self.transitions = []
+        self.ps_output = None
+        self.queue_output = None
+        self.transitions_output = None
+        self.queue_rc = 0
+        self.transitions_rc = 0
+        monkeypatch.setattr(codex_limits.subprocess, "run", self.run)
+
+    def run(self, command, **kwargs):
+        assert kwargs == {
+            "stdin": codex_limits.subprocess.DEVNULL,
+            "capture_output": True,
+            "text": True,
+            "check": False,
+        }
+        assert command[0] == "rig"
+        self.calls.append(command)
+        if command[1] == "ps":
+            assert command == ["rig", "ps", "--nodes", "-A", "--json"]
+            return SimpleNamespace(
+                returncode=int(self.fail_ps),
+                stdout=self.ps_output
+                if self.ps_output is not None
+                else json.dumps({"entries": self.seats}),
+                stderr="ps failed" if self.fail_ps else "",
+            )
+        if command[1:3] == ["queue", "list"]:
+            assert command == [
+                "rig",
+                "queue",
+                "list",
+                "--state",
+                "in-progress",
+                "--full",
+                "-A",
+                "--json",
+            ]
+            rows = (
+                []
+                if self.row is None
+                else [
+                    {
+                        "qitemId": self.row,
+                        "destinationSession": SEAT,
+                        "state": "in-progress",
+                        "claimedAt": STAMP,
+                    }
+                ]
+            )
+            return SimpleNamespace(
+                returncode=self.queue_rc,
+                stdout=self.queue_output
+                if self.queue_output is not None
+                else json.dumps(rows),
+                stderr="queue failed" if self.queue_rc else "",
+            )
+        if command[1:3] == ["queue", "transitions"]:
+            assert command == ["rig", "queue", "transitions", ROW, "--full", "--json"]
+            return SimpleNamespace(
+                returncode=self.transitions_rc,
+                stdout=self.transitions_output
+                if self.transitions_output is not None
+                else json.dumps(self.transitions),
+                stderr="transitions failed" if self.transitions_rc else "",
+            )
+        if command[:3] == ["rig", "seat", "set-runtime"]:
+            return SimpleNamespace(
+                returncode=int(self.fail_switch),
+                stdout=self.switch_output
+                if self.switch_output is not None
+                else ""
+                if self.fail_switch
+                else f"Switched {SEAT} (switch 01SWITCH)",
+                stderr="switch failed" if self.fail_switch else "",
+            )
+        if command[:3] == ["rig", "queue", "update"]:
+            note = command[command.index("--note") + 1]
+            self.transitions.append(
+                {"actorSession": "codex-limits@external", "transitionNote": note}
+            )
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    home = tmp_path / "codex"
+    sessions = home / "sessions" / "2026" / "12" / "11"
+    sessions.mkdir(parents=True)
+    rigs = tmp_path / "rigs"
+    rigs.mkdir()
+    (rigs / "r.yaml").write_text(
+        "name: r\npods:\n  - id: p\n    members:\n      - id: builder\n        runtime: codex\n",
+        encoding="utf-8",
+    )
+    rig = Rig(monkeypatch)
+
+    def write(index, lines, mtime=None):
+        path = sessions / f"rollout-{index}.jsonl"
+        path.write_text(
+            "\n".join(
+                json.dumps(line) if isinstance(line, dict) else line for line in lines
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        os.utime(path, (mtime or T.timestamp(), mtime or T.timestamp()))
+        return path
+
+    def call(action="status", now=T):
+        return codex_limits.main(
+            [action, "--codex-home", str(home), "--rigs-dir", str(rigs)], now=now
+        )
+
+    return home, rigs, rig, write, call
+
+
+def test_c1_primary_full_until_reset(setup, capsys):
+    _, _, _, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
+
+
+def test_c2_expired_reset_is_clear(setup, capsys):
+    _, _, _, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    assert call(now=T + timedelta(hours=1, seconds=1)) == 0
+    assert capsys.readouterr().out == "not limited\n"
+
+
+def test_c3_secondary_full_controls_later_reset(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(
+                T,
+                "token_count",
+                primary=window(40, T + timedelta(hours=1)),
+                secondary=window(100, T + timedelta(days=3)),
+            )
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == "limited until 2026-12-14T12:00:00Z\n"
+
+
+def test_c4_error_uses_future_primary_reset(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(
+                T - timedelta(minutes=1),
+                "token_count",
+                primary=window(95, T + timedelta(hours=2)),
+            ),
+            record(T, "task_complete"),
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == "limited until 2026-12-11T14:00:00Z\n"
+
+
+def test_c5_error_uses_window_duration_when_reset_past(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(
+                T - timedelta(minutes=1),
+                "token_count",
+                primary=window(95, T - timedelta(minutes=1)),
+            ),
+            record(T, "task_complete"),
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == "limited until 2026-12-11T17:00:00Z\n"
+
+
+def test_c6_new_clear_record_ends_error(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(T - timedelta(minutes=1), "task_complete"),
+            record(T, "token_count", primary=window(0, T + timedelta(hours=5))),
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == "not limited\n"
+
+
+def test_c7_premium_null_windows_ignored(setup, capsys):
+    _, _, _, write, call = setup
+    write(1, [record(T, "token_count", limit_id="premium")])
+    assert call() == 0
+    assert capsys.readouterr() == ("not limited\n", "")
+
+
+def test_c8_reads_older_file_and_skips_junk(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))],
+        T.timestamp(),
+    )
+    write(
+        2, ["not json", {"timestamp": STAMP, "type": "event_msg"}], T.timestamp() + 10
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
+
+
+def test_c9_does_not_open_older_files(setup, monkeypatch):
+    _, _, _, write, call = setup
+    for n in range(10):
+        write(
+            n,
+            [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))],
+            T.timestamp() - 9 + n,
+        )
+    original = Path.open
+    opened = []
+
+    def counting_open(path, *args, **kwargs):
+        if path.name.startswith("rollout-"):
+            opened.append(path.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    assert call() == 0
+    assert opened == ["rollout-9.jsonl"]
+
+
+def test_c10_limited_switch_notes_row_and_resumes(setup):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    rig.row = ROW
+    assert call("pass") == 0
+    commands = rig.calls
+    assert [c[0:3] for c in commands].count(["rig", "seat", "set-runtime"]) == 1
+    switch = next(c for c in commands if c[1:3] == ["seat", "set-runtime"])
+    assert switch[:5] == ["rig", "seat", "set-runtime", SEAT, "--runtime"]
+    assert switch[5] == "claude-code"
+    assert switch[6:] == ["--reason", f"Codex limited until {RESET} UTC"]
+    note = next(c for c in commands if c[1:3] == ["queue", "update"])
+    assert note[:6] == [
+        "rig",
+        "queue",
+        "update",
+        ROW,
+        "--source",
+        "codex-limits@external",
+    ]
+    assert RESET in note[-1] and "01SWITCH" in note[-1] and "claude-code" in note[-1]
+    send = next(c for c in commands if c[1] == "send")
+    assert send[:3] == ["rig", "send", "--verify"] and send[3] == SEAT
+    assert ROW in send[-1] and "usage limit" in send[-1]
+
+
+def test_limited_switch_note_uses_utc_in_non_utc_timezone(setup, monkeypatch):
+    _, _, rig, write, call = setup
+    reset = datetime(2026, 12, 11, 12, 46, 17, tzinfo=timezone.utc)
+    write(1, [record(T, "token_count", primary=window(100, reset))])
+    rig.seats = [seat()]
+    rig.row = ROW
+
+    try:
+        with monkeypatch.context() as zone:
+            zone.setenv("TZ", "EST+5")
+            time.tzset()
+            assert call("pass") == 0
+    finally:
+        time.tzset()
+
+    expected = "Codex limited until 2026-12-11T12:46:17Z UTC"
+    switch = next(c for c in rig.calls if c[1:3] == ["seat", "set-runtime"])
+    note = next(c for c in rig.calls if c[1:3] == ["queue", "update"])
+    assert switch[switch.index("--reason") + 1] == expected
+    assert expected in note[note.index("--note") + 1]
+
+
+def test_c11_working_codex_seat_waits(setup):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat(activity="working")]
+    assert call("pass") == 0
+    assert not any(c[1] in {"seat", "send"} for c in rig.calls)
+
+
+def test_c12_undeclared_seat_untouched(setup):
+    _, rigs, rig, write, call = setup
+    (rigs / "r.yaml").write_text(
+        "name: r\npods:\n  - id: p\n    members:\n      - id: builder\n        runtime: claude-code\n",
+        encoding="utf-8",
+    )
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    assert call("pass") == 0
+    assert not any(c[1] == "seat" for c in rig.calls)
+
+
+def test_c13_clear_idle_claude_seat_returns_and_informs_owner(setup):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(12, T + timedelta(hours=5)))])
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    assert call("pass") == 0
+    switch = next(c for c in rig.calls if c[1:3] == ["seat", "set-runtime"])
+    assert switch[3:6] == [SEAT, "--runtime", "codex"]
+    assert switch[6:] == ["--reason", f"Codex usage 12% at {STAMP} UTC"]
+    sends = [c for c in rig.calls if c[1] == "send"]
+    assert len(sends) == 1 and sends[0][:4] == ["rig", "send", "--verify", "p-owner@r"]
+
+
+@pytest.mark.parametrize("changes", [{"assignedWorkCount": 1}, {"activity": "working"}])
+def test_c14_c15_busy_claude_seat_waits(setup, changes):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code", **changes)]
+    assert call("pass") == 0
+    assert not any(c[1] == "seat" for c in rig.calls)
+
+
+@pytest.mark.parametrize(
+    "changes", [{"sessionStatus": "exited"}, {"intentionallyStopped": True}]
+)
+def test_c16_stopped_seat_is_never_touched(setup, changes):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat(**changes)]
+    assert call("pass") == 0
+    assert not any(c[1] in {"seat", "send"} for c in rig.calls)
+
+
+def test_c17_failure_note_is_deduplicated(setup, capsys):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    rig.row = ROW
+    rig.fail_switch = True
+    assert call("pass") == 0
+    assert "switch failed" in capsys.readouterr().err
+    assert len([c for c in rig.calls if c[1:3] == ["queue", "update"]]) == 1
+    note_command = next(c for c in rig.calls if c[1:3] == ["queue", "update"])
+    assert note_command[3] == ROW
+    assert (
+        note_command[-1]
+        == f"Failed to move to claude-code: Codex limited until {RESET} UTC; switch failed"
+    )
+    assert call("pass") == 0
+    assert len([c for c in rig.calls if c[1:3] == ["queue", "update"]]) == 1
+
+
+def test_c18_bad_yaml_does_not_hide_valid_member(setup, capsys):
+    _, rigs, rig, write, call = setup
+    (rigs / "bad.yaml").write_text("pods: [\n", encoding="utf-8")
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    assert call("pass") == 0
+    captured = capsys.readouterr()
+    assert "bad.yaml" in captured.err and captured.err.count("bad.yaml") == 1
+    assert any(c[1:3] == ["seat", "set-runtime"] for c in rig.calls)
+
+
+def test_c19_no_moves_prints_nothing(setup, capsys):
+    _, _, rig, _, call = setup
+    rig.seats = [seat()]
+    assert call("pass") == 0
+    assert capsys.readouterr() == ("", "")
+
+
+def test_c20_failed_seat_list_stops_pass(setup, capsys):
+    _, _, rig, _, call = setup
+    rig.fail_ps = True
+    assert call("pass") != 0
+    assert capsys.readouterr().err == "could not read rig seat list\n"
+    assert not any(c[1] == "seat" for c in rig.calls)
+
+
+def test_c21_status_is_read_only_and_lists_candidate(setup, capsys):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    assert call() == 0
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nwould move {SEAT} to claude-code\n"
+    )
+    assert not any(c[1] in {"seat", "queue", "send"} for c in rig.calls)
+
+
+def test_c22_no_records_return_to_codex_with_honest_basis(setup):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    assert call("pass") == 0
+    assert any(c[1:3] == ["seat", "set-runtime"] and c[5] == "codex" for c in rig.calls)
+    sends = [c for c in rig.calls if c[1] == "send"]
+    assert len(sends) == 1
+    assert sends[0][:4] == ["rig", "send", "--verify", "p-owner@r"]
+    assert (
+        sends[0][-1]
+        == f"Moved {SEAT} to codex: no Codex usage records found; switch 01SWITCH."
+    )
+
+
+@pytest.mark.parametrize("row", [ROW, None])
+def test_successful_switch_without_id_reports_unknown_in_record_or_owner_line(
+    setup, row, capsys
+):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    rig.row = row
+    rig.switch_output = "Switched runtime"
+
+    assert call("pass") == 0
+    expected = f"Moved {SEAT} to codex: no Codex usage records found; switch unknown."
+    assert capsys.readouterr().out == expected + "\n"
+    if row:
+        notes = [c for c in rig.calls if c[1:3] == ["queue", "update"]]
+        assert len(notes) == 1 and notes[0][-1] == expected
+    else:
+        sends = [c for c in rig.calls if c[1] == "send"]
+        assert len(sends) == 1 and sends[0][-1] == expected
+
+
+def test_c23_recent_usage_basis_in_owner_line(setup):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(12, T + timedelta(hours=5)))])
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    assert call("pass") == 0
+    sends = [c for c in rig.calls if c[1] == "send"]
+    assert len(sends) == 1
+    assert "Codex usage 12% at 2026-12-11T12:00:00Z UTC" in sends[0][-1]
+    assert "01SWITCH" in sends[0][-1]
+
+
+def test_c24_failed_return_without_row_does_not_notify_owner(setup, capsys):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code")]
+    rig.fail_switch = True
+    assert call("pass") == 0
+    assert "switch failed" in capsys.readouterr().err
+    assert not any(c[1] == "send" or c[1:3] == ["queue", "update"] for c in rig.calls)
+    assert call("pass") == 0
+    assert len([c for c in rig.calls if c[1:3] == ["seat", "set-runtime"]]) == 2
+
+
+def test_c25_expired_error_without_rate_uses_error_end_basis(setup):
+    _, _, rig, write, call = setup
+    error_time = T - timedelta(hours=6)
+    write(1, [record(error_time, "task_complete")])
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    assert call("pass") == 0
+    assert any(c[1:3] == ["seat", "set-runtime"] and c[5] == "codex" for c in rig.calls)
+    sends = [c for c in rig.calls if c[1] == "send"]
+    assert len(sends) == 1
+    assert (
+        "Codex limit hit at 2026-12-11T06:00:00Z UTC ended at 2026-12-11T11:00:00Z UTC"
+        in sends[0][-1]
+    )
+
+
+def test_c26_newer_error_uses_past_rate_reset_as_end(setup):
+    _, _, rig, write, call = setup
+    rate_time = T - timedelta(hours=3)
+    error_time = T - timedelta(hours=2)
+    write(
+        1,
+        [
+            record(
+                rate_time, "token_count", primary=window(12, T - timedelta(hours=1))
+            ),
+            record(error_time, "task_complete"),
+        ],
+    )
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    assert call("pass") == 0
+    sends = [c for c in rig.calls if c[1] == "send"]
+    assert len(sends) == 1
+    assert (
+        "Codex limit hit at 2026-12-11T10:00:00Z UTC ended at 2026-12-11T11:00:00Z UTC"
+        in sends[0][-1]
+    )
+    assert "Codex usage 12%" not in sends[0][-1]
+
+
+def test_malformed_rollout_lines_are_skipped_and_latest_timestamps_win(setup, capsys):
+    _, _, _, write, call = setup
+    old = record(T - timedelta(minutes=2), "task_complete")
+    latest = record(T, "token_count", primary=window(100, T + timedelta(hours=1)))
+    write(
+        1,
+        [
+            old,
+            {"type": "event_msg", "timestamp": "bad", "payload": {}},
+            '["not an object"]',
+            {"type": "turn_context", "timestamp": STAMP},
+            {
+                "type": "event_msg",
+                "timestamp": STAMP,
+                "payload": {"type": "task_complete", "error": {}},
+            },
+            latest,
+            record(
+                T - timedelta(minutes=3),
+                "token_count",
+                primary=window(0, T + timedelta(hours=5)),
+            ),
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
+
+
+def test_rollout_without_final_newline_and_missing_sessions(setup, capsys):
+    home, _, _, write, call = setup
+    path = write(
+        1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))]
+    )
+    path.write_bytes(path.read_bytes().rstrip(b"\n"))
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    path.unlink()
+    (home / "sessions").rename(home / "old-sessions")
+    assert call() == 0
+    assert capsys.readouterr().out == "not limited\n"
+
+
+@pytest.mark.parametrize("reset", ["bad", 10**100])
+def test_invalid_reset_is_not_a_full_window(setup, capsys, reset):
+    _, _, _, write, call = setup
+    write(
+        1, [record(T, "token_count", primary={"used_percent": 100, "resets_at": reset})]
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == "not limited\n"
+
+
+def test_invalid_window_minutes_does_not_invent_expiry(setup, capsys):
+    _, _, _, write, call = setup
+    rate = record(
+        T - timedelta(minutes=1),
+        "token_count",
+        primary={"used_percent": 90, "resets_at": 1, "window_minutes": "bad"},
+    )
+    write(1, [rate, record(T, "task_complete")])
+    assert call() == 0
+    assert capsys.readouterr().out == "not limited\n"
+
+
+def test_bad_team_files_are_skipped_without_hiding_valid_one(setup, capsys):
+    _, rigs, rig, write, call = setup
+    (rigs / "scalar.yaml").write_text("scalar\n", encoding="utf-8")
+    (rigs / "bad-member.yaml").write_text(
+        "name: r\npods:\n  - id: p\n    members:\n      - runtime: codex\n",
+        encoding="utf-8",
+    )
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    assert call("pass") == 0
+    assert "bad-member.yaml" in capsys.readouterr().err
+    assert any(c[1:3] == ["seat", "set-runtime"] for c in rig.calls)
+
+
+@pytest.mark.parametrize("output", ["not json", "{}"])
+def test_malformed_seat_inventory_fails_before_switch(setup, capsys, output):
+    _, _, rig, _, call = setup
+    rig.ps_output = output
+    assert call("pass") == 1
+    assert capsys.readouterr().err == "could not read rig seat list\n"
+    assert not any(c[1] == "seat" for c in rig.calls)
+
+
+def test_return_with_claimed_row_notes_it_without_owner_send(setup):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    rig.row = ROW
+    assert call("pass") == 0
+    assert any(
+        c[1:3] == ["queue", "update"] and "no Codex usage records found" in c[-1]
+        for c in rig.calls
+    )
+    assert not any(c[1] == "send" for c in rig.calls)
+
+
+def test_no_owner_seat_only_logs_success(setup, capsys):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code")]
+    assert call("pass") == 0
+    assert "switch 01SWITCH" in capsys.readouterr().out
+    assert not any(c[1] == "send" for c in rig.calls)
+
+
+def test_bad_queue_inventory_still_reports_switch(setup, capsys):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    rig.queue_output = "not json"
+    assert call("pass") == 0
+    assert "switch 01SWITCH" in capsys.readouterr().out
+
+
+def test_failure_note_is_written_when_transition_read_fails(setup, capsys):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    rig.row = ROW
+    rig.fail_switch = True
+    rig.transitions_rc = 1
+    assert call("pass") == 0
+    assert "switch failed" in capsys.readouterr().err
+    assert any(c[1:3] == ["queue", "update"] for c in rig.calls)
+
+
+def test_cli_entrypoint_reports_status(setup, monkeypatch, capsys):
+    import runpy
+    import sys
+
+    home, rigs, _, _, _ = setup
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["codex-limits", "status", "--codex-home", str(home), "--rigs-dir", str(rigs)],
+    )
+    with pytest.raises(SystemExit) as result:
+        runpy.run_module("tools.codex_limits", run_name="__main__")
+    assert result.value.code == 0
+    assert capsys.readouterr().out == "not limited\n"
+
+
+def test_empty_rollout_and_unrelated_events_are_ignored(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1, ["", {"timestamp": STAMP, "type": "event_msg", "payload": {"type": "other"}}]
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == "not limited\n"
+
+
+def test_older_records_in_same_file_do_not_replace_newest(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(
+                T - timedelta(minutes=4),
+                "token_count",
+                primary=window(0, T + timedelta(hours=5)),
+            ),
+            record(T, "token_count", primary=window(100, T + timedelta(hours=1))),
+            record(T - timedelta(minutes=3), "task_complete"),
+            record(T - timedelta(minutes=2), "task_complete"),
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
+
+
+def test_rollout_order_uses_mtime_and_stops_at_equal_boundary(setup, monkeypatch):
+    _, _, _, write, call = setup
+    write(
+        "z",
+        [
+            record(
+                T - timedelta(hours=1),
+                "token_count",
+                primary=window(0, T + timedelta(hours=5)),
+            )
+        ],
+        T.timestamp() - 100,
+    )
+    write(
+        "a",
+        [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))],
+        T.timestamp(),
+    )
+    original = Path.open
+    opened = []
+
+    def counting_open(path, *args, **kwargs):
+        if path.name.startswith("rollout-"):
+            opened.append(path.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    assert call() == 0
+    assert opened == ["rollout-a.jsonl"]
+
+
+def test_long_rollout_crosses_read_chunk_boundary(setup, capsys):
+    _, _, _, write, call = setup
+    path = write(
+        1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))]
+    )
+    with path.open("ab") as handle:
+        handle.write(b"x" * 70000 + b"\n")
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
+
+
+def test_default_paths_and_help_banner(setup, monkeypatch, tmp_path, capsys):
+    _, _, rig, _, _ = setup
+    home = tmp_path / ".codex" / "sessions"
+    home.mkdir(parents=True)
+    (home / "rollout-default.jsonl").write_text(
+        json.dumps(
+            record(T, "token_count", primary=window(100, T + timedelta(hours=1)))
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    rigs = tmp_path / "Documents" / "workflow-engine" / "rigs"
+    rigs.mkdir(parents=True)
+    (rigs / "r.yaml").write_text(
+        "name: r\npods:\n  - id: p\n    members:\n      - id: builder\n        runtime: codex\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    rig.seats = [seat()]
+    assert codex_limits.main(["status"], now=T) == 0
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nwould move {SEAT} to claude-code\n"
+    )
+    with pytest.raises(SystemExit) as result:
+        codex_limits.main(["--help"])
+    assert result.value.code == 0
+    assert "usage: codex-limits" in capsys.readouterr().out
+
+
+def test_failed_queue_list_does_not_claim_a_row(setup):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    rig.queue_rc = 1
+    assert call("pass") == 0
+    assert not any(c[1:3] == ["queue", "update"] for c in rig.calls)
+
+
+def test_bad_transition_history_does_not_crash_failure_logging(setup):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    rig.row = ROW
+    rig.fail_switch = True
+    rig.transitions_output = "not json"
+    assert call("pass") == 0
+    assert any(c[1:3] == ["queue", "update"] for c in rig.calls)
+
+
+def test_equal_reset_time_is_clear(setup, capsys):
+    _, _, rig, write, call = setup
+    write(1, [record(T - timedelta(minutes=1), "token_count", primary=window(100, T))])
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    assert call("status", now=T) == 0
+    assert capsys.readouterr().out == f"not limited\nwould move {SEAT} to codex\n"
+
+
+def test_error_at_same_time_as_reset_uses_window_minutes(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(T - timedelta(minutes=1), "token_count", primary=window(90, T)),
+            record(T, "task_complete"),
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == "limited until 2026-12-11T17:00:00Z\n"
+
+
+def test_premium_record_after_codex_record_does_not_replace_it(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(
+                T - timedelta(minutes=1),
+                "token_count",
+                primary=window(100, T + timedelta(hours=1)),
+            ),
+            record(T, "token_count", limit_id="premium"),
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
+
+
+def test_malformed_task_complete_error_is_ignored(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(
+                T - timedelta(minutes=1),
+                "token_count",
+                primary=window(0, T + timedelta(hours=5)),
+            ),
+            {
+                "timestamp": STAMP,
+                "type": "event_msg",
+                "payload": {"type": "task_complete", "error": None},
+            },
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == "not limited\n"
+
+
+def test_unmanaged_or_stopped_seat_before_managed_seat_does_not_hide_it(setup):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [
+        seat(logicalId="unmanaged", canonicalSessionName="other@r"),
+        seat(sessionStatus="exited", canonicalSessionName="stopped@r"),
+        seat(),
+    ]
+    assert call("pass") == 0
+    assert len([c for c in rig.calls if c[1:3] == ["seat", "set-runtime"]]) == 1
+
+
+def test_invalid_action_is_rejected(setup, capsys):
+    with pytest.raises(SystemExit) as result:
+        codex_limits.main(["launch"])
+    assert result.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_pass_at_exact_reset_moves_idle_claude_seat_back(setup):
+    _, _, rig, write, call = setup
+    write(1, [record(T - timedelta(minutes=1), "token_count", primary=window(100, T))])
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    assert call("pass", now=T) == 0
+    assert any(c[1:3] == ["seat", "set-runtime"] and c[5] == "codex" for c in rig.calls)
+
+
+def test_invalid_last_records_do_not_hide_earlier_rate(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(T, "token_count", primary=window(100, T + timedelta(hours=1))),
+            {"type": "event_msg", "timestamp": STAMP},
+            {"type": "turn_context", "timestamp": STAMP},
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
+
+
+def test_equal_mtime_boundary_avoids_opening_older_file(setup, monkeypatch):
+    _, _, _, write, call = setup
+    write(
+        "older",
+        [record(T, "token_count", primary=window(0, T + timedelta(hours=5)))],
+        T.timestamp(),
+    )
+    write(
+        "newer",
+        [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))],
+        T.timestamp() + 1,
+    )
+    original = Path.open
+    opened = []
+
+    def counting_open(path, *args, **kwargs):
+        if path.name.startswith("rollout-"):
+            opened.append(path.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    assert call() == 0
+    assert opened == ["rollout-newer.jsonl"]
+
+
+def test_invalid_team_file_before_valid_one_is_skipped(setup, capsys):
+    _, rigs, rig, write, call = setup
+    (rigs / "a-invalid.yaml").write_text("scalar\n", encoding="utf-8")
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    assert call("pass") == 0
+    assert "Moved" in capsys.readouterr().out
+
+
+def test_flat_seat_list_is_accepted(setup, capsys):
+    _, _, rig, _, call = setup
+    rig.ps_output = json.dumps([seat(runtime="claude-code"), owner()])
+    assert call("status") == 0
+    assert capsys.readouterr().out == f"not limited\nwould move {SEAT} to codex\n"
+
+
+def test_only_claimed_in_progress_row_gets_note(setup):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat(), owner()]
+    rig.queue_output = json.dumps(
+        [
+            {
+                "qitemId": ROW,
+                "destinationSession": SEAT,
+                "state": "done",
+                "claimedAt": STAMP,
+            }
+        ]
+    )
+    assert call("pass") == 0
+    assert not any(c[1:3] == ["queue", "update"] for c in rig.calls)
+
+
+def test_failed_first_seat_does_not_hide_second_eligible_seat(setup, capsys):
+    _, rigs, rig, write, call = setup
+    (rigs / "r.yaml").write_text(
+        "name: r\npods:\n  - id: p\n    members:\n      - id: builder\n        runtime: codex\n      - id: second\n        runtime: codex\n",
+        encoding="utf-8",
+    )
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat(), seat(logicalId="p.second", canonicalSessionName="p-second@r")]
+    rig.fail_switch = True
+    assert call("pass") == 0
+    assert len([c for c in rig.calls if c[1:3] == ["seat", "set-runtime"]]) == 2
+    assert (
+        capsys.readouterr().out
+        == f"refused {SEAT} to claude-code\nrefused p-second@r to claude-code\n"
+    )
+
+
+def test_nested_pod_owner_receives_return_notice(setup):
+    _, rigs, rig, _, call = setup
+    (rigs / "r.yaml").write_text(
+        "name: r\npods:\n  - id: p.sub\n    members:\n      - id: builder\n        runtime: codex\n",
+        encoding="utf-8",
+    )
+    rig.seats = [
+        seat(logicalId="p.sub.builder", runtime="claude-code"),
+        owner() | {"logicalId": "p.sub.owner", "canonicalSessionName": "p-sub-owner@r"},
+    ]
+    assert call("pass") == 0
+    assert any(c[:4] == ["rig", "send", "--verify", "p-sub-owner@r"] for c in rig.calls)
+
+
+def test_default_clock_uses_aware_utc(setup, monkeypatch, capsys):
+    home, rigs, rig, write, _ = setup
+    now = datetime.now(timezone.utc)
+    write(
+        1, [record(now, "token_count", primary=window(100, now + timedelta(hours=1)))]
+    )
+    rig.seats = [seat()]
+    assert (
+        codex_limits.main(
+            ["status", "--codex-home", str(home), "--rigs-dir", str(rigs)]
+        )
+        == 0
+    )
+    assert "limited until" in capsys.readouterr().out
+
+
+def test_equal_rate_and_error_times_do_not_start_a_new_limit(setup):
+    _, _, rig, write, call = setup
+    write(
+        1,
+        [
+            record(T, "task_complete"),
+            record(T, "token_count", primary=window(12, T + timedelta(hours=1))),
+        ],
+    )
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    assert call("pass") == 0
+    sends = [c for c in rig.calls if c[1] == "send"]
+    assert len(sends) == 1
+    assert f"Codex usage 12% at {STAMP} UTC" in sends[0][-1]
+
+
+def test_invalid_primary_window_does_not_crash_status(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(T - timedelta(minutes=1), "token_count", primary=None),
+            record(T, "task_complete"),
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == "limited until 2026-12-11T17:00:00Z\n"
+
+
+def test_rate_without_primary_is_skipped_before_error_fallback(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(T - timedelta(minutes=1), "token_count", primary=None),
+            record(T, "task_complete"),
+        ],
+    )
+    assert call(now=T) == 0
+    assert capsys.readouterr().out == "limited until 2026-12-11T17:00:00Z\n"
+
+
+def test_missing_rate_limits_record_does_not_hide_valid_rate(setup, capsys):
+    _, _, _, write, call = setup
+    write(
+        1,
+        [
+            record(T, "token_count", primary=window(100, T + timedelta(hours=1))),
+            {
+                "timestamp": STAMP,
+                "type": "event_msg",
+                "payload": {"type": "token_count", "rate_limits": None},
+            },
+        ],
+    )
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
+
+
+def test_large_rollout_is_read_in_bounded_chunks(setup, monkeypatch, capsys):
+    _, _, _, write, call = setup
+    path = write(
+        1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))]
+    )
+    with path.open("ab") as handle:
+        handle.write(b"x" * 300000 + b"\n")
+    original = Path.open
+
+    class BoundedFile:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            self.handle.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.handle.__exit__(*args)
+
+        def seek(self, *args):
+            return self.handle.seek(*args)
+
+        def tell(self):
+            return self.handle.tell()
+
+        def read(self, size=None):
+            assert size is not None and size <= 131072
+            return self.handle.read(size)
+
+    def bounded_open(file, *args, **kwargs):
+        handle = original(file, *args, **kwargs)
+        return BoundedFile(handle) if file.name.startswith("rollout-") else handle
+
+    monkeypatch.setattr(Path, "open", bounded_open)
+    assert call() == 0
+    assert capsys.readouterr().out == f"limited until {RESET}\n"
