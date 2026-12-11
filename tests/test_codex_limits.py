@@ -73,6 +73,7 @@ class Rig:
         self.row = row
         self.fail_ps = fail_ps
         self.fail_switch = fail_switch
+        self.switch_output = None
         self.transitions = []
         self.ps_output = None
         self.queue_output = None
@@ -141,7 +142,11 @@ class Rig:
         if command[:3] == ["rig", "seat", "set-runtime"]:
             return SimpleNamespace(
                 returncode=int(self.fail_switch),
-                stdout="" if self.fail_switch else f"Switched {SEAT} (switch 01SWITCH)",
+                stdout=self.switch_output
+                if self.switch_output is not None
+                else ""
+                if self.fail_switch
+                else f"Switched {SEAT} (switch 01SWITCH)",
                 stderr="switch failed" if self.fail_switch else "",
             )
         if command[:3] == ["rig", "queue", "update"]:
@@ -452,6 +457,26 @@ def test_c22_no_records_return_to_codex_with_honest_basis(setup):
         sends[0][-1]
         == f"Moved {SEAT} to codex: no Codex usage records found; switch 01SWITCH."
     )
+
+
+@pytest.mark.parametrize("row", [ROW, None])
+def test_successful_switch_without_id_reports_unknown_in_record_or_owner_line(
+    setup, row, capsys
+):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    rig.row = row
+    rig.switch_output = "Switched runtime"
+
+    assert call("pass") == 0
+    expected = f"Moved {SEAT} to codex: no Codex usage records found; switch unknown."
+    assert capsys.readouterr().out == expected + "\n"
+    if row:
+        notes = [c for c in rig.calls if c[1:3] == ["queue", "update"]]
+        assert len(notes) == 1 and notes[0][-1] == expected
+    else:
+        sends = [c for c in rig.calls if c[1] == "send"]
+        assert len(sends) == 1 and sends[0][-1] == expected
 
 
 def test_c23_recent_usage_basis_in_owner_line(setup):

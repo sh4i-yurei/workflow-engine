@@ -71,19 +71,6 @@
   reason: >-
     With no external note, neither default starts with the failure prefix, so
     both permit the first failure note.
-- mutant: tools.codex_limits.x_run_pass__mutmut_91
-  reason: >-
-    The changed branch is reached only if a successful set-runtime response
-    omits its switch id. The documented command prints an id; a test that
-    fabricates its absence would pin an unsupported response shape.
-- mutant: tools.codex_limits.x_run_pass__mutmut_94
-  reason: >-
-    The changed fallback text is used only if a successful set-runtime response
-    omits its documented switch id. All supported responses use the parsed id.
-- mutant: tools.codex_limits.x_run_pass__mutmut_95
-  reason: >-
-    The changed fallback text is used only if a successful set-runtime response
-    omits its documented switch id. All supported responses use the parsed id.
 - mutant: tools.openrig_backup.x_check_copy__mutmut_6
   reason: >-
     SQLite reads keywords and pragma names without regard to case, so
