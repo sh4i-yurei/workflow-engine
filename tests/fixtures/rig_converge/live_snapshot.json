@@ -1,0 +1,1780 @@
+{
+  "captured_at": "2026-12-11T13:51:41.122127+00:00",
+  "compact": [
+    {
+      "activity": "idle",
+      "canonicalSessionName": "main-lead@hq"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "blog-content-manager@keepbreath-ing"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "keepbreath-ing-builder@keepbreath-ing"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "keepbreath-ing-owner@keepbreath-ing"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "keepbreath-ing-reviewer@keepbreath-ing"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "advisor-lead@kernel"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "operator-agent@kernel"
+    },
+    {
+      "activity": "working",
+      "canonicalSessionName": "operator-human@kernel"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "queue-worker@kernel"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "operations-owner@operations"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "operations-builder@operations"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "operations-reviewer@operations"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "program-manager@platform"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "ansible-configuration-management-reviewer@platform"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "staging-environment-owner@platform"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "backups-owner@platform"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "infrastructure-as-code-owner@platform"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "ansible-configuration-management-owner@platform"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "ansible-configuration-management-builder@platform"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "engineserv-builder@platform"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "engineserv-owner@platform"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "engineserv-reviewer@platform"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "ai-and-data-owner@services"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "security-owner@services"
+    },
+    {
+      "activity": "unknown",
+      "canonicalSessionName": "websites-owner@services"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "workflow-upkeep-reviewer@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "workflow-upkeep-rules@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "workflow-upkeep-owner@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "workflow-upkeep-builder@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "vault-system-owner@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "vault-system-reviewer@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "vault-system-builder@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "diagram-workflow-owner@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "diagram-workflow-reviewer@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "diagram-workflow-builder@tooling"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "program-manager@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "openrig-team-reviewer@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "token-baseline-and-quick-wins-owner@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "work-system-owner@workflow-engine"
+    },
+    {
+      "activity": "working",
+      "canonicalSessionName": "openrig-team-builder@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "openrig-team-owner@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "work-system-builder@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "work-system-reviewer@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "token-baseline-and-quick-wins-builder@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "token-baseline-and-quick-wins-reviewer@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "workstation-model-service-builder@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "workstation-model-service-owner@workflow-engine"
+    },
+    {
+      "activity": "idle",
+      "canonicalSessionName": "workstation-model-service-reviewer@workflow-engine"
+    }
+  ],
+  "files": {
+    "rigs/hq.yaml": {
+      "name": "hq",
+      "permission_policy": "builtin:auto",
+      "pods": [
+        {
+          "id": "main",
+          "members": [
+            {
+              "agent_ref": "local:../agents/operator",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/hq/main",
+              "id": "lead",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        }
+      ]
+    },
+    "rigs/keepbreath-ing.yaml": {
+      "name": "keepbreath-ing",
+      "permission_policy": "builtin:auto",
+      "pods": [
+        {
+          "id": "keepbreath-ing",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/keepbreath-ing/keepbreath-ing",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/keepbreath-ing/state/keepbreath": "write",
+                  "~/.openrig/topology/rigs/keepbreath-ing/seats/keepbreath-ing-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/keepbreathing/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "blog-content",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/keepbreath-ing/blog-content",
+              "id": "manager",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        }
+      ]
+    },
+    "rigs/operations.yaml": {
+      "name": "operations",
+      "permission_policy": "builtin:auto",
+      "pods": [
+        {
+          "id": "operations",
+          "members": [
+            {
+              "agent_ref": "local:../agents/service-owner",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/operations/operations",
+              "id": "owner",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/operations/state/operations": "write",
+                  "~/.openrig/topology/rigs/operations/seats/operations-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "operations-project",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/operations/operations-project",
+              "id": "manager",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        }
+      ]
+    },
+    "rigs/platform.yaml": {
+      "name": "platform",
+      "permission_policy": "builtin:auto",
+      "pods": [
+        {
+          "id": "ansible-configuration-management",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/platform/ansible-configuration-management",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  "/run/user/1000/podman": "write",
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/platform/state/ansible": "write",
+                  "~/.openrig/topology/rigs/platform/seats/ansible-configuration-management-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "infrastructure-as-code",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/platform/infrastructure-as-code",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/platform/state/infrastructure": "write",
+                  "~/.openrig/topology/rigs/platform/seats/infrastructure-as-code-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "engineserv",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/platform/engineserv",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  "/run/user/1000/podman": "write",
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/platform/state/engineserv": "write",
+                  "~/.openrig/topology/rigs/platform/seats/engineserv-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "staging-environment",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/platform/staging-environment",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "backups",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/platform/backups",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "program",
+          "members": [
+            {
+              "agent_ref": "local:../agents/program-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/platform/program",
+              "id": "manager",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        }
+      ]
+    },
+    "rigs/services.yaml": {
+      "name": "services",
+      "permission_policy": "builtin:auto",
+      "pods": [
+        {
+          "id": "ai-and-data",
+          "members": [
+            {
+              "agent_ref": "local:../agents/service-owner",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/services/ai-and-data",
+              "id": "owner",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "security",
+          "members": [
+            {
+              "agent_ref": "local:../agents/service-owner",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/services/security",
+              "id": "owner",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "websites",
+          "members": [
+            {
+              "agent_ref": "local:../agents/service-owner",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/services/websites",
+              "id": "owner",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        }
+      ]
+    },
+    "rigs/tooling.yaml": {
+      "name": "tooling",
+      "permission_policy": "builtin:auto",
+      "pods": [
+        {
+          "id": "workflow-upkeep",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/tooling/workflow-upkeep",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/service-owner",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/tooling/workflow-upkeep-rules",
+              "id": "rules",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/tooling/state/workflow": "write",
+                  "~/.openrig/topology/rigs/tooling/seats/workflow-upkeep-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "vault-system",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/tooling/vault-system",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/tooling/state/vault": "write",
+                  "~/.openrig/topology/rigs/tooling/seats/vault-system-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/Second_Brain/.git": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "diagram-workflow",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/.openrig/workspace/tooling/diagram-workflow",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/tooling/state/diagram": "write",
+                  "~/.openrig/topology/rigs/tooling/seats/diagram-workflow-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        }
+      ]
+    },
+    "rigs/workflow-engine.yaml": {
+      "name": "workflow-engine",
+      "permission_policy": "builtin:auto",
+      "pods": [
+        {
+          "id": "work-system",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/workflow-engine/state/work": "write",
+                  "~/.openrig/topology/rigs/workflow-engine/seats/work-system-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "openrig-team",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/workflow-engine/state/openrig": "write",
+                  "~/.openrig/topology/rigs/workflow-engine/seats/openrig-team-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "token-baseline-and-quick-wins",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/claude-config",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/workflow-engine/state/token": "write",
+                  "~/.openrig/topology/rigs/workflow-engine/seats/token-baseline-and-quick-wins-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "workstation-model-service",
+          "members": [
+            {
+              "agent_ref": "local:../agents/project-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/claude-config",
+              "id": "owner",
+              "model": "claude-opus-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            },
+            {
+              "agent_ref": "local:../agents/builder",
+              "codex_permissions": {
+                "approval": "never",
+                "filesystem": {
+                  ":root": "read",
+                  ":slash_tmp": "write",
+                  ":tmpdir": "write",
+                  "~/.cache": "write",
+                  "~/.openrig/shared-docs/rigs/workflow-engine/state/workstation": "write",
+                  "~/.openrig/topology/rigs/workflow-engine/seats/workstation-model-service-builder": "write",
+                  "~/.openrig/workspace": "write",
+                  "~/Documents/ci-workflows/.git": "write",
+                  "~/Documents/claude-config/.git": "write",
+                  "~/Documents/keepbreathing-infra/.git": "write",
+                  "~/Documents/lockbox": "deny",
+                  "~/Documents/workflow-engine/.git": "write",
+                  "~/Documents/worktrees": "write"
+                },
+                "network_access": true
+              },
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "builder",
+              "model": null,
+              "permission_policy": null,
+              "runtime": "codex"
+            },
+            {
+              "agent_ref": "local:../agents/reviewer",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "reviewer",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        },
+        {
+          "id": "program",
+          "members": [
+            {
+              "agent_ref": "local:../agents/program-manager",
+              "codex_permissions": null,
+              "cwd": "/var/home/sh4i_yurei/Documents/workflow-engine",
+              "id": "manager",
+              "model": "claude-sonnet-5-5",
+              "permission_policy": null,
+              "runtime": "claude-code"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "full": [
+    {
+      "agentRef": "local:../agents/operator",
+      "canonicalSessionName": "main-lead@hq",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "main.lead",
+      "model": "claude-opus-5-5",
+      "podNamespace": "main",
+      "rigId": "01M7Y365WMJ4YXTY58ANCJKCXE",
+      "rigName": "hq",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "blog-content-manager@keepbreath-ing",
+      "hasAssignedWork": true,
+      "intentionallyStopped": true,
+      "logicalId": "blog-content.manager",
+      "model": "claude-opus-5-5",
+      "podNamespace": "blog-content",
+      "rigId": "01M9GEDQEADHPDRF2BT5RWH6VW",
+      "rigName": "keepbreath-ing",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "keepbreath-ing-builder@keepbreath-ing",
+      "hasAssignedWork": false,
+      "intentionallyStopped": true,
+      "logicalId": "keepbreath-ing.builder",
+      "model": null,
+      "podNamespace": "keepbreath-ing",
+      "rigId": "01M9GEDQEADHPDRF2BT5RWH6VW",
+      "rigName": "keepbreath-ing",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "keepbreath-ing-owner@keepbreath-ing",
+      "hasAssignedWork": true,
+      "intentionallyStopped": true,
+      "logicalId": "keepbreath-ing.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "keepbreath-ing",
+      "rigId": "01M9GEDQEADHPDRF2BT5RWH6VW",
+      "rigName": "keepbreath-ing",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "keepbreath-ing-reviewer@keepbreath-ing",
+      "hasAssignedWork": false,
+      "intentionallyStopped": true,
+      "logicalId": "keepbreath-ing.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "keepbreath-ing",
+      "rigId": "01M9GEDQEADHPDRF2BT5RWH6VW",
+      "rigName": "keepbreath-ing",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:agents/advisor/lead",
+      "canonicalSessionName": "advisor-lead@kernel",
+      "hasAssignedWork": false,
+      "intentionallyStopped": true,
+      "logicalId": "advisor.lead",
+      "model": null,
+      "podNamespace": "advisor",
+      "rigId": "01M7XDEYEY4MHBQ34Z6PA0GBP9",
+      "rigName": "kernel",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:agents/operator/agent",
+      "canonicalSessionName": "operator-agent@kernel",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "operator.agent",
+      "model": null,
+      "podNamespace": "operator",
+      "rigId": "01M7XDEYEY4MHBQ34Z6PA0GBP9",
+      "rigName": "kernel",
+      "runtime": "codex",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "builtin:terminal",
+      "canonicalSessionName": "operator-human@kernel",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "operator.human",
+      "model": null,
+      "podNamespace": "operator",
+      "rigId": "01M7XDEYEY4MHBQ34Z6PA0GBP9",
+      "rigName": "kernel",
+      "runtime": "terminal",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:agents/queue/worker",
+      "canonicalSessionName": "queue-worker@kernel",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "queue.worker",
+      "model": null,
+      "podNamespace": "queue",
+      "rigId": "01M7XDEYEY4MHBQ34Z6PA0GBP9",
+      "rigName": "kernel",
+      "runtime": "codex",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/service-owner",
+      "canonicalSessionName": "operations-owner@operations",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "operations.owner",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "operations",
+      "rigId": "01M7YC9GWYGFTH7AV3HDZ8J4M3",
+      "rigName": "operations",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "operations-builder@operations",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "operations.builder",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "operations",
+      "rigId": "01M7YC9GWYGFTH7AV3HDZ8J4M3",
+      "rigName": "operations",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "operations-reviewer@operations",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "operations.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "operations",
+      "rigId": "01M7YC9GWYGFTH7AV3HDZ8J4M3",
+      "rigName": "operations",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/program-manager",
+      "canonicalSessionName": "program-manager@platform",
+      "hasAssignedWork": false,
+      "intentionallyStopped": true,
+      "logicalId": "program.manager",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "program",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "ansible-configuration-management-reviewer@platform",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "ansible-configuration-management.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "ansible-configuration-management",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "staging-environment-owner@platform",
+      "hasAssignedWork": false,
+      "intentionallyStopped": true,
+      "logicalId": "staging-environment.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "staging-environment",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "backups-owner@platform",
+      "hasAssignedWork": false,
+      "intentionallyStopped": true,
+      "logicalId": "backups.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "backups",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "infrastructure-as-code-owner@platform",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "infrastructure-as-code.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "infrastructure-as-code",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "ansible-configuration-management-owner@platform",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "ansible-configuration-management.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "ansible-configuration-management",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "ansible-configuration-management-builder@platform",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "ansible-configuration-management.builder",
+      "model": null,
+      "podNamespace": "ansible-configuration-management",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "engineserv-builder@platform",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "engineserv.builder",
+      "model": null,
+      "podNamespace": "engineserv",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "codex",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "engineserv-owner@platform",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "engineserv.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "engineserv",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "engineserv-reviewer@platform",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "engineserv.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "engineserv",
+      "rigId": "01M7Y3BYX9EJ4KJBD6VGSHWAZ0",
+      "rigName": "platform",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/service-owner",
+      "canonicalSessionName": "ai-and-data-owner@services",
+      "hasAssignedWork": false,
+      "intentionallyStopped": true,
+      "logicalId": "ai-and-data.owner",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "ai-and-data",
+      "rigId": "01M8DPZY1D84GGNKXZDM3KE7D7",
+      "rigName": "services",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:../agents/service-owner",
+      "canonicalSessionName": "security-owner@services",
+      "hasAssignedWork": false,
+      "intentionallyStopped": true,
+      "logicalId": "security.owner",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "security",
+      "rigId": "01M8DPZY1D84GGNKXZDM3KE7D7",
+      "rigName": "services",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:../agents/service-owner",
+      "canonicalSessionName": "websites-owner@services",
+      "hasAssignedWork": false,
+      "intentionallyStopped": true,
+      "logicalId": "websites.owner",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "websites",
+      "rigId": "01M8DPZY1D84GGNKXZDM3KE7D7",
+      "rigName": "services",
+      "runtime": "claude-code",
+      "sessionStatus": "exited",
+      "tmuxServerArgs": null
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "workflow-upkeep-reviewer@tooling",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "workflow-upkeep.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "workflow-upkeep",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/service-owner",
+      "canonicalSessionName": "workflow-upkeep-rules@tooling",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "workflow-upkeep.rules",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "workflow-upkeep",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "workflow-upkeep-owner@tooling",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "workflow-upkeep.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "workflow-upkeep",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "workflow-upkeep-builder@tooling",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "workflow-upkeep.builder",
+      "model": null,
+      "podNamespace": "workflow-upkeep",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "codex",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "vault-system-owner@tooling",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "vault-system.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "vault-system",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "vault-system-reviewer@tooling",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "vault-system.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "vault-system",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "vault-system-builder@tooling",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "vault-system.builder",
+      "model": null,
+      "podNamespace": "vault-system",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "codex",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "diagram-workflow-owner@tooling",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "diagram-workflow.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "diagram-workflow",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "diagram-workflow-reviewer@tooling",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "diagram-workflow.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "diagram-workflow",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "diagram-workflow-builder@tooling",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "diagram-workflow.builder",
+      "model": null,
+      "podNamespace": "diagram-workflow",
+      "rigId": "01M7Y3CTS3242GBT5WA5HVJ2Q2",
+      "rigName": "tooling",
+      "runtime": "codex",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/program-manager",
+      "canonicalSessionName": "program-manager@workflow-engine",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "program.manager",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "program",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "openrig-team-reviewer@workflow-engine",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "openrig-team.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "openrig-team",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "token-baseline-and-quick-wins-owner@workflow-engine",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "token-baseline-and-quick-wins.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "token-baseline-and-quick-wins",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "work-system-owner@workflow-engine",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "work-system.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "work-system",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "openrig-team-builder@workflow-engine",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "openrig-team.builder",
+      "model": null,
+      "podNamespace": "openrig-team",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "codex",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "openrig-team-owner@workflow-engine",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "openrig-team.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "openrig-team",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "work-system-builder@workflow-engine",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "work-system.builder",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "work-system",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "work-system-reviewer@workflow-engine",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "work-system.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "work-system",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "token-baseline-and-quick-wins-builder@workflow-engine",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "token-baseline-and-quick-wins.builder",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "token-baseline-and-quick-wins",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "token-baseline-and-quick-wins-reviewer@workflow-engine",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "token-baseline-and-quick-wins.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "token-baseline-and-quick-wins",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/builder",
+      "canonicalSessionName": "workstation-model-service-builder@workflow-engine",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "workstation-model-service.builder",
+      "model": null,
+      "podNamespace": "workstation-model-service",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "codex",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/project-manager",
+      "canonicalSessionName": "workstation-model-service-owner@workflow-engine",
+      "hasAssignedWork": true,
+      "intentionallyStopped": false,
+      "logicalId": "workstation-model-service.owner",
+      "model": "claude-opus-5-5",
+      "podNamespace": "workstation-model-service",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    },
+    {
+      "agentRef": "local:../agents/reviewer",
+      "canonicalSessionName": "workstation-model-service-reviewer@workflow-engine",
+      "hasAssignedWork": false,
+      "intentionallyStopped": false,
+      "logicalId": "workstation-model-service.reviewer",
+      "model": "claude-sonnet-5-5",
+      "podNamespace": "workstation-model-service",
+      "rigId": "01M7Y3D064YSYQ86WXWWB4TG1W",
+      "rigName": "workflow-engine",
+      "runtime": "claude-code",
+      "sessionStatus": "running",
+      "tmuxServerArgs": [
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+      ]
+    }
+  ],
+  "origin_main_sha": "6d421cac9309b168f962588e1f0889edf832245e"
+}

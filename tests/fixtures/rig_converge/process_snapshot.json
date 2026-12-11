@@ -1,0 +1,135 @@
+{
+  "recorded_at": "2026-12-11T13:48:57Z",
+  "recorded_in": "name=\"dev\"",
+  "tmux_server_args": [
+    "-S",
+    "/tmp/tmux-1000/openrig-de232c9159ef087802c5"
+  ],
+  "seats": {
+    "openrig-team-owner@workflow-engine": {
+      "list_panes_cmd": [
+        "tmux",
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5",
+        "list-panes",
+        "-t",
+        "openrig-team-owner@workflow-engine",
+        "-F",
+        "#{pane_pid}"
+      ],
+      "list_panes_stdout": "21947\n",
+      "list_panes_rc": 0,
+      "processes": [
+        {
+          "pid": 21947,
+          "depth": 0,
+          "stat": "21947 (bash) S 4182 21947 21947 34835 22247 4194560 14505 12144 0 0 61 10 2 9 20 0 1 0 57360 255660032 1408 18446744073709551615 94302600167424 94302601253401 140735978954000 0 0 0 65536 3686404 1266761467 1 0 0 17 3 0 0 0 0 0 94302601644080 94302601693432 94302866726912 140735978956730 140735978956747 140735978956747 140735978958826 0",
+          "ppid": 4182,
+          "comm": "bash",
+          "exe": "/usr/bin/bash",
+          "cmdline": [
+            "/usr/bin/bash",
+            "-l"
+          ]
+        },
+        {
+          "pid": 22247,
+          "depth": 1,
+          "stat": "22247 (2.1.341) S 21947 22247 21947 34835 22247 4194560 3438647 249434356 19 1731 50680 8471 630806 196064 20 0 26 0 57505 74994782208 73897 18446744073709551615 35572480 384782336 140730281726272 0 0 0 0 4096 2072145663 0 0 0 17 8 0 0 0 0 0 384782336 389935104 978063360 140730281731836 140730281736396 140730281736396 140730281738174 0",
+          "ppid": 21947,
+          "comm": "2.1.341",
+          "exe": "/var/home/sh4i_yurei/.local/share/claude/versions/2.1.341",
+          "cmdline": [
+            "/var/home/sh4i_yurei/.local/share/claude/versions/2.1.341",
+            "--permission-mode",
+            "auto",
+            "--settings",
+            "--model",
+            "claude-opus-5-5",
+            "--effort",
+            "medium",
+            "--resume",
+            "14d732cb-f82b-404f-8e69-987de6f98377",
+            "--name",
+            "openrig-team-owner@workflow-engine"
+          ]
+        }
+      ]
+    },
+    "openrig-team-builder@workflow-engine": {
+      "list_panes_cmd": [
+        "tmux",
+        "-S",
+        "/tmp/tmux-1000/openrig-de232c9159ef087802c5",
+        "list-panes",
+        "-t",
+        "openrig-team-builder@workflow-engine",
+        "-F",
+        "#{pane_pid}"
+      ],
+      "list_panes_stdout": "3059106\n",
+      "list_panes_rc": 0,
+      "processes": [
+        {
+          "pid": 3059106,
+          "depth": 0,
+          "stat": "3059106 (bash) S 4182 3059106 3059106 34893 3060624 4194560 14985 12331 0 0 75 10 4 10 20 0 1 0 5656080 255778816 5358 18446744073709551615 93933729251328 93933730337305 140722403605328 0 0 0 65536 3686404 1266761467 1 0 0 17 5 0 0 0 0 0 93933730727984 93933730777336 93934191702016 140722403612802 140722403612819 140722403612819 140722403614698 0",
+          "ppid": 4182,
+          "comm": "bash",
+          "exe": "/usr/bin/bash",
+          "cmdline": [
+            "/usr/bin/bash",
+            "-l"
+          ]
+        },
+        {
+          "pid": 3060624,
+          "depth": 1,
+          "stat": "3060624 (sh) S 3059106 3060624 3059106 34893 3060624 4194560 234 116 0 0 0 0 0 0 20 0 1 0 5656562 237813760 964 18446744073709551615 93893314240512 93893315326489 140732445843968 0 0 0 65536 4 65538 1 0 0 17 4 0 0 0 0 0 93893315717168 93893315766520 93893811412992 140732445850924 140732445851043 140732445851043 140732445855728 0",
+          "ppid": 3059106,
+          "comm": "sh",
+          "exe": "/usr/bin/bash",
+          "cmdline": [
+            "/bin/sh",
+            "/var/home/sh4i_yurei/.openrig/run/tmux-staging/openrig-tmux-send-3944-aa564aa8-ab11-4806-a741-2f46c716fcc2.txt"
+          ]
+        },
+        {
+          "pid": 3060631,
+          "depth": 2,
+          "stat": "3060631 (codex) S 3060624 3060624 3059106 34893 3060624 4194560 1186441 13261040 2 67 9601 6154 40462 19736 20 0 35 0 5656562 3565531136 83504 18446744073709551615 140066291884032 140066515702486 140728200286128 0 0 0 0 4096 134284352 0 0 0 17 2 0 0 0 0 0 140066565339064 140066570964080 93825200975872 140728200288976 140728200289739 140728200289739 140728200294354 0",
+          "ppid": 3060624,
+          "comm": "codex",
+          "exe": "/var/home/sh4i_yurei/.codex/packages/standalone/releases/0.158.0-x86_64-unknown-linux-musl/bin/codex",
+          "cmdline": [
+            "/var/home/sh4i_yurei/.local/bin/codex",
+            "--no-daemon",
+            "-a",
+            "never",
+            "-c",
+            "default_permissions=\"openrig-seat\"",
+            "-c",
+            "-c",
+            "check_for_update_on_startup=false",
+            "-c",
+            "allow_login_shell=false",
+            "-C",
+            "/var/home/sh4i_yurei/Documents/workflow-engine"
+          ]
+        },
+        {
+          "pid": 3070227,
+          "depth": 3,
+          "stat": "3070227 (codex-code-mode) S 3060631 3070227 3059106 34893 3060624 4194304 97539 0 1 0 69 72 0 0 20 0 13 0 5659459 1483726573568 5791 18446744073709551615 140244463923200 140244509463672 140725327910048 0 0 0 0 4096 1088 0 0 0 17 6 0 0 0 0 0 140244532432976 140244534524400 93826049187840 140725327916141 140725327916257 140725327916257 140725327921028 0",
+          "ppid": 3060631,
+          "comm": "codex-code-mode",
+          "exe": "/var/home/sh4i_yurei/.codex/packages/standalone/releases/0.158.0-x86_64-unknown-linux-musl/bin/codex-code-mode-host",
+          "cmdline": [
+            "/var/home/sh4i_yurei/.codex/packages/standalone/releases/0.158.0-x86_64-unknown-linux-musl/bin/codex-code-mode-host"
+          ]
+        }
+      ]
+    }
+  },
+  "note": "Owner tree trimmed to depth 0-1: deeper processes were this recorder and its own shell, run from the owner seat's tool call."
+}
