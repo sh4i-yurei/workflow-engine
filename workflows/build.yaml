@@ -79,5 +79,8 @@ workflow:
         evidence_ref: PROOF.md
       next_hop:
         mode: forbid
+  # Each hop is one step handing to the next. A clean slice takes three (build, review, publish,
+  # merge). A failed review adds two and red CI adds three, so eight stopped ordinary slices after
+  # one or two fix rounds. Twenty leaves room for five fix rounds and still ends a runaway loop.
   loop_guards:
-    max_hops: 8
+    max_hops: 20
