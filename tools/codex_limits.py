@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -295,7 +296,26 @@ def run_pass(entries, managed, until, rate, error, now):
                 rig("send", "--verify", owner, message)
 
 
+def _inside_dev():
+    try:
+        return 'name="dev"' in Path("/run/.containerenv").read_text()
+    except OSError:
+        return False
+
+
 def main(argv=None, now=None):
+    if not _inside_dev():
+        command = [
+            "distrobox",
+            "enter",
+            "dev",
+            "--",
+            "env",
+            f"PATH={os.environ['PATH']}",
+            os.path.realpath(__file__),
+            *(argv if argv is not None else sys.argv[1:]),
+        ]
+        return subprocess.run(command, check=False).returncode
     parser = argparse.ArgumentParser(prog="codex-limits")
     parser.add_argument("action", choices=("pass", "status"))
     parser.add_argument("--codex-home", type=Path, default=Path.home() / ".codex")

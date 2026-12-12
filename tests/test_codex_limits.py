@@ -19,6 +19,116 @@ SEAT = "p-builder@r"
 ROW = "qitem-test"
 
 
+@pytest.fixture(autouse=True)
+def inside_dev_marker(monkeypatch):
+    original = Path.read_text
+
+    def read_text(path, *args, **kwargs):
+        if path == Path("/run/.containerenv"):
+            return 'name="dev"\n'
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+
+
+@pytest.fixture
+def host_restart(monkeypatch):
+    calls = []
+    inside_calls = []
+    monkeypatch.setattr(codex_limits, "_inside_dev", lambda: False, raising=False)
+    monkeypatch.setenv("PATH", "/p")
+    monkeypatch.setattr(
+        codex_limits.subprocess,
+        "run",
+        lambda command, **kwargs: (
+            calls.append((command, kwargs)) or SimpleNamespace(returncode=0)
+        ),
+    )
+    monkeypatch.setattr(
+        codex_limits,
+        "latest_records",
+        lambda home: inside_calls.append("usage") or (None, None),
+    )
+    monkeypatch.setattr(
+        codex_limits,
+        "declared_codex",
+        lambda rigs: inside_calls.append("declared") or set(),
+    )
+    monkeypatch.setattr(
+        codex_limits, "seats", lambda: inside_calls.append("seats") or []
+    )
+    monkeypatch.setattr(
+        codex_limits, "run_pass", lambda *args: inside_calls.append("pass")
+    )
+    return calls, inside_calls
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_host_pass_restarts_before_usage_read(
+    host_restart, monkeypatch, exit_code, capsys
+):
+    calls, inside_calls = host_restart
+    monkeypatch.setattr(
+        codex_limits.subprocess,
+        "run",
+        lambda command, **kwargs: (
+            calls.append((command, kwargs)) or SimpleNamespace(returncode=exit_code)
+        ),
+    )
+    result = codex_limits.main(["pass"])
+    assert calls == [
+        (
+            [
+                "distrobox",
+                "enter",
+                "dev",
+                "--",
+                "env",
+                "PATH=/p",
+                os.path.realpath(codex_limits.__file__),
+                "pass",
+            ],
+            {"check": False},
+        )
+    ]
+    assert result == exit_code
+    assert inside_calls == []
+    assert capsys.readouterr() == ("", "")
+
+
+def test_host_restart_preserves_explicit_arguments(host_restart):
+    calls, _ = host_restart
+    codex_limits.main(["status", "--codex-home", "/x"])
+    assert calls
+    assert calls[0][0][-3:] == ["status", "--codex-home", "/x"]
+
+
+def test_host_restart_uses_process_arguments_when_omitted(host_restart, monkeypatch):
+    import sys
+
+    calls, _ = host_restart
+    monkeypatch.setattr(sys, "argv", ["codex-limits", "pass"])
+    codex_limits.main()
+    assert calls
+    assert calls[0][0][-1] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected"),
+    [('name="dev"\n', True), ('name="other"\n', False), (OSError("unreadable"), False)],
+)
+def test_inside_dev_checks_container_marker(monkeypatch, marker, expected):
+    def read_text(path, *args, **kwargs):
+        assert path == Path("/run/.containerenv")
+        if isinstance(marker, OSError):
+            raise marker
+        return marker
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert hasattr(codex_limits, "_inside_dev")
+    assert codex_limits._inside_dev() is expected
+
+
 def record(when, kind, *, primary=None, secondary=None, limit_id="codex"):
     payload = {"type": kind}
     if kind == "token_count":
