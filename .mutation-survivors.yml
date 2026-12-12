@@ -276,15 +276,15 @@
   reason: >-
     _processes validates process_info before this second lookup. Changing the
     second lookup's error label cannot change any reachable result.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_243
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_521
   reason: >-
     _processes validates process_info before this second lookup. A missing or
     invalid process_info raises there with the original source label.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_251
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_529
   reason: >-
     _processes validates process_info before this second lookup. Changing the
     second lookup's error label cannot change any reachable result.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_252
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_530
   reason: >-
     _processes validates process_info before this second lookup. Changing the
     second lookup's error label cannot change any reachable result.
@@ -292,38 +292,106 @@
   reason: >-
     The replacement leaves retries as None only when it was None. plan then
     converts None to an empty retry table, the same state as the original.
-- mutant: tools.rig_tiles.x_reconcile__mutmut_27
-  reason: >-
-    The filter first calls _label with source pane on this object. A malformed
-    label raises there; a valid label never uses this later source argument.
 - mutant: tools.rig_tiles.x_reconcile__mutmut_30
   reason: >-
     The filter first calls _label with source pane on this object. A malformed
     label raises there; a valid label never uses this later source argument.
-- mutant: tools.rig_tiles.x_reconcile__mutmut_31
+- mutant: tools.rig_tiles.x_reconcile__mutmut_33
   reason: >-
     The filter first calls _label with source pane on this object. A malformed
     label raises there; a valid label never uses this later source argument.
-- mutant: tools.rig_tiles.x_reconcile__mutmut_42
+- mutant: tools.rig_tiles.x_reconcile__mutmut_34
   reason: >-
-    Extra references for non-seat panes are never read. Planned splits refer
-    only to the first missing seat pane created earlier in the same pass.
-- mutant: tools.rig_tiles.x_reconcile__mutmut_130
+    The filter first calls _label with source pane on this object. A malformed
+    label raises there; a valid label never uses this later source argument.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_45
+  reason: >-
+    References taken from the snapshot are never read. A planned split's beside
+    seat is always the first missing seat of its tab, and the create_tab planned
+    before it in the same pass stores that seat's new pane as its reference.
+- mutant: tools.rig_tiles.x_reconcile__mutmut_211
   reason: >-
     A planned split has tab_label and no tab_id, so looking up None still
     falls back to the same created tab id.
-- mutant: tools.rig_tiles.x_reconcile__mutmut_131
+- mutant: tools.rig_tiles.x_reconcile__mutmut_212
   reason: >-
     A planned split has tab_label and no tab_id, so looking up XXtab_idXX still
     falls back to the same created tab id.
-- mutant: tools.rig_tiles.x_reconcile__mutmut_132
+- mutant: tools.rig_tiles.x_reconcile__mutmut_213
   reason: >-
     A planned split has tab_label and no tab_id, so looking up TAB_ID still
     falls back to the same created tab id.
-- mutant: tools.rig_tiles.x_reconcile__mutmut_150
+- mutant: tools.rig_tiles.x_reconcile__mutmut_231
   reason: >-
     A later split always uses the first missing seat as its beside target.
     No later action reads the reference saved for this split pane.
+- mutant: tools.rig_tiles.x__plan__mutmut_1
+  reason: >-
+    plan and reconcile always pass now to _plan, so its default value is never
+    used.
+- mutant: tools.rig_tiles.x__plan__mutmut_78
+  reason: >-
+    Every rig's first row was already read with source rig ps when rig_names
+    was built, so a missing or invalid rigName raises there with the original
+    label; this second read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_89
+  reason: >-
+    Every rig's first row was already read with source rig ps when rig_names
+    was built, so a missing or invalid rigName raises there with the original
+    label; this second read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_90
+  reason: >-
+    Every rig's first row was already read with source rig ps when rig_names
+    was built, so a missing or invalid rigName raises there with the original
+    label; this second read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_130
+  reason: >-
+    Every workspace label was already read with source workspace when the
+    workspaces were slugged, so a malformed label raises there; this second read
+    of the matched workspace never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_134
+  reason: >-
+    Every workspace label was already read with source workspace when the
+    workspaces were slugged, so a malformed label raises there; this second read
+    of the matched workspace never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_135
+  reason: >-
+    Every workspace label was already read with source workspace when the
+    workspaces were slugged, so a malformed label raises there; this second read
+    of the matched workspace never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_340
+  reason: >-
+    Only panes in searched workspaces outside Jobs tabs get a seat, so a tab in an
+    unsearched workspace or a Jobs tab holds no seat tile and is skipped by the
+    next check either way.
+- mutant: tools.rig_tiles.x__plan__mutmut_393
+  reason: >-
+    This tab is in a searched workspace, and its label was already read with
+    source tab at the top of the same loop, so this second read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_396
+  reason: >-
+    This tab is in a searched workspace, and its label was already read with
+    source tab at the top of the same loop, so this second read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_397
+  reason: >-
+    This tab is in a searched workspace, and its label was already read with
+    source tab at the top of the same loop, so this second read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_465
+  reason: >-
+    A pod's home workspace is always searched, so every tab in it already had
+    its label read with source tab in the move loop; this read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_468
+  reason: >-
+    A pod's home workspace is always searched, so every tab in it already had
+    its label read with source tab in the move loop; this read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_469
+  reason: >-
+    A pod's home workspace is always searched, so every tab in it already had
+    its label read with source tab in the move loop; this read never raises.
+- mutant: tools.rig_tiles.x__move_tab__mutmut_8
+  reason: >-
+    previous is only tested for truth before the first move, and None and an
+    empty string are both false, so the first pane takes the same branch.
 - mutant: tools.rig_tiles.xǁCLIAdapterǁ_call__mutmut_36
   reason: >-
     A non-JSON herdr error yields either None or an empty string. Neither is a
@@ -340,17 +408,17 @@
   reason: >-
     Python resolves UTF-8 and utf-8 to the same codec, so both decode every
     event line identically.
-- mutant: tools.rig_tiles.x__herdr_events__mutmut_75
+- mutant: tools.rig_tiles.x__herdr_events__mutmut_77
   reason: >-
     sys.stderr is line-buffered since Python 3.9, even when redirected to a file
     or pipe. The refusal line ends in a newline, so it is flushed at once whether
     flush is True or None.
-- mutant: tools.rig_tiles.x__herdr_events__mutmut_78
+- mutant: tools.rig_tiles.x__herdr_events__mutmut_80
   reason: >-
     sys.stderr is line-buffered since Python 3.9, even when redirected to a file
     or pipe. The refusal line ends in a newline, so it is flushed at once without
     flush=True.
-- mutant: tools.rig_tiles.x__herdr_events__mutmut_81
+- mutant: tools.rig_tiles.x__herdr_events__mutmut_83
   reason: >-
     sys.stderr is line-buffered since Python 3.9, even when redirected to a file
     or pipe. The refusal line ends in a newline, so it is flushed at once whether

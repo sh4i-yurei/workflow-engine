@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import urllib.error
 import urllib.request
 
@@ -170,18 +171,78 @@ def _retry(retries, pane_id, now, reset):
     return True, False
 
 
-def plan(desired, actual, retries=None, now=0, launched=()):
+def _workspace_map():
+    """Read the declared pod workspaces: {rig name: {pod namespace: label}}."""
+    path = os.environ.get("RIG_TILES_WORKSPACES") or str(
+        Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        / "rig-tiles"
+        / "workspaces.toml"
+    )
+    try:
+        with open(path, "rb") as stream:
+            declared = tomllib.load(stream)
+    except FileNotFoundError:
+        return {}
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        raise ValueError(f"rig-tiles: {path}: invalid TOML: {error}") from error
+    slugs = {}
+    for rig_name, pods in declared.items():
+        if not isinstance(pods, dict):
+            raise ValueError(f"rig-tiles: {path}: {rig_name} is not a table")
+        for pod, label in pods.items():
+            if not isinstance(label, str) or not label:
+                raise ValueError(
+                    f"rig-tiles: {path}: {rig_name}.{pod} is not a non-empty string"
+                )
+            labels, rigs = slugs.setdefault(_slug(label), (set(), set()))
+            labels.add(label)
+            rigs.add(rig_name)
+    for slug, (labels, rigs) in slugs.items():
+        if len(labels) > 1:
+            names = ", ".join(sorted(labels))
+            raise ValueError(f"rig-tiles: {path}: labels {names} share a slug")
+        if len(rigs) > 1:
+            raise ValueError(
+                f"rig-tiles: {path}: {labels.pop()} is declared under two rigs"
+            )
+        if slug in declared:
+            raise ValueError(
+                f"rig-tiles: {path}: {labels.pop()} names a rig key, {slug}"
+            )
+    return declared
+
+
+def plan(desired, actual, retries=None, now=0, launched=(), pod_workspaces=None):
     """Return actions and anomalies without changing the actual snapshot."""
+    result, _quiet = _plan(desired, actual, retries, now, launched, pod_workspaces)
+    return result
+
+
+def _plan(desired, actual, retries=None, now=0, launched=(), pod_workspaces=None):
+    """Plan one pass; also return the seats that get no report this pass."""
     retries = retries if retries is not None else {}
+    pod_workspaces = pod_workspaces or {}
     workspaces = _field(actual, "workspaces", "herdr", list)
     tabs = _field(actual, "tabs", "herdr", list)
     panes = _field(actual, "panes", "herdr", list)
-    issues, actions = [], []
+    issues, actions, quiet = [], [], set()
+    rig_names = {
+        _field(spec["rows"][0], "rigName", "rig ps")
+        for specs in desired.values()
+        for spec in specs
+    }
+    # How many rigs declare each logical id: a label outside a rig's own
+    # workspaces only names a seat when exactly one rig has it.
+    owners = defaultdict(int)
+    for specs in desired.values():
+        for logical in {row["logicalId"] for spec in specs for row in spec["rows"]}:
+            owners[logical] += 1
     for rid, specs in desired.items():
         if not specs:
             continue
         rig_name = _field(specs[0]["rows"][0], "rigName", "rig ps")
-        matches = [w for w in workspaces if _slug(_label(w, "workspace")) == rig_name]
+        slugged = [(w, _slug(_label(w, "workspace"))) for w in workspaces]
+        matches = [w for w, slug in slugged if slug == rig_name]
         if len(matches) != 1:
             issues.append(
                 {
@@ -191,21 +252,66 @@ def plan(desired, actual, retries=None, now=0, launched=()):
             )
             continue
         wid = _field(matches[0], "workspace_id", "workspace")
-        ws_tabs = [t for t in tabs if _field(t, "workspace_id", "tab") == wid]
-        ws_panes = [p for p in panes if _field(p, "workspace_id", "pane") == wid]
+        rig_home = (_label(matches[0], "workspace"), wid)
+        declared = pod_workspaces.get(rig_name, {})
+        homes, own = {}, {wid}
+        for spec in specs:
+            pod = spec["pod"]
+            if pod in homes:
+                continue
+            label = declared.get(pod)
+            if label is None:
+                homes[pod] = rig_home
+                continue
+            if _slug(label) in rig_names:
+                issues.append({"pod": pod, "reason": "workspace label names a rig"})
+                homes[pod] = rig_home
+                continue
+            found = [
+                _field(w, "workspace_id", "workspace")
+                for w, slug in slugged
+                if slug == _slug(label)
+            ]
+            own.update(found)
+            if len(found) > 1:
+                issues.append({"pod": pod, "reason": "two workspaces match"})
+                homes[pod] = None
+            else:
+                homes[pod] = (label, found[0] if found else None)
+        searched = {
+            _field(w, "workspace_id", "workspace")
+            for w, slug in slugged
+            if slug not in rig_names or slug == rig_name
+        } | own
+        by_tab = {t["tab_id"]: t for t in tabs}
         rows = {row["logicalId"]: row for spec in specs for row in spec["rows"]}
+        pod_of = {
+            row["logicalId"]: spec["pod"] for spec in specs for row in spec["rows"]
+        }
         identified = defaultdict(list)
-        for pane in ws_panes:
+        tile_of = {}
+        for pane in panes:
+            workspace = _field(pane, "workspace_id", "pane")
+            if workspace not in searched:
+                continue
             label = _label(pane, "pane")
-            tab = next((t for t in ws_tabs if t["tab_id"] == pane["tab_id"]), None)
-            if tab is None or JOBS.fullmatch(_label(tab, "tab")):
+            tab = by_tab.get(pane["tab_id"])
+            if (
+                tab is None
+                or _field(tab, "workspace_id", "tab") != workspace
+                or JOBS.fullmatch(_label(tab, "tab"))
+            ):
                 continue
             if JOB_PANE.fullmatch(label):
-                issues.append({"pane": pane["pane_id"], "reason": "orphaned job pane"})
+                if workspace in own:
+                    issues.append(
+                        {"pane": pane["pane_id"], "reason": "orphaned job pane"}
+                    )
                 continue
+            named = label in rows and (workspace in own or owners[label] == 1)
             logical = (
                 label
-                if label in rows
+                if named
                 else next(
                     (
                         key
@@ -217,6 +323,7 @@ def plan(desired, actual, retries=None, now=0, launched=()):
             )
             if logical:
                 identified[logical].append(pane)
+                tile_of[pane["pane_id"]] = logical
         duplicate = set()
         for logical, found in identified.items():
             if len(found) > 1:
@@ -228,9 +335,49 @@ def plan(desired, actual, retries=None, now=0, launched=()):
                         "panes": [p["pane_id"] for p in found],
                     }
                 )
+        running_pods = {spec["pod"] for spec in specs if spec["running"]}
+        held = set()
+        for tab in tabs:
+            workspace = _field(tab, "workspace_id", "tab")
+            if workspace not in searched or JOBS.fullmatch(_label(tab, "tab")):
+                continue
+            tab_panes = [p for p in panes if p["tab_id"] == tab["tab_id"]]
+            seats = [tile_of.get(p["pane_id"]) for p in tab_panes]
+            tiles = [s for s in seats if s and s not in duplicate]
+            if not any(
+                pod_of[s] in running_pods
+                and homes[pod_of[s]] is not None
+                and homes[pod_of[s]][1] != workspace
+                for s in tiles
+            ):
+                continue
+            pods = {pod_of[s] for s in seats if s}
+            held |= pods
+            if len(tiles) == len(seats) and len({homes[p] for p in pods}) == 1:
+                home_label, home_id = homes[pod_of[tiles[0]]]
+                actions.append(
+                    {
+                        "kind": "move_tab",
+                        "tab_id": tab["tab_id"],
+                        "label": _label(tab, "tab"),
+                        "panes": [p["pane_id"] for p in tab_panes],
+                        "seats": seats,
+                        "workspace_label": home_label,
+                        "workspace_id": home_id,
+                    }
+                )
+            else:
+                issues.append({"tab": tab["tab_id"], "reason": "mixed tab"})
+        skipped = held | {pod for pod, home in homes.items() if home is None}
+        quiet.update(s for s, pod in pod_of.items() if pod in skipped)
         for spec in specs:
             if spec["label_fallback"]:
                 issues.append({"pod": spec["pod"], "reason": "pod label fallback"})
+            if spec["pod"] in skipped:
+                continue
+            home_id = homes[spec["pod"]][1]
+            ws_tabs = [t for t in tabs if t["workspace_id"] == home_id]
+            ws_panes = [p for p in panes if p["workspace_id"] == home_id]
             if not spec["running"]:
                 for logical in spec["seats"]:
                     if logical in identified:
@@ -257,14 +404,15 @@ def plan(desired, actual, retries=None, now=0, launched=()):
                     logical for logical in spec["seats"] if logical not in identified
                 ]
                 if missing:
-                    actions.append(
-                        {
-                            "kind": "create_tab",
-                            "workspace_id": wid,
-                            "label": spec["label"],
-                            "seat": missing[0],
-                        }
-                    )
+                    create = {
+                        "kind": "create_tab",
+                        "workspace_id": home_id,
+                        "label": spec["label"],
+                        "seat": missing[0],
+                    }
+                    if home_id is None:
+                        create["workspace_label"] = homes[spec["pod"]][0]
+                    actions.append(create)
                     for logical in missing[1:]:
                         actions.append(
                             {
@@ -320,7 +468,7 @@ def plan(desired, actual, retries=None, now=0, launched=()):
                             }
                         )
         for logical, found in identified.items():
-            if logical in duplicate or not _running(rows[logical]):
+            if logical in duplicate or logical in quiet or not _running(rows[logical]):
                 continue
             pane = found[0]
             if _agent_differs(rows[logical], pane):
@@ -339,7 +487,7 @@ def plan(desired, actual, retries=None, now=0, launched=()):
                         "argv": argv,
                     }
                 )
-    return {"actions": actions, "issues": issues}
+    return {"actions": actions, "issues": issues}, quiet
 
 
 @contextmanager
@@ -371,8 +519,9 @@ def _read(adapter):
 def reconcile(adapter, retries=None, now=0, launched=()):
     retries = retries if retries is not None else {}
     with _pass_lock():
+        pod_workspaces = _workspace_map()
         desired, actual = _read(adapter)
-        result = plan(desired, actual, retries, now, launched)
+        result, quiet = _plan(desired, actual, retries, now, launched, pod_workspaces)
         rows = {
             r["logicalId"]: r
             for specs in desired.values()
@@ -385,10 +534,38 @@ def reconcile(adapter, retries=None, now=0, launched=()):
             if _label(p, "pane") in rows
         }
         tabs = {_label(t, "tab"): t["tab_id"] for t in actual["tabs"]}
+        # Workspaces this pass created, by label, so a later tab reuses them.
+        created = {}
         for action in result["actions"]:
             kind = action["kind"]
-            if kind == "create_tab":
-                reply = adapter.apply(action)
+            if kind == "move_tab":
+                _move_tab(adapter, action, created)
+            elif kind == "create_tab":
+                if action["workspace_id"] is not None:
+                    reply = adapter.apply(action)
+                elif action["workspace_label"] in created:
+                    reply = adapter.apply(
+                        {
+                            "kind": "create_tab",
+                            "workspace_id": created[action["workspace_label"]],
+                            "label": action["label"],
+                            "seat": action["seat"],
+                        }
+                    )
+                else:
+                    reply = adapter.apply(
+                        {"kind": "create_workspace", "label": action["workspace_label"]}
+                    )
+                    created[action["workspace_label"]] = _field(
+                        reply, "workspace_id", "create_workspace"
+                    )
+                    adapter.apply(
+                        {
+                            "kind": "rename_tab",
+                            "tab_id": _field(reply, "tab_id", "create_workspace"),
+                            "label": action["label"],
+                        }
+                    )
                 pane_id = _field(reply, "pane_id", "create_tab")
                 tabs[action["label"]] = _field(reply, "tab_id", "create_tab")
                 logical = action["seat"]
@@ -433,7 +610,7 @@ def reconcile(adapter, retries=None, now=0, launched=()):
         reported = {a["pane_id"] for a in result["actions"] if a["kind"] == "report"}
         for pane in fresh["panes"]:
             logical = pane.get("label")
-            if logical not in rows or pane["pane_id"] in reported:
+            if logical not in rows or logical in quiet or pane["pane_id"] in reported:
                 continue
             argv, agent = _command(rows[logical])
             if (
@@ -453,9 +630,42 @@ def reconcile(adapter, retries=None, now=0, launched=()):
         return result
 
 
+def _move_tab(adapter, action, created):
+    """Move a tab's panes in order; herdr gives each moved pane a new id."""
+    target = action["workspace_id"] or created.get(action["workspace_label"])
+    previous = None
+    for pane_id in action["panes"]:
+        if previous:
+            move = {
+                "kind": "move_pane",
+                "pane_id": pane_id,
+                "tab_id": previous["tab_id"],
+                "beside": previous["pane_id"],
+            }
+        elif target:
+            move = {
+                "kind": "move_pane",
+                "pane_id": pane_id,
+                "workspace_id": target,
+                "label": action["label"],
+            }
+        else:
+            move = {
+                "kind": "move_pane",
+                "pane_id": pane_id,
+                "new_workspace": action["workspace_label"],
+                "label": action["label"],
+            }
+        previous = adapter.apply(move)
+        if not target:
+            target = _field(previous, "workspace_id", "move_pane")
+            created[action["workspace_label"]] = target
+
+
 def status(adapter):
+    pod_workspaces = _workspace_map()
     desired, actual = _read(adapter)
-    return plan(desired, actual)["issues"]
+    return plan(desired, actual, pod_workspaces=pod_workspaces)["issues"]
 
 
 def _processes(reply):
@@ -649,7 +859,63 @@ class CLIAdapter:
                 _field(reply, "result", "pane split", dict), "pane", "pane split", dict
             )
             return {"pane_id": _field(pane, "pane_id", "pane split")}
-        if kind == "rename_pane":
+        if kind == "create_workspace":
+            reply = self._herdr(
+                "workspace",
+                "create",
+                "--label",
+                action["label"],
+                "--cwd",
+                os.getcwd(),
+                "--no-focus",
+            )
+            result = _field(reply, "result", "workspace create", dict)
+            workspace = _field(result, "workspace", "workspace create", dict)
+            tab = _field(result, "tab", "workspace create", dict)
+            root = _field(result, "root_pane", "workspace create", dict)
+            return {
+                "workspace_id": _field(workspace, "workspace_id", "workspace create"),
+                "tab_id": _field(tab, "tab_id", "workspace create"),
+                "pane_id": _field(root, "pane_id", "workspace create"),
+            }
+        if kind == "move_pane":
+            if "tab_id" in action:
+                where = [
+                    "--tab",
+                    action["tab_id"],
+                    "--target-pane",
+                    action["beside"],
+                    "--split",
+                    "right",
+                ]
+            elif "workspace_id" in action:
+                where = [
+                    "--workspace",
+                    action["workspace_id"],
+                    "--new-tab",
+                    "--label",
+                    action["label"],
+                ]
+            else:
+                where = [
+                    "--new-workspace",
+                    "--label",
+                    action["new_workspace"],
+                    "--tab-label",
+                    action["label"],
+                ]
+            reply = self._herdr("pane", "move", action["pane_id"], *where, "--no-focus")
+            result = _field(reply, "result", "pane move", dict)
+            moved = _field(result, "move_result", "pane move", dict)
+            pane = _field(moved, "pane", "pane move", dict)
+            return {
+                "pane_id": _field(pane, "pane_id", "pane move"),
+                "tab_id": _field(pane, "tab_id", "pane move"),
+                "workspace_id": _field(pane, "workspace_id", "pane move"),
+            }
+        if kind == "rename_tab":
+            self._call("herdr", "tab", "rename", action["tab_id"], action["label"])
+        elif kind == "rename_pane":
             self._call("herdr", "pane", "rename", action["pane_id"], action["label"])
         elif kind == "run":
             process_reply = self._herdr(
@@ -806,7 +1072,12 @@ def _herdr_events(wakeups, adapter):
                 # herdr subscribes by dotted names but emits underscore events.
                 subscriptions = [
                     {"type": name}
-                    for name in ("pane.exited", "pane.closed", "pane.agent_detected")
+                    for name in (
+                        "pane.exited",
+                        "pane.closed",
+                        "pane.agent_detected",
+                        "pane.moved",
+                    )
                 ]
                 request = {
                     "id": "rig-tiles",
@@ -844,6 +1115,7 @@ def _herdr_events(wakeups, adapter):
                         "pane_exited",
                         "pane_closed",
                         "pane_agent_detected",
+                        "pane_moved",
                     }:
                         wakeups.put(("herdr", ()))
         except OSError:

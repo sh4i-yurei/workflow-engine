@@ -82,12 +82,14 @@ install -D -m 0644 autostart/rigs-up.desktop ~/.config/autostart/rigs-up.desktop
 It never types into a pane unless an idle shell has its foreground.
 It renews an agent's session report each time a new agent process starts in the tile, and
 it reports a tile that is running a different agent from the one its seat expects.
-It leaves Jobs tabs and their panes to job-pane. After this change is merged, install
-the copies from the merged checkout on the host:
+It leaves Jobs tabs and their panes to job-pane. A pod's own herdr workspace is declared
+in `rigs/herdr-workspaces.toml`, and rig-tiles moves that pod's tiles there. After this
+change is merged, install the copies from the merged checkout on the host:
 
 ```bash
 install -D -m 0755 tools/rig_tiles.py ~/.local/bin/rig-tiles
 install -D -m 0644 systemd/rig-tiles.service ~/.config/systemd/user/rig-tiles.service
+install -D -m 0644 rigs/herdr-workspaces.toml ~/.config/rig-tiles/workspaces.toml
 systemctl --user daemon-reload
 systemctl --user enable --now rig-tiles.service
 ```
