@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Follow the shared Codex usage limit for declared-Codex OpenRig seats."""
+"""Follow the shared Codex usage limit for OpenRig seats."""
 
 import argparse
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
+import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -177,12 +179,83 @@ def seats():
         raise RuntimeError("could not read rig seat list") from exc
 
 
-def candidates(entries, managed, limited):
-    for entry in entries:
+def switch_history():
+    result = rig("config", "get", "db.path")
+    if result.returncode or not result.stdout.strip():
+        print(
+            f"switch history unavailable: {(result.stderr or result.stdout).strip() or 'database path missing'}",
+            file=sys.stderr,
+        )
+        return []
+    path = result.stdout.strip()
+    try:
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            return connection.execute(
+                "SELECT canonical_session, from_runtime, to_runtime, phase, created_at "
+                "FROM seat_runtime_switches"
+            ).fetchall()
+        finally:
+            connection.close()
+    except (OSError, sqlite3.Error) as exc:
+        print(f"switch history unavailable: {exc}", file=sys.stderr)
+        return []
+
+
+def history_state(rows):
+    by_seat = {}
+    for session, source, target, phase, created in rows:
+        when = parse_time(created)
+        if when is not None:
+            by_seat.setdefault(session, []).append((when, source, target, phase))
+    return {
+        seat: sorted(items, key=lambda item: item[0]) for seat, items in by_seat.items()
+    }
+
+
+def return_sessions(history):
+    return {
+        seat
+        for seat, items in history.items()
         if (
-            not isinstance(entry, dict)
-            or (entry.get("rigName"), entry.get("logicalId")) not in managed
-        ):
+            finished := next(
+                (item for item in reversed(items) if item[3] == "finished"), None
+            )
+        )
+        and finished[1:3] == ("codex", "claude-code")
+    }
+
+
+def backoff_until(history, seat, target, now):
+    items = history.get(seat, ())
+    latest_finished = next(
+        (item[0] for item in reversed(items) if item[3] == "finished"), None
+    )
+    failures = [
+        item[0]
+        for item in items
+        if item[3] == "abandoned"
+        and item[2] == target
+        and (latest_finished is None or item[0] > latest_finished)
+    ]
+    if not failures:
+        return None
+    minutes = min(5 * 2 ** min(len(failures) - 1, 7), 360)
+    until = failures[-1] + timedelta(minutes=minutes)
+    return until if now < until else None
+
+
+def nudge_hidden(home):
+    try:
+        config = tomllib.loads((home / "config.toml").read_text(encoding="utf-8"))
+        return config.get("notice", {}).get("hide_rate_limit_model_nudge") is True
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError, AttributeError):
+        return False
+
+
+def candidates(entries, managed, limited, returning=(), rigs=()):
+    for entry in entries:
+        if not isinstance(entry, dict) or (rigs and entry.get("rigName") not in rigs):
             continue
         if (
             entry.get("sessionStatus") != "running"
@@ -196,6 +269,10 @@ def candidates(entries, managed, limited):
             entry.get("runtime") == "claude-code"
             and entry.get("activity") == "idle"
             and entry.get("assignedWorkCount") == 0
+            and (
+                (entry.get("rigName"), entry.get("logicalId")) in managed
+                or entry.get("canonicalSessionName") in returning
+            )
         ):
             yield entry, "codex"
 
@@ -249,7 +326,8 @@ def failure_already_noted(row, target):
         return False
 
 
-def run_pass(entries, managed, until, rate, error, now):
+def run_pass(entries, managed, until, rate, error, now, history=None, rigs=()):
+    history = history or {}
     limited = until is not None and until > now
     rows = claimed_rows()
     owners = {
@@ -257,8 +335,14 @@ def run_pass(entries, managed, until, rate, error, now):
         for item in entries
         if isinstance(item, dict)
     }
-    for entry, target in candidates(entries, managed, limited):
+    for entry, target in candidates(
+        entries, managed, limited, return_sessions(history), rigs
+    ):
         seat = entry["canonicalSessionName"]
+        waiting = backoff_until(history, seat, target, now)
+        if waiting:
+            print(f"backing off {seat} to {target} until {utc(waiting)}")
+            continue
         row = rows.get(seat)
         basis = basis_for(target, until, rate, error)
         result = rig(
@@ -319,6 +403,7 @@ def main(argv=None, now=None):
     parser = argparse.ArgumentParser(prog="codex-limits")
     parser.add_argument("action", choices=("pass", "status"))
     parser.add_argument("--codex-home", type=Path, default=Path.home() / ".codex")
+    parser.add_argument("--rig", action="append", default=[])
     parser.add_argument(
         "--rigs-dir", type=Path, default=Path.home() / "Documents/workflow-engine/rigs"
     )
@@ -333,12 +418,29 @@ def main(argv=None, now=None):
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    history = history_state(switch_history())
+    hidden = nudge_hidden(args.codex_home)
     if args.action == "status":
         print(f"limited until {utc(until)}" if limited else "not limited")
-        for entry, target in candidates(entries, managed, limited):
-            print(f"would move {entry['canonicalSessionName']} to {target}")
+        for entry, target in candidates(
+            entries, managed, limited, return_sessions(history), args.rig
+        ):
+            seat = entry["canonicalSessionName"]
+            waiting = backoff_until(history, seat, target, now)
+            print(
+                f"backing off {seat} to {target} until {utc(waiting)}"
+                if waiting
+                else f"would move {seat} to {target}"
+            )
+        print("model nudge hidden" if hidden else "model nudge shown")
         return 0
-    run_pass(entries, managed, until, rate, error, now)
+    if not hidden:
+        print(
+            "warning: Codex may stop seats at its switch-model menu; "
+            "set [notice] hide_rate_limit_model_nudge = true",
+            file=sys.stderr,
+        )
+    run_pass(entries, managed, until, rate, error, now, history, args.rig)
     return 0
 
 
