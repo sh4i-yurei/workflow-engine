@@ -173,6 +173,7 @@ pods:
             "~/Documents/claude-config/.git": write
             "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/codex-config/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/tooling/seats/workflow-upkeep-builder": write
             "~/.openrig/shared-docs/rigs/tooling/state/workflow": write
