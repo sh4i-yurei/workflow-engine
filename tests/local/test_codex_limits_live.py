@@ -99,7 +99,17 @@ def test_l1_limited_seat_moves_to_claude_and_notes_row(tmp_path):
     )
     home = rollout(tmp_path, 100, datetime.now(timezone.utc) + timedelta(minutes=10))
     assert (
-        codex_limits.main(["pass", "--codex-home", str(home), "--rigs-dir", rigs_dir])
+        codex_limits.main(
+            [
+                "pass",
+                "--codex-home",
+                str(home),
+                "--rigs-dir",
+                rigs_dir,
+                "--rig",
+                seat["rigName"],
+            ]
+        )
         == 0
     )
     wait_runtime(seat["canonicalSessionName"], "claude-code")
@@ -119,7 +129,17 @@ def test_l2_clear_usage_moves_idle_seat_back_to_codex(tmp_path):
     assert seat["activity"] == "idle" and seat["assignedWorkCount"] == 0
     home = rollout(tmp_path, 0, datetime.now(timezone.utc) + timedelta(hours=5))
     assert (
-        codex_limits.main(["pass", "--codex-home", str(home), "--rigs-dir", rigs_dir])
+        codex_limits.main(
+            [
+                "pass",
+                "--codex-home",
+                str(home),
+                "--rigs-dir",
+                rigs_dir,
+                "--rig",
+                seat["rigName"],
+            ]
+        )
         == 0
     )
     wait_runtime(seat["canonicalSessionName"], "codex")
@@ -131,7 +151,17 @@ def test_l3_stopped_seat_remains_stopped(tmp_path):
     before_runtime = seat["runtime"]
     home = rollout(tmp_path, 100, datetime.now(timezone.utc) + timedelta(minutes=10))
     assert (
-        codex_limits.main(["pass", "--codex-home", str(home), "--rigs-dir", rigs_dir])
+        codex_limits.main(
+            [
+                "pass",
+                "--codex-home",
+                str(home),
+                "--rigs-dir",
+                rigs_dir,
+                "--rig",
+                seat["rigName"],
+            ]
+        )
         == 0
     )
     entries = codex_limits.seats()

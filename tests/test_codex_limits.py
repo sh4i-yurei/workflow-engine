@@ -2,7 +2,9 @@
 
 import json
 import os
+import sqlite3
 import time
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -191,6 +193,8 @@ class Rig:
         self.transitions_output = None
         self.queue_rc = 0
         self.transitions_rc = 0
+        self.database_path = None
+        self.config_rc = 0
         monkeypatch.setattr(codex_limits.subprocess, "run", self.run)
 
     def run(self, command, **kwargs):
@@ -202,6 +206,12 @@ class Rig:
         }
         assert command[0] == "rig"
         self.calls.append(command)
+        if command[1:4] == ["config", "get", "db.path"]:
+            return SimpleNamespace(
+                returncode=self.config_rc,
+                stdout=str(self.database_path) if self.database_path else "",
+                stderr="config failed" if self.config_rc else "",
+            )
         if command[1] == "ps":
             assert command == ["rig", "ps", "--nodes", "-A", "--json"]
             return SimpleNamespace(
@@ -271,6 +281,10 @@ class Rig:
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
     home = tmp_path / "codex"
+    (home / "config.toml").parent.mkdir(parents=True, exist_ok=True)
+    (home / "config.toml").write_text(
+        "[notice]\nhide_rate_limit_model_nudge = true\n", encoding="utf-8"
+    )
     sessions = home / "sessions" / "2026" / "12" / "11"
     sessions.mkdir(parents=True)
     rigs = tmp_path / "rigs"
@@ -280,6 +294,14 @@ def setup(tmp_path, monkeypatch):
         encoding="utf-8",
     )
     rig = Rig(monkeypatch)
+    database = tmp_path / "openrig.sqlite"
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute(
+            "CREATE TABLE seat_runtime_switches (canonical_session TEXT, "
+            "from_runtime TEXT, to_runtime TEXT, phase TEXT, created_at TEXT)"
+        )
+        connection.commit()
+    rig.database_path = database
 
     def write(index, lines, mtime=None):
         path = sessions / f"rollout-{index}.jsonl"
@@ -301,18 +323,336 @@ def setup(tmp_path, monkeypatch):
     return home, rigs, rig, write, call
 
 
+def switch_row(rig, session, source, target, phase, when):
+    with closing(sqlite3.connect(rig.database_path)) as connection:
+        connection.execute(
+            "INSERT INTO seat_runtime_switches VALUES (?, ?, ?, ?, ?)",
+            (session, source, target, phase, when),
+        )
+        connection.commit()
+
+
+def switches(rig):
+    return [call for call in rig.calls if call[1:3] == ["seat", "set-runtime"]]
+
+
+def kernel_seat(**changes):
+    return seat(
+        rigName="kernel",
+        logicalId="queue.worker",
+        canonicalSessionName="queue-worker@kernel",
+        **changes,
+    )
+
+
+def test_s03_every_codex_seat_moves_to_claude_without_owner(setup, capsys):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [kernel_seat()]
+    assert call("pass") == 0
+    assert switches(rig) == [
+        [
+            "rig",
+            "seat",
+            "set-runtime",
+            "queue-worker@kernel",
+            "--runtime",
+            "claude-code",
+            "--reason",
+            f"Codex limited until {RESET} UTC",
+        ]
+    ]
+    assert not any(item[1] == "send" for item in rig.calls)
+
+
+def test_s03_history_returns_undeclared_seat_but_latest_reverse_does_not(setup):
+    _, _, rig, _, call = setup
+    rig.seats = [kernel_seat(runtime="claude-code")]
+    switch_row(rig, "queue-worker@kernel", "codex", "claude-code", "finished", STAMP)
+    assert call("pass") == 0
+    assert switches(rig)[0][3:6] == ["queue-worker@kernel", "--runtime", "codex"]
+    rig.calls.clear()
+    switch_row(
+        rig,
+        "queue-worker@kernel",
+        "claude-code",
+        "codex",
+        "finished",
+        "2026-12-11T12:01:00Z",
+    )
+    assert call("pass") == 0
+    assert switches(rig) == []
+
+
+def test_s03_declared_seat_returns_with_empty_history(setup):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code")]
+    assert call("pass") == 0
+    assert switches(rig)[0][3:6] == [SEAT, "--runtime", "codex"]
+
+
+def test_s03_invalid_team_file_does_not_hide_later_valid_team(setup):
+    _, rigs, rig, _, call = setup
+    (rigs / "a.yaml").write_text("invalid\n", encoding="utf-8")
+    rig.seats = [seat(runtime="claude-code")]
+    assert call("pass") == 0
+    assert [item[3:6] for item in switches(rig)] == [[SEAT, "--runtime", "codex"]]
+
+
+@pytest.mark.parametrize(
+    ("config_rc", "database_path", "warning"),
+    [
+        (1, "present", "config failed"),
+        (0, None, "database path missing"),
+    ],
+)
+def test_s03_history_path_failure_reports_exact_reason(
+    setup, capsys, config_rc, database_path, warning
+):
+    _, _, rig, _, call = setup
+    rig.config_rc = config_rc
+    if database_path is None:
+        rig.database_path = None
+    assert call("status") == 0
+    assert capsys.readouterr().err == f"switch history unavailable: {warning}\n"
+
+
+def test_s03_default_team_directory_controls_return(setup, monkeypatch, tmp_path):
+    home, _, rig, _, _ = setup
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    default_rigs = tmp_path / "Documents" / "workflow-engine" / "rigs"
+    default_rigs.mkdir(parents=True)
+    (default_rigs / "r.yaml").write_text(
+        "name: r\npods:\n  - id: p\n    members:\n      - id: builder\n"
+        "        runtime: codex\n",
+        encoding="utf-8",
+    )
+    rig.seats = [seat(runtime="claude-code")]
+    assert codex_limits.main(["pass", "--codex-home", str(home)], now=T) == 0
+    assert [item[3:6] for item in switches(rig)] == [[SEAT, "--runtime", "codex"]]
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [(["r"], [SEAT]), (["r", "kernel"], [SEAT, "queue-worker@kernel"])],
+)
+def test_s03_repeatable_rig_filter(setup, filters, expected):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat(), kernel_seat()]
+    args = ["pass", "--codex-home", str(setup[0]), "--rigs-dir", str(setup[1])]
+    for name in filters:
+        args.extend(["--rig", name])
+    assert codex_limits.main(args, now=T) == 0
+    assert [item[3] for item in switches(rig)] == expected
+
+
+def test_s03_status_rig_filter_excludes_other_rigs(setup, capsys):
+    home, rigs, rig, write, _ = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat(), kernel_seat()]
+    assert (
+        codex_limits.main(
+            [
+                "status",
+                "--codex-home",
+                str(home),
+                "--rigs-dir",
+                str(rigs),
+                "--rig",
+                "kernel",
+            ],
+            now=T,
+        )
+        == 0
+    )
+    assert capsys.readouterr().out == (
+        f"limited until {RESET}\n"
+        "would move queue-worker@kernel to claude-code\n"
+        "model nudge hidden\n"
+    )
+
+
+def test_s03_history_connection_rejects_writes(setup, monkeypatch):
+    _, _, rig, _, call = setup
+    original_connect = sqlite3.connect
+    observed = []
+
+    def inspect_connection(*args, **kwargs):
+        connection = original_connect(*args, **kwargs)
+        observed.append((args, kwargs))
+        with pytest.raises(sqlite3.OperationalError):
+            connection.execute("CREATE TABLE should_not_exist (value TEXT)")
+        return connection
+
+    monkeypatch.setattr(codex_limits.sqlite3, "connect", inspect_connection)
+    assert call("status") == 0
+    assert observed == [((f"file:{rig.database_path}?mode=ro",), {"uri": True})]
+
+
+@pytest.mark.parametrize(
+    ("count", "age_minutes", "expected_wait", "skipped"),
+    [
+        (1, 4, 5, True),
+        (1, 6, 5, False),
+        (3, 19, 20, True),
+        (3, 21, 20, False),
+        (10, 359, 360, True),
+        (10, 361, 360, False),
+    ],
+)
+def test_s03_backoff_uses_exponential_wait_and_cap(
+    setup, capsys, count, age_minutes, expected_wait, skipped
+):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code")]
+    newest = T - timedelta(minutes=age_minutes)
+    for index in range(count):
+        switch_row(
+            rig,
+            SEAT,
+            "claude-code",
+            "codex",
+            "abandoned",
+            (newest - timedelta(seconds=count - index - 1))
+            .isoformat()
+            .replace("+00:00", "Z"),
+        )
+    assert call("pass") == 0
+    output = capsys.readouterr().out
+    if skipped:
+        assert switches(rig) == []
+        assert (
+            output
+            == f"backing off {SEAT} to codex until {codex_limits.utc(newest + timedelta(minutes=expected_wait))}\n"
+        )
+    else:
+        assert len(switches(rig)) == 1
+
+
+def test_s03_backoff_ends_at_exact_deadline(setup, capsys):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code")]
+    switch_row(rig, SEAT, "claude-code", "codex", "abandoned", "2026-12-11T11:55:00Z")
+    assert call("pass") == 0
+    assert [item[3:6] for item in switches(rig)] == [[SEAT, "--runtime", "codex"]]
+    assert "backing off" not in capsys.readouterr().out
+
+
+def test_s03_backoff_one_seat_does_not_hide_another(setup):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code"), kernel_seat(runtime="claude-code")]
+    switch_row(rig, SEAT, "claude-code", "codex", "abandoned", "2026-12-11T11:59:00Z")
+    switch_row(rig, "queue-worker@kernel", "codex", "claude-code", "finished", STAMP)
+    assert call("pass") == 0
+    assert [item[3:6] for item in switches(rig)] == [
+        ["queue-worker@kernel", "--runtime", "codex"]
+    ]
+
+
+def test_s03_status_shows_backoff_in_place_of_move(setup, capsys):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code")]
+    switch_row(rig, SEAT, "claude-code", "codex", "abandoned", "2026-12-11T11:59:00Z")
+    assert call("status") == 0
+    assert capsys.readouterr().out == (
+        "not limited\nbacking off p-builder@r to codex until 2026-12-11T12:04:00Z\n"
+        "model nudge hidden\n"
+    )
+
+
+def test_s03_finished_resets_backoff_and_other_target_does_not_count(setup):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code")]
+    switch_row(rig, SEAT, "claude-code", "codex", "abandoned", "2026-12-11T11:59:00Z")
+    switch_row(rig, SEAT, "codex", "claude-code", "finished", "2026-12-11T11:59:30Z")
+    switch_row(rig, SEAT, "codex", "claude-code", "abandoned", "2026-12-11T11:59:45Z")
+    assert call("pass") == 0
+    assert len(switches(rig)) == 1
+
+
+def test_s03_abandoned_row_at_finished_time_does_not_count(setup, capsys):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code")]
+    switch_row(rig, SEAT, "codex", "claude-code", "finished", "2026-12-11T11:59:00Z")
+    switch_row(rig, SEAT, "claude-code", "codex", "abandoned", "2026-12-11T11:59:00Z")
+    assert call("pass") == 0
+    assert [item[3:6] for item in switches(rig)] == [[SEAT, "--runtime", "codex"]]
+    assert "backing off" not in capsys.readouterr().out
+
+
+def test_s03_invalid_history_timestamp_does_not_back_off(setup):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code")]
+    switch_row(rig, SEAT, "claude-code", "codex", "abandoned", "invalid")
+    assert call("pass") == 0
+    assert [item[3:6] for item in switches(rig)] == [[SEAT, "--runtime", "codex"]]
+
+
+@pytest.mark.parametrize("broken", ["config", "missing", "schema"])
+def test_s03_history_unavailable_falls_back_once(setup, capsys, broken):
+    _, _, rig, _, call = setup
+    rig.seats = [seat(runtime="claude-code"), kernel_seat(runtime="claude-code")]
+    switch_row(rig, "queue-worker@kernel", "codex", "claude-code", "finished", STAMP)
+    if broken == "config":
+        rig.config_rc = 1
+    elif broken == "missing":
+        rig.database_path = rig.database_path.with_name("missing.sqlite")
+    else:
+        with closing(sqlite3.connect(rig.database_path)) as connection:
+            connection.execute("DROP TABLE seat_runtime_switches")
+            connection.execute(
+                "CREATE TABLE seat_runtime_switches (canonical_session TEXT)"
+            )
+            connection.commit()
+    assert call("pass") == 0
+    captured = capsys.readouterr()
+    assert captured.err.count("switch history unavailable:") == 1
+    assert [item[3] for item in switches(rig)] == [SEAT]
+
+
+@pytest.mark.parametrize(
+    ("contents", "line"),
+    [
+        ("[notice]\nhide_rate_limit_model_nudge = true\n", "model nudge hidden"),
+        ("[notice]\nhide_rate_limit_model_nudge = false\n", "model nudge shown"),
+        ("[notice]\nother = true\n", "model nudge shown"),
+        ("invalid = [\n", "model nudge shown"),
+        (None, "model nudge shown"),
+    ],
+)
+def test_s03_model_nudge_status_and_pass(setup, capsys, contents, line):
+    home, _, rig, _, call = setup
+    if contents is not None:
+        (home / "config.toml").write_text(contents, encoding="utf-8")
+    else:
+        (home / "config.toml").unlink()
+    assert call("status") == 0
+    assert capsys.readouterr().out == f"not limited\n{line}\n"
+    assert call("pass") == 0
+    warning = "warning: Codex may stop seats at its switch-model menu; set [notice] hide_rate_limit_model_nudge = true\n"
+    assert capsys.readouterr().err == ("" if line == "model nudge hidden" else warning)
+
+
+def test_s03_undecodable_config_counts_as_nudge_shown(setup, capsys):
+    home, _, _, _, call = setup
+    (home / "config.toml").write_bytes(b"\xff")
+    assert call("status") == 0
+    assert capsys.readouterr().out == "not limited\nmodel nudge shown\n"
+
+
 def test_c1_primary_full_until_reset(setup, capsys):
     _, _, _, write, call = setup
     write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
 
 
 def test_c2_expired_reset_is_clear(setup, capsys):
     _, _, _, write, call = setup
     write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
     assert call(now=T + timedelta(hours=1, seconds=1)) == 0
-    assert capsys.readouterr().out == "not limited\n"
+    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
 
 
 def test_c3_secondary_full_controls_later_reset(setup, capsys):
@@ -329,7 +669,10 @@ def test_c3_secondary_full_controls_later_reset(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == "limited until 2026-12-14T12:00:00Z\n"
+    assert (
+        capsys.readouterr().out
+        == "limited until 2026-12-14T12:00:00Z\nmodel nudge hidden\n"
+    )
 
 
 def test_c4_error_uses_future_primary_reset(setup, capsys):
@@ -346,7 +689,10 @@ def test_c4_error_uses_future_primary_reset(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == "limited until 2026-12-11T14:00:00Z\n"
+    assert (
+        capsys.readouterr().out
+        == "limited until 2026-12-11T14:00:00Z\nmodel nudge hidden\n"
+    )
 
 
 def test_c5_error_uses_window_duration_when_reset_past(setup, capsys):
@@ -363,7 +709,10 @@ def test_c5_error_uses_window_duration_when_reset_past(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == "limited until 2026-12-11T17:00:00Z\n"
+    assert (
+        capsys.readouterr().out
+        == "limited until 2026-12-11T17:00:00Z\nmodel nudge hidden\n"
+    )
 
 
 def test_c6_new_clear_record_ends_error(setup, capsys):
@@ -376,14 +725,14 @@ def test_c6_new_clear_record_ends_error(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\n"
+    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
 
 
 def test_c7_premium_null_windows_ignored(setup, capsys):
     _, _, _, write, call = setup
     write(1, [record(T, "token_count", limit_id="premium")])
     assert call() == 0
-    assert capsys.readouterr() == ("not limited\n", "")
+    assert capsys.readouterr() == ("not limited\nmodel nudge hidden\n", "")
 
 
 def test_c8_reads_older_file_and_skips_junk(setup, capsys):
@@ -397,7 +746,7 @@ def test_c8_reads_older_file_and_skips_junk(setup, capsys):
         2, ["not json", {"timestamp": STAMP, "type": "event_msg"}], T.timestamp() + 10
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
 
 
 def test_c9_does_not_open_older_files(setup, monkeypatch):
@@ -478,7 +827,7 @@ def test_c11_working_codex_seat_waits(setup):
     assert not any(c[1] in {"seat", "send"} for c in rig.calls)
 
 
-def test_c12_undeclared_seat_untouched(setup):
+def test_c12_undeclared_codex_seat_moves_to_claude(setup):
     _, rigs, rig, write, call = setup
     (rigs / "r.yaml").write_text(
         "name: r\npods:\n  - id: p\n    members:\n      - id: builder\n        runtime: claude-code\n",
@@ -487,7 +836,7 @@ def test_c12_undeclared_seat_untouched(setup):
     write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
     rig.seats = [seat()]
     assert call("pass") == 0
-    assert not any(c[1] == "seat" for c in rig.calls)
+    assert [item[3:6] for item in switches(rig)] == [[SEAT, "--runtime", "claude-code"]]
 
 
 def test_c13_clear_idle_claude_seat_returns_and_informs_owner(setup):
@@ -573,7 +922,7 @@ def test_c21_status_is_read_only_and_lists_candidate(setup, capsys):
     assert call() == 0
     assert (
         capsys.readouterr().out
-        == f"limited until {RESET}\nwould move {SEAT} to claude-code\n"
+        == f"limited until {RESET}\nwould move {SEAT} to claude-code\nmodel nudge hidden\n"
     )
     assert not any(c[1] in {"seat", "queue", "send"} for c in rig.calls)
 
@@ -698,7 +1047,7 @@ def test_malformed_rollout_lines_are_skipped_and_latest_timestamps_win(setup, ca
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
 
 
 def test_rollout_without_final_newline_and_missing_sessions(setup, capsys):
@@ -708,11 +1057,11 @@ def test_rollout_without_final_newline_and_missing_sessions(setup, capsys):
     )
     path.write_bytes(path.read_bytes().rstrip(b"\n"))
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
     path.unlink()
     (home / "sessions").rename(home / "old-sessions")
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\n"
+    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
 
 
 @pytest.mark.parametrize("reset", ["bad", 10**100])
@@ -722,7 +1071,7 @@ def test_invalid_reset_is_not_a_full_window(setup, capsys, reset):
         1, [record(T, "token_count", primary={"used_percent": 100, "resets_at": reset})]
     )
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\n"
+    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
 
 
 def test_invalid_window_minutes_does_not_invent_expiry(setup, capsys):
@@ -734,7 +1083,7 @@ def test_invalid_window_minutes_does_not_invent_expiry(setup, capsys):
     )
     write(1, [rate, record(T, "task_complete")])
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\n"
+    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
 
 
 def test_bad_team_files_are_skipped_without_hiding_valid_one(setup, capsys):
@@ -813,7 +1162,7 @@ def test_cli_entrypoint_reports_status(setup, monkeypatch, capsys):
     with pytest.raises(SystemExit) as result:
         runpy.run_module("tools.codex_limits", run_name="__main__")
     assert result.value.code == 0
-    assert capsys.readouterr().out == "not limited\n"
+    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
 
 
 def test_empty_rollout_and_unrelated_events_are_ignored(setup, capsys):
@@ -822,7 +1171,7 @@ def test_empty_rollout_and_unrelated_events_are_ignored(setup, capsys):
         1, ["", {"timestamp": STAMP, "type": "event_msg", "payload": {"type": "other"}}]
     )
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\n"
+    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
 
 
 def test_older_records_in_same_file_do_not_replace_newest(setup, capsys):
@@ -841,7 +1190,7 @@ def test_older_records_in_same_file_do_not_replace_newest(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
 
 
 def test_rollout_order_uses_mtime_and_stops_at_equal_boundary(setup, monkeypatch):
@@ -883,13 +1232,16 @@ def test_long_rollout_crosses_read_chunk_boundary(setup, capsys):
     with path.open("ab") as handle:
         handle.write(b"x" * 70000 + b"\n")
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
 
 
 def test_default_paths_and_help_banner(setup, monkeypatch, tmp_path, capsys):
     _, _, rig, _, _ = setup
     home = tmp_path / ".codex" / "sessions"
     home.mkdir(parents=True)
+    (home.parent / "config.toml").write_text(
+        "[notice]\nhide_rate_limit_model_nudge = true\n", encoding="utf-8"
+    )
     (home / "rollout-default.jsonl").write_text(
         json.dumps(
             record(T, "token_count", primary=window(100, T + timedelta(hours=1)))
@@ -908,7 +1260,7 @@ def test_default_paths_and_help_banner(setup, monkeypatch, tmp_path, capsys):
     assert codex_limits.main(["status"], now=T) == 0
     assert (
         capsys.readouterr().out
-        == f"limited until {RESET}\nwould move {SEAT} to claude-code\n"
+        == f"limited until {RESET}\nwould move {SEAT} to claude-code\nmodel nudge hidden\n"
     )
     with pytest.raises(SystemExit) as result:
         codex_limits.main(["--help"])
@@ -940,7 +1292,10 @@ def test_equal_reset_time_is_clear(setup, capsys):
     write(1, [record(T - timedelta(minutes=1), "token_count", primary=window(100, T))])
     rig.seats = [seat(runtime="claude-code"), owner()]
     assert call("status", now=T) == 0
-    assert capsys.readouterr().out == f"not limited\nwould move {SEAT} to codex\n"
+    assert (
+        capsys.readouterr().out
+        == f"not limited\nwould move {SEAT} to codex\nmodel nudge hidden\n"
+    )
 
 
 def test_error_at_same_time_as_reset_uses_window_minutes(setup, capsys):
@@ -953,7 +1308,10 @@ def test_error_at_same_time_as_reset_uses_window_minutes(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == "limited until 2026-12-11T17:00:00Z\n"
+    assert (
+        capsys.readouterr().out
+        == "limited until 2026-12-11T17:00:00Z\nmodel nudge hidden\n"
+    )
 
 
 def test_premium_record_after_codex_record_does_not_replace_it(setup, capsys):
@@ -970,7 +1328,7 @@ def test_premium_record_after_codex_record_does_not_replace_it(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
 
 
 def test_malformed_task_complete_error_is_ignored(setup, capsys):
@@ -991,7 +1349,7 @@ def test_malformed_task_complete_error_is_ignored(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\n"
+    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
 
 
 def test_unmanaged_or_stopped_seat_before_managed_seat_does_not_hide_it(setup):
@@ -1003,7 +1361,7 @@ def test_unmanaged_or_stopped_seat_before_managed_seat_does_not_hide_it(setup):
         seat(),
     ]
     assert call("pass") == 0
-    assert len([c for c in rig.calls if c[1:3] == ["seat", "set-runtime"]]) == 1
+    assert [item[3] for item in switches(rig)] == ["other@r", SEAT]
 
 
 def test_invalid_action_is_rejected(setup, capsys):
@@ -1032,7 +1390,7 @@ def test_invalid_last_records_do_not_hide_earlier_rate(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
 
 
 def test_equal_mtime_boundary_avoids_opening_older_file(setup, monkeypatch):
@@ -1073,7 +1431,10 @@ def test_flat_seat_list_is_accepted(setup, capsys):
     _, _, rig, _, call = setup
     rig.ps_output = json.dumps([seat(runtime="claude-code"), owner()])
     assert call("status") == 0
-    assert capsys.readouterr().out == f"not limited\nwould move {SEAT} to codex\n"
+    assert (
+        capsys.readouterr().out
+        == f"not limited\nwould move {SEAT} to codex\nmodel nudge hidden\n"
+    )
 
 
 def test_only_claimed_in_progress_row_gets_note(setup):
@@ -1167,7 +1528,10 @@ def test_invalid_primary_window_does_not_crash_status(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == "limited until 2026-12-11T17:00:00Z\n"
+    assert (
+        capsys.readouterr().out
+        == "limited until 2026-12-11T17:00:00Z\nmodel nudge hidden\n"
+    )
 
 
 def test_rate_without_primary_is_skipped_before_error_fallback(setup, capsys):
@@ -1180,7 +1544,10 @@ def test_rate_without_primary_is_skipped_before_error_fallback(setup, capsys):
         ],
     )
     assert call(now=T) == 0
-    assert capsys.readouterr().out == "limited until 2026-12-11T17:00:00Z\n"
+    assert (
+        capsys.readouterr().out
+        == "limited until 2026-12-11T17:00:00Z\nmodel nudge hidden\n"
+    )
 
 
 def test_missing_rate_limits_record_does_not_hide_valid_rate(setup, capsys):
@@ -1197,7 +1564,7 @@ def test_missing_rate_limits_record_does_not_hide_valid_rate(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
 
 
 def test_large_rollout_is_read_in_bounded_chunks(setup, monkeypatch, capsys):
@@ -1236,4 +1603,4 @@ def test_large_rollout_is_read_in_bounded_chunks(setup, monkeypatch, capsys):
 
     monkeypatch.setattr(Path, "open", bounded_open)
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\n"
+    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"

@@ -71,6 +71,79 @@
   reason: >-
     With no external note, neither default starts with the failure prefix, so
     both permit the first failure note.
+- mutant: tools.codex_limits.x_reverse_lines__mutmut_19
+  reason: >-
+    Setting the read position to the chunk size instead of stepping back by it
+    means the backward read never reaches the start of a non-empty file. The
+    tests that read rollouts hang on it, and mutmut reports the hang as a
+    timeout instead of a kill.
+- mutant: tools.codex_limits.x_reverse_lines__mutmut_20
+  reason: >-
+    Stepping the read position forward instead of back means the backward read
+    never reaches the start of a non-empty file. The tests that read rollouts
+    hang on it, and mutmut reports the hang as a timeout instead of a kill.
+- mutant: tools.codex_limits.x_switch_history__mutmut_33
+  reason: >-
+    SQLite reads keywords without regard to case, so the lowercase SELECT runs
+    the same query and returns the same rows.
+- mutant: tools.codex_limits.x_switch_history__mutmut_34
+  reason: >-
+    SQLite matches column names without regard to case, so the uppercase column
+    names read the same columns and return the same rows.
+- mutant: tools.codex_limits.x_switch_history__mutmut_36
+  reason: >-
+    SQLite reads keywords without regard to case, so the lowercase FROM runs
+    the same query and returns the same rows.
+- mutant: tools.codex_limits.x_switch_history__mutmut_37
+  reason: >-
+    SQLite matches table names without regard to case, so the uppercase table
+    name reads the same table and returns the same rows.
+- mutant: tools.codex_limits.x_history_state__mutmut_11
+  reason: >-
+    Sorting by the whole row instead of its time changes the order only between
+    rows of one seat with the same millisecond timestamp. The daemon's columns
+    are all NOT NULL text, so the comparison never fails, and a seat's switches
+    run one at a time, so two of them never share a creation millisecond. The
+    contract defines no order within such a tie.
+- mutant: tools.codex_limits.x_history_state__mutmut_13
+  reason: >-
+    Sorting by the whole row instead of its time changes the order only between
+    rows of one seat with the same millisecond timestamp. The daemon's columns
+    are all NOT NULL text, so the comparison never fails, and a seat's switches
+    run one at a time, so two of them never share a creation millisecond. The
+    contract defines no order within such a tie.
+- mutant: tools.codex_limits.x_backoff_until__mutmut_46
+  reason: >-
+    The inner cap only keeps the power of two small. From seven failures on,
+    5 x 2^7 = 640 minutes already exceeds the 360-minute cap, and so does
+    5 x 2^8, so every wait is the same 360 minutes.
+- mutant: tools.codex_limits.x_nudge_hidden__mutmut_3
+  reason: >-
+    With no encoding, Python 3.14 reads text in the locale encoding, which is
+    UTF-8 on every host the tool runs on, and Python coerces a C locale to
+    UTF-8. The same config.toml bytes decode the same way. A locale-specific
+    test would not test the tool's supported deployment behaviour.
+- mutant: tools.codex_limits.x_nudge_hidden__mutmut_8
+  reason: >-
+    UTF-8 and uppercase UTF-8 are aliases of the same Python codec and decode
+    every config file identically.
+- mutant: tools.codex_limits.x_nudge_hidden__mutmut_11
+  reason: >-
+    With no [notice] table, None has no get, and the AttributeError it raises is
+    caught and returns False, the same answer the empty-table default gives.
+- mutant: tools.codex_limits.x_nudge_hidden__mutmut_13
+  reason: >-
+    With no [notice] table, None has no get, and the AttributeError it raises is
+    caught and returns False, the same answer the empty-table default gives.
+- mutant: tools.codex_limits.x_main__mutmut_51
+  reason: >-
+    The rig filter is only tested for truth before it is used, and None and an
+    empty list are both false, so with no --rig every rig is still included.
+- mutant: tools.codex_limits.x_main__mutmut_54
+  reason: >-
+    Without a default, argparse leaves an absent --rig as None. The rig filter
+    is only tested for truth, and None and an empty list are both false, so
+    every rig is still included.
 - mutant: tools.openrig_backup.x_check_copy__mutmut_6
   reason: >-
     SQLite reads keywords and pragma names without regard to case, so

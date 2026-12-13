@@ -120,9 +120,13 @@ systemctl --user enable --now rig-converge.timer
 
 `codex-limits status` reads Codex's rollout records and shows which running seats a
 pass would move. `codex-limits pass` makes one pass. While Codex is limited it moves
-eligible declared-Codex seats to Claude; after the limit ends, it moves them back
-only when they are idle with no assigned work. It leaves stopped seats alone and
-records switches on a claimed row, or informs the pod owner when there is no row.
+eligible Codex seats on every rig to Claude; after the limit ends, it moves idle seats
+with no assigned work back when a team file declares Codex or switch history shows their
+latest finished move was from Codex to Claude. `--rig NAME` limits either action to a rig
+and can be repeated. Abandoned switches back off from 5 minutes up to 6 hours. `status`
+shows whether Codex's switch-model menu reminder is hidden; `pass` warns when it is shown.
+The tool leaves stopped seats alone and records switches on a claimed row, or informs
+the pod owner when there is no row.
 
 After this change is merged, install copies from the merged checkout on the host:
 
