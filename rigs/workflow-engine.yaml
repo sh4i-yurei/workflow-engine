@@ -587,6 +587,7 @@ pods:
             "~/Documents/claude-config/.git": write
             "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/jev-decision-layer/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/jev-decision-layer-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/jev": write
