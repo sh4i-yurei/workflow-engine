@@ -137,12 +137,36 @@ def cap(data, used_tokens, start=0):
     return kept + note.encode()
 
 
+def file_lines(reference, name):
+    """Return a cited file's lines numbered as Pi's read numbers them.
+
+    Pi splits on newline only, so a form feed or other Unicode line separator
+    stays inside its line here too. A final newline ends the last line rather
+    than starting an empty one.
+    """
+    # A relative path resolves against the working folder, as the seat's own
+    # read tool resolves it; the extension runs this in the seat's folder.
+    try:
+        data = Path(name).read_bytes()
+    except FileNotFoundError:
+        raise GathererError(f"{reference}: file does not exist") from None
+    except OSError as error:
+        raise GathererError(
+            f"{reference}: not a readable file ({error.strerror})"
+        ) from None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise GathererError(f"{reference}: file is not UTF-8 text") from None
+    return text.removesuffix("\n").split("\n")
+
+
 def validate_answer(answer):
     if len(answer.encode()) > 6000:
         raise GathererError("answer exceeds 6000 bytes")
     if answer.startswith("NOT FOUND:"):
         return
-    lines = answer.splitlines()
+    lines = answer.split("\n")
     position = 0
     blocks = 0
     while position < len(lines):
@@ -152,31 +176,30 @@ def validate_answer(answer):
         reference = lines[position]
         first = int(match.group(2))
         last = int(match.group(3) or match.group(2))
-        if first < 1 or last < first or last - first + 1 > 12:
+        count = last - first + 1
+        if first < 1 or last < first or count > 12:
             raise GathererError(f"{reference}: invalid range or more than 12 lines")
-        # A relative path resolves against the working folder, as the seat's own
-        # read tool resolves it; the extension runs this in the seat's folder.
-        path = Path(match.group(1))
-        if not path.is_file():
-            raise GathererError(f"{reference}: file does not exist")
-        actual = path.read_text().splitlines()
+        actual = file_lines(reference, match.group(1))
         if last > len(actual):
             raise GathererError(f"{reference}: line past end of file")
-        position += 1
-        quote = []
-        while position < len(lines) and lines[position] != "":
-            quote.append(lines[position])
-            position += 1
-        if len(quote) != last - first + 1:
+        # The reference says how many lines follow, so a blank line inside the
+        # cited range is quoted like any other line; the block's own blank line
+        # comes after them.
+        quote = lines[position + 1 : position + 1 + count]
+        position += 1 + count
+        for given, file_line in zip(quote, actual[first - 1 : last]):
+            if given.strip() != file_line.strip():
+                if given == "":
+                    # The quote ended early, and its closing blank line fell
+                    # inside the range.
+                    raise GathererError(
+                        f"{reference}: quoted line count differs from range"
+                    )
+                raise GathererError(f"{reference}: quoted line differs from file")
+        if len(quote) < count or (position < len(lines) and lines[position] != ""):
             raise GathererError(f"{reference}: quoted line count differs from range")
-        if any(
-            given.strip() != file_line.strip()
-            for given, file_line in zip(quote, actual[first - 1 : last])
-        ):
-            raise GathererError(f"{reference}: quoted line differs from file")
         blocks += 1
-        if position < len(lines) and lines[position] == "":
-            position += 1
+        position += 1
     if not blocks:
         raise GathererError("answer needs a citation block or NOT FOUND:")
 

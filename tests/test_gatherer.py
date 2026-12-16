@@ -241,6 +241,16 @@ def test_p6_cap_room_and_line_boundary(rig):
     assert result.stdout == NO_ROOM
 
 
+def test_p6_cap_never_keeps_more_than_the_limit(rig):
+    # 119 lines of 100 bytes, then a line whose newline is byte 12,000: one past
+    # the 12,000-byte limit, so that line must not be kept.
+    full = "a" * 99 + "\n"
+    data = full * 119 + "b" * 100 + "\n" + full
+    result, _ = rig(["cap", "--used-tokens", "0"], stdin=data)
+    assert result.stdout == full * 119 + note(120, 120)
+    assert len(result.stdout.removesuffix(note(120, 120)).encode()) <= 12000
+
+
 def test_p7_cap_keeps_utf8_lines_whole(rig):
     line = "ø漢" * 30 + "\n"  # 151 bytes: two- and three-byte characters
     result, _ = rig(["cap", "--used-tokens", "8400"], stdin=line * 200)
@@ -331,6 +341,127 @@ def test_p10_not_found_is_valid(rig):
     assert calls[0][-1] == f"--resolution={text}"
 
 
+LONG = [f"line {number}" for number in range(1, 21)]
+
+
+def long_file(tmp_path):
+    """A 20-line file, long enough that the 12-line limit is what refuses 13 lines."""
+    source = tmp_path / "src/long.py"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("\n".join(LONG) + "\n")
+
+
+def block(reference, lines):
+    return f"{reference}\n" + "\n".join(lines) + "\n\nThe lines."
+
+
+@pytest.mark.parametrize(
+    "invalid,rule",
+    [
+        # Thirteen lines that all exist and match: only the limit refuses them.
+        (
+            block("src/long.py:1-13", LONG[:13]),
+            "src/long.py:1-13: invalid range or more than 12",
+        ),
+        # One line past the end of a 20-line file.
+        (
+            block("src/long.py:20-21", [*LONG[19:], "extra"]),
+            "src/long.py:20-21: line past end",
+        ),
+        (block("src/long.py:21", ["extra"]), "src/long.py:21: line past end"),
+        # Line numbers start at 1, and a range runs forwards.
+        (block("src/long.py:0", ["line 1"]), "src/long.py:0: invalid range"),
+        (
+            block("src/long.py:0-1", ["line 1", "line 1"]),
+            "src/long.py:0-1: invalid range",
+        ),
+        (block("src/long.py:5-3", ["line 5"]), "src/long.py:5-3: invalid range"),
+        # The marker needs its colon, or an unmarked prose answer could close a row.
+        ("NOT FOUND searched tools/ and rigs/", "block or NOT FOUND:"),
+        # A folder is not a file that can be quoted.
+        (block("src:1", ["x"]), "src:1: not a readable file"),
+        # The second block is checked too, not taken as prose.
+        (
+            "src/long.py:1\nline 1\n\nsrc/long.py:2\nwrong\n\nThe lines.",
+            "src/long.py:2: quoted line differs",
+        ),
+    ],
+)
+def test_p10_each_rule_refuses_on_its_own(rig, tmp_path, invalid, rule):
+    long_file(tmp_path)
+    result, calls = rig(["answer", "row-a"], stdin=invalid, cwd=tmp_path)
+    assert result.returncode == 1
+    assert rule in result.stderr
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "content,answer",
+    [
+        # Twelve lines is the limit, and it is allowed.
+        ("\n".join(LONG) + "\n", block("src/f.py:1-12", LONG[:12])),
+        ("\n".join(LONG) + "\n", block("src/f.py:20", LONG[19:])),
+        # A blank line inside the cited range is quoted as a blank line.
+        ("alpha\n\nbeta\ngamma\n", block("src/f.py:1-3", ["alpha", "", "beta"])),
+        # Lines are counted by newline, as Pi's read counts them, so a form feed
+        # does not start a new line.
+        ("one\x0ctwo\nthree\n", block("src/f.py:2", ["three"])),
+        # A last line with no newline still counts.
+        ("one\ntwo", block("src/f.py:2", ["two"])),
+    ],
+)
+def test_p10_lines_are_counted_as_pi_counts_them(rig, tmp_path, content, answer):
+    source = tmp_path / "src/f.py"
+    source.parent.mkdir(parents=True)
+    source.write_text(content)
+    result, calls = rig(["answer", "row-a"], [reply({})], stdin=answer, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert calls[0][-1] == f"--resolution={answer}"
+
+
+@pytest.mark.parametrize(
+    "content,answer,rule",
+    [
+        # With a trailing newline the file has two lines, not three.
+        ("one\ntwo\n", block("src/f.py:3", [""]), "src/f.py:3: line past end"),
+        # The block ends at its blank line: a short quote is caught, not padded
+        # out with the prose after it.
+        (
+            "one\ntwo\nthree\n",
+            "src/f.py:1-2\none\n\ntwo",
+            "src/f.py:1-2: quoted line count differs",
+        ),
+        ("one\ntwo\n", "src/f.py:1-2\none", "src/f.py:1-2: quoted line count differs"),
+        # A quote must be followed by its blank line or the end of the answer.
+        (
+            "one\ntwo\n",
+            "src/f.py:1\none\ntwo\n\nThe lines.",
+            "src/f.py:1: quoted line count differs",
+        ),
+    ],
+)
+def test_p10_block_boundaries(rig, tmp_path, content, answer, rule):
+    source = tmp_path / "src/f.py"
+    source.parent.mkdir(parents=True)
+    source.write_text(content)
+    result, calls = rig(["answer", "row-a"], stdin=answer, cwd=tmp_path)
+    assert result.returncode == 1
+    assert rule in result.stderr
+    assert calls == []
+
+
+def test_p10_unreadable_file_is_refused_not_raised(rig, tmp_path):
+    source = tmp_path / "src/bin.dat"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"\xff\xfe\x00\n")
+    result, calls = rig(
+        ["answer", "row-a"], stdin=block("src/bin.dat:1", ["x"]), cwd=tmp_path
+    )
+    assert result.returncode == 1
+    assert "src/bin.dat:1: file is not UTF-8 text" in result.stderr
+    assert calls == []
+
+
 def test_p11_state_change_has_distinct_exit(rig, tmp_path):
     answer = answer_text(tmp_path)
     changed = (SOURCE_FIXTURES / "update-expect-state-refused.json").read_text()
@@ -386,6 +517,15 @@ def test_p16_config_is_bounded_and_read_only():
     assert settings["defaultThinkingLevel"] == "off"
     assert settings["compaction"]["enabled"] is False
     assert settings["retry"]["provider"]["maxRetries"] >= 100000
+
+
+def test_p16_instructions_say_why_searches_start_narrow():
+    text = (ROOT / "agents/gatherer/pi/APPEND_SYSTEM.md").read_text()
+    # The reason is what lets the model apply the rule to cases it does not name.
+    assert "never from Documents itself, because the worktrees and the vault" in text
+    assert "copies of the same files" in text
+    # Configuration text kept under 300 tokens, at 3 bytes per token.
+    assert len(text.encode()) < 900
 
 
 def test_p17_room_arithmetic(rig):
