@@ -3352,6 +3352,38 @@ def test_wrong_agent_in_shell_attach_form_is_ended():
     }
 
 
+def test_ending_one_attach_still_reports_the_next_seat():
+    owner = pane("p.owner")
+    builder = pane("p.builder", reported=False)
+    result = rig_tiles.plan(
+        desired_of([seat("owner", runtime="codex"), seat("builder")]),
+        actual([owner, builder], [dict(TAB)]),
+    )
+    assert result == {
+        "actions": [
+            {
+                "kind": "end_attach",
+                "pane_id": "pane-p.owner",
+                "session": "p-owner@tile-test",
+            },
+            {
+                "kind": "report",
+                "pane_id": "pane-p.builder",
+                "agent": "claude",
+                "argv": [
+                    "env",
+                    "HERDR_AGENT=claude",
+                    "rig",
+                    "terminal",
+                    "attach",
+                    "p-builder@tile-test",
+                ],
+            },
+        ],
+        "issues": [],
+    }
+
+
 @pytest.mark.parametrize(
     "runtime, agent, idle, expected",
     [
@@ -3433,14 +3465,17 @@ def apply_end_attach(adapter, action):
         return {"unsupported": str(error)}
 
 
-@pytest.mark.parametrize("fresh", ["shell", "other-session", "same-group"])
+@pytest.mark.parametrize(
+    "fresh",
+    ["shell", "other-session", "same-group", "group-one", "no-group", "no-shell"],
+)
 def test_end_attach_skips_a_changed_or_unsafe_process(monkeypatch, fresh):
     calls = []
     adapter = rig_tiles.CLIAdapter()
 
     def read(*args):
         calls.append(args)
-        group = 101 if fresh in ("shell", "same-group") else 202
+        group = {"shell": 101, "same-group": 101, "group-one": 1, "no-group": None}
         argv = (
             ["bash"]
             if fresh == "shell"
@@ -3454,8 +3489,8 @@ def test_end_attach_skips_a_changed_or_unsafe_process(monkeypatch, fresh):
         return {
             "result": {
                 "process_info": {
-                    "shell_pid": 101,
-                    "foreground_process_group_id": group,
+                    "shell_pid": None if fresh == "no-shell" else 101,
+                    "foreground_process_group_id": group.get(fresh, 202),
                     "foreground_processes": [{"argv": argv}],
                 }
             }
@@ -3506,6 +3541,64 @@ def test_end_attach_signals_once_and_waits_for_shell(monkeypatch, ends):
     ) == {"ended": ends}
     assert signals == [(-202, rig_tiles.signal.SIGTERM)]
     assert all(seconds <= 5 for seconds in sleeps)
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({}, "pane process-info: missing or invalid result"),
+        ({"result": {}}, "pane process-info: missing or invalid process_info"),
+    ],
+    ids=["no-result", "no-process-info"],
+)
+def test_end_attach_needs_a_valid_process_reading(monkeypatch, reply, expected):
+    adapter = rig_tiles.CLIAdapter()
+    monkeypatch.setattr(adapter, "_herdr", lambda *args: reply)
+    monkeypatch.setattr(
+        rig_tiles.os, "kill", lambda *args: pytest.fail("signalled without a reading")
+    )
+    assert apply_end_attach(
+        adapter, {"kind": "end_attach", "pane_id": "p1", "session": "p-owner@tile-test"}
+    ) == {"unsupported": expected}
+
+
+def test_end_attach_polls_every_fifth_of_a_second_until_the_limit(monkeypatch):
+    # Group 2 is the lowest group that may be signalled. The attach is still in
+    # front at 4.5 seconds and gone at the next poll, 0.2 seconds later.
+    adapter = rig_tiles.CLIAdapter()
+    signals, sleeps = [], []
+    reads = 0
+    ticks = iter([0, 4.5])
+
+    def read(*args):
+        nonlocal reads
+        reads += 1
+        group = 101 if reads > 2 else 2
+        argv = (
+            ["bash"]
+            if group == 101
+            else ["rig", "terminal", "attach", "p-owner@tile-test"]
+        )
+        return {
+            "result": {
+                "process_info": {
+                    "shell_pid": 101,
+                    "foreground_process_group_id": group,
+                    "foreground_processes": [{"argv": argv}],
+                }
+            }
+        }
+
+    monkeypatch.setattr(adapter, "_herdr", read)
+    monkeypatch.setattr(rig_tiles.os, "kill", lambda *args: signals.append(args))
+    monkeypatch.setattr(rig_tiles.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(rig_tiles.time, "sleep", sleeps.append)
+    assert apply_end_attach(
+        adapter, {"kind": "end_attach", "pane_id": "p1", "session": "p-owner@tile-test"}
+    ) == {"ended": True}
+    assert signals == [(-2, rig_tiles.signal.SIGTERM)]
+    assert sleeps == [0.2]
+    assert reads == 3
 
 
 def test_end_attach_wakes_watch_before_poll(monkeypatch):

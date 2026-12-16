@@ -196,31 +196,40 @@
   reason: >-
     The code returned beside a good seat list is never read: every caller
     checks the list for None first and uses the code only when it is None.
-- mutant: tools.rigs_up.x_main__mutmut_80
+- mutant: tools.rigs_up.x_main__mutmut_43
+  reason: >-
+    subprocess.run only tests check for truth, so check=None behaves as
+    check=False and a failed start still returns its exit code to be printed.
+- mutant: tools.rigs_up.x_main__mutmut_47
+  reason: >-
+    subprocess.run already uses check=False by default, so dropping the
+    argument leaves the call unchanged and a failed start still returns its
+    exit code to be printed.
+- mutant: tools.rigs_up.x_main__mutmut_107
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "XXotherXX" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_81
+- mutant: tools.rigs_up.x_main__mutmut_108
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_99
+- mutant: tools.rigs_up.x_main__mutmut_126
   reason: >-
     An empty string and None both fail the list check on the next line, which
     prints the same "printed no seat list" line and sets the list to empty.
-- mutant: tools.rigs_up.x_main__mutmut_136
+- mutant: tools.rigs_up.x_main__mutmut_163
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "XXotherXX" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_137
+- mutant: tools.rigs_up.x_main__mutmut_164
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_299
+- mutant: tools.rigs_up.x_main__mutmut_326
   reason: >-
     False and None are both false in the only test of waiting_announced, and it
     is set to True right after the waiting line prints.
-- mutant: tools.rigs_up.x_main__mutmut_349
+- mutant: tools.rigs_up.x_main__mutmut_376
   reason: >-
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
     nanosecond. The run reads the real clock, so no input through the command
@@ -361,6 +370,21 @@
   reason: >-
     _processes validates process_info before this second lookup. Changing the
     second lookup's error label cannot change any reachable result.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_596
+  reason: >-
+    When ending an attach, _processes validates process_info before this second
+    lookup. A missing or invalid process_info raises there with the original
+    source label.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_604
+  reason: >-
+    When ending an attach, _processes validates process_info before this second
+    lookup. Changing the second lookup's error label cannot change any
+    reachable result.
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_605
+  reason: >-
+    When ending an attach, _processes validates process_info before this second
+    lookup. Changing the second lookup's error label cannot change any
+    reachable result.
 - mutant: tools.rig_tiles.x_reconcile__mutmut_4
   reason: >-
     The replacement leaves retries as None only when it was None. plan then
@@ -402,12 +426,7 @@
   reason: >-
     plan and reconcile always pass now to _plan, so its default value is never
     used.
-- mutant: tools.rig_tiles.x__plan__mutmut_78
-  reason: >-
-    Every rig's first row was already read with source rig ps when rig_names
-    was built, so a missing or invalid rigName raises there with the original
-    label; this second read never raises.
-- mutant: tools.rig_tiles.x__plan__mutmut_89
+- mutant: tools.rig_tiles.x__plan__mutmut_79
   reason: >-
     Every rig's first row was already read with source rig ps when rig_names
     was built, so a missing or invalid rigName raises there with the original
@@ -417,12 +436,12 @@
     Every rig's first row was already read with source rig ps when rig_names
     was built, so a missing or invalid rigName raises there with the original
     label; this second read never raises.
-- mutant: tools.rig_tiles.x__plan__mutmut_130
+- mutant: tools.rig_tiles.x__plan__mutmut_91
   reason: >-
-    Every workspace label was already read with source workspace when the
-    workspaces were slugged, so a malformed label raises there; this second read
-    of the matched workspace never raises.
-- mutant: tools.rig_tiles.x__plan__mutmut_134
+    Every rig's first row was already read with source rig ps when rig_names
+    was built, so a missing or invalid rigName raises there with the original
+    label; this second read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_131
   reason: >-
     Every workspace label was already read with source workspace when the
     workspaces were slugged, so a malformed label raises there; this second read
@@ -432,16 +451,17 @@
     Every workspace label was already read with source workspace when the
     workspaces were slugged, so a malformed label raises there; this second read
     of the matched workspace never raises.
-- mutant: tools.rig_tiles.x__plan__mutmut_340
+- mutant: tools.rig_tiles.x__plan__mutmut_136
+  reason: >-
+    Every workspace label was already read with source workspace when the
+    workspaces were slugged, so a malformed label raises there; this second read
+    of the matched workspace never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_341
   reason: >-
     Only panes in searched workspaces outside Jobs tabs get a seat, so a tab in an
     unsearched workspace or a Jobs tab holds no seat tile and is skipped by the
     next check either way.
-- mutant: tools.rig_tiles.x__plan__mutmut_393
-  reason: >-
-    This tab is in a searched workspace, and its label was already read with
-    source tab at the top of the same loop, so this second read never raises.
-- mutant: tools.rig_tiles.x__plan__mutmut_396
+- mutant: tools.rig_tiles.x__plan__mutmut_394
   reason: >-
     This tab is in a searched workspace, and its label was already read with
     source tab at the top of the same loop, so this second read never raises.
@@ -449,15 +469,19 @@
   reason: >-
     This tab is in a searched workspace, and its label was already read with
     source tab at the top of the same loop, so this second read never raises.
-- mutant: tools.rig_tiles.x__plan__mutmut_465
+- mutant: tools.rig_tiles.x__plan__mutmut_398
   reason: >-
-    A pod's home workspace is always searched, so every tab in it already had
-    its label read with source tab in the move loop; this read never raises.
-- mutant: tools.rig_tiles.x__plan__mutmut_468
+    This tab is in a searched workspace, and its label was already read with
+    source tab at the top of the same loop, so this second read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_466
   reason: >-
     A pod's home workspace is always searched, so every tab in it already had
     its label read with source tab in the move loop; this read never raises.
 - mutant: tools.rig_tiles.x__plan__mutmut_469
+  reason: >-
+    A pod's home workspace is always searched, so every tab in it already had
+    its label read with source tab in the move loop; this read never raises.
+- mutant: tools.rig_tiles.x__plan__mutmut_470
   reason: >-
     A pod's home workspace is always searched, so every tab in it already had
     its label read with source tab in the move loop; this read never raises.

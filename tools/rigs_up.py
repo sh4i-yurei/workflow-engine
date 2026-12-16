@@ -124,7 +124,6 @@ def main(argv=None):
                 ["systemctl", "--user", "start", "dev-container.service"],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                text=True,
                 check=False,
             )
             if result.returncode:

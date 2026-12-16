@@ -713,6 +713,66 @@ def test_host_starts_container_unit_before_reexec(monkeypatch, capsys, outcome):
         assert len(warning.splitlines()) == 1
 
 
+@pytest.mark.parametrize("code", [0, 5])
+def test_host_unit_start_keeps_off_the_terminal(
+    fake_rig, tmp_path, monkeypatch, capfd, code
+):
+    _, _, execs = fake_rig
+    binary = tmp_path / "systemctl"
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "tty = os.isatty(0)\n"
+        "input_text = None if tty else sys.stdin.read()\n"
+        "with (Path(__file__).parent / 'systemctl-calls').open('a') as log:\n"
+        "    log.write(json.dumps({'args': sys.argv[1:], 'tty': tty, 'stdin': input_text}) + '\\n')\n"
+        "sys.stdout.buffer.write(bytes([255, 254]) + b' systemctl output\\n')\n"
+        "sys.stderr.buffer.write(bytes([255, 254]) + b' systemctl error\\n')\n"
+        f"sys.exit({code})\n"
+    )
+    binary.chmod(0o755)
+    monkeypatch.delenv("CONTAINER_ID")
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, b"y\n")
+    os.close(write_fd)
+    old_fd = os.dup(0)
+    try:
+        os.dup2(read_fd, 0)
+        os.close(read_fd)
+        assert rigs_up.main(["--wait-seconds", "5"]) == 0
+    finally:
+        os.dup2(old_fd, 0)
+        os.close(old_fd)
+    out, err = capfd.readouterr()
+    assert out.splitlines() == ["rigs-up: entering the dev container"]
+    assert err == (
+        "" if code == 0 else "rigs-up: could not start dev-container.service (exit 5)\n"
+    )
+    calls = [
+        json.loads(line)
+        for line in (tmp_path / "systemctl-calls").read_text().splitlines()
+    ]
+    assert calls == [
+        {
+            "args": ["--user", "start", "dev-container.service"],
+            "tty": False,
+            "stdin": "",
+        }
+    ]
+    assert execs == [
+        [
+            "distrobox",
+            "enter",
+            "dev",
+            "--",
+            str(ROOT / "tools/rigs_up.py"),
+            "--wait-seconds",
+            "5",
+        ]
+    ]
+
+
 def test_inside_the_container_the_unit_is_not_started(fake_rig, monkeypatch):
     started = []
     run = rigs_up.subprocess.run
