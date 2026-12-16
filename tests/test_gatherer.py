@@ -4,6 +4,7 @@ The command line runs in-process, so coverage and mutation see it. Only the fake
 ``rig`` on ``PATH`` runs as a separate process, as the real one does.
 """
 
+import importlib
 import io
 import json
 import os
@@ -28,8 +29,14 @@ PI_FILES = (
 )
 
 
-def run_cli(args, *, stdin="", getcwd=None):
-    """Run ``gatherer.py <args>`` in this process and return what a shell would see."""
+def run_cli(args, *, stdin="", getcwd=None, as_script=False):
+    """Run ``gatherer.py <args>`` in this process and return what a shell would see.
+
+    The module is imported under its own name, so mutation testing can tell which
+    test reached which function: run as ``__main__``, every function would be
+    recorded under that name and match no mutant. ``as_script`` runs it the way
+    ``python tools/gatherer.py`` does, for the one test of the script guard.
+    """
     if not SCRIPT.exists():
         return SimpleNamespace(
             returncode=2, stdout="", stderr=f"can't open file {SCRIPT}"
@@ -45,7 +52,10 @@ def run_cli(args, *, stdin="", getcwd=None):
         os.getcwd = lambda: getcwd
     sys.modules.pop("tools.gatherer", None)
     try:
-        runpy.run_module("tools.gatherer", run_name="__main__")
+        if as_script:
+            runpy.run_module("tools.gatherer", run_name="__main__")
+        else:
+            sys.exit(importlib.import_module("tools.gatherer").run(args))
         code = 0
     except SystemExit as exit_:
         code = exit_.code if isinstance(exit_.code, int) else 1
@@ -406,6 +416,11 @@ def test_p10_each_rule_refuses_on_its_own(rig, tmp_path, invalid, rule):
         # Lines are counted by newline, as Pi's read counts them, so a form feed
         # does not start a new line.
         ("one\x0ctwo\nthree\n", block("src/f.py:2", ["three"])),
+        # The answer is split the same way, so a quoted line may hold them too.
+        ("one\x0ctwo\nthree\n", block("src/f.py:1", ["one\x0ctwo"])),
+        ("one\u2028two\nthree\n", block("src/f.py:1-2", ["one\u2028two", "three"])),
+        # A file holding one newline has one blank line.
+        ("\n", block("src/f.py:1", [""])),
         # A last line with no newline still counts.
         ("one\ntwo", block("src/f.py:2", ["two"])),
     ],
@@ -413,7 +428,7 @@ def test_p10_each_rule_refuses_on_its_own(rig, tmp_path, invalid, rule):
 def test_p10_lines_are_counted_as_pi_counts_them(rig, tmp_path, content, answer):
     source = tmp_path / "src/f.py"
     source.parent.mkdir(parents=True)
-    source.write_text(content)
+    source.write_text(content, encoding="utf-8")
     result, calls = rig(["answer", "row-a"], [reply({})], stdin=answer, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     assert calls[0][-1] == f"--resolution={answer}"
@@ -424,6 +439,8 @@ def test_p10_lines_are_counted_as_pi_counts_them(rig, tmp_path, content, answer)
     [
         # With a trailing newline the file has two lines, not three.
         ("one\ntwo\n", block("src/f.py:3", [""]), "src/f.py:3: line past end"),
+        # An empty file has no lines, so even line 1 is past its end.
+        ("", block("src/f.py:1", [""]), "src/f.py:1: line past end"),
         # The block ends at its blank line: a short quote is caught, not padded
         # out with the prose after it.
         (
@@ -887,6 +904,13 @@ def test_p13b_launch_outside_a_repository_fails_closed(sandbox, monkeypatch):
     with pytest.raises(gatherer.GathererError, match="cannot identify repository"):
         launch_in(sandbox, monkeypatch, loose)
     assert sandbox.execs == []
+
+
+def test_script_entry_point_runs_the_command_line():
+    result = run_cli(["x"], as_script=True)
+    assert result.returncode == 1
+    assert result.stderr == "unknown command x\n"
+    assert result.stdout == ""
 
 
 @pytest.mark.parametrize(

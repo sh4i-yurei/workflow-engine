@@ -158,6 +158,9 @@ def file_lines(reference, name):
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         raise GathererError(f"{reference}: file is not UTF-8 text") from None
+    if not text:
+        # An empty file has no lines to quote, so any cite of it is past the end.
+        return []
     return text.removesuffix("\n").split("\n")
 
 
@@ -324,8 +327,8 @@ def launch(command):
     os.execv(bwrap, args)
 
 
-def main(argv=None):
-    arguments = list(sys.argv[1:] if argv is None else argv)
+def main(argv):
+    arguments = list(argv)
     if not arguments:
         raise GathererError("expected take, cap, answer, fail or launch")
     command = arguments.pop(0)
@@ -361,12 +364,22 @@ def main(argv=None):
     return 0
 
 
-if __name__ == "__main__":
+def run(argv=None):
+    """Run the command line and return its exit status.
+
+    A refusal is reported where its caller reads it: as a JSON action for
+    ``take``, which the extension parses, and on stderr for the rest.
+    """
+    arguments = list(sys.argv[1:] if argv is None else argv)
     try:
-        sys.exit(main())
+        return main(arguments)
     except GathererError as error:
-        if sys.argv[1:2] == ["take"]:
+        if arguments[:1] == ["take"]:
             print(json.dumps({"action": "error", "message": str(error)}))
         else:
             print(error, file=sys.stderr)
-        sys.exit(1)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(run())
