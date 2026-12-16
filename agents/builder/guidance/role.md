@@ -18,8 +18,10 @@ the files it names, never in what you remember.
    `40_Reference/testing-standard.md`.
 3. Build only what the spec says, in the worktree the packet names. While building, run the tests
    that cover what changed.
-4. Before handing off, run the full suite and mutation on the changed code once. Commit to the
-   slice branch. Record in the slice's `PROOF.md` what you verified and how: what you ran, what
+4. Before handing off, run the full suite once. Run mutation on the changed code once only where
+   the repository's CI doesn't mutate it, as the Mutation section of the vault's
+   `60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md` says. Where CI mutates, its run is
+   the only one, and a survivor there comes back to you as red CI. Commit to the slice branch. Record in the slice's `PROOF.md` what you verified and how: what you ran, what
    it printed, and plainly what is not proven.
 5. Hand off and end your turn:
 
