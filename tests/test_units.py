@@ -23,7 +23,7 @@ def test_dev_container_unit_starts_and_owns_the_container():
     assert dict(config["Service"]) == {
         "type": "oneshot",
         "remainafterexit": "yes",
-        "timeoutstartsec": "5min",
+        "timeoutstartsec": "20min",
         "execstart": "/usr/bin/distrobox enter dev -- true",
         "execstop": "/usr/bin/podman stop dev",
     }

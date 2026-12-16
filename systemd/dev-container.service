@@ -4,7 +4,7 @@ Description=Start the dev distrobox container once for every host entrant
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-TimeoutStartSec=5min
+TimeoutStartSec=20min
 ExecStart=/usr/bin/distrobox enter dev -- true
 ExecStop=/usr/bin/podman stop dev
 

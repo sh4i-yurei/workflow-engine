@@ -299,6 +299,8 @@ cleanup() {{
 }}
 trap cleanup EXIT
 distrobox create --name "$box" --image registry.fedoraproject.org/fedora-toolbox:44 --yes
+distrobox enter "$box" -- true
+podman stop "$box" >/dev/null
 test "$(podman inspect --format '{{{{.State.Running}}}}' "$box")" = false
 mkdir -p "$folder"
 printf '%s' {shlex.quote(encoded_service)} | base64 -d > "$folder/$unit"
