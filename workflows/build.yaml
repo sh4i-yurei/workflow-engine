@@ -42,9 +42,10 @@ workflow:
       actor_role: builder
       objective: >
         Build the slice in the worktree its packet names, tests first. Run the tests that cover
-        what changed while building. Before handing off, run the full suite and mutation on the
-        changed code once, commit to the slice branch, and record the evidence in the slice's
-        PROOF.md. On a return from review or CI, fix what the packet names and nothing else.
+        what changed while building. Before handing off, run the full suite once, and run
+        mutation on the changed code once only where the repository's CI doesn't mutate it
+        (codex-build-loop.md, Mutation); where CI mutates, its run is the only one. Commit to the
+        slice branch and record the evidence in the slice's PROOF.md. On a return from review or CI, fix what the packet names and nothing else.
       allowed_exits: [handoff, waiting, failed]
       next_hop:
         on:
