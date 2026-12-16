@@ -11,6 +11,7 @@ from pathlib import Path
 import queue
 import re
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -226,6 +227,7 @@ def _plan(desired, actual, retries=None, now=0, launched=(), pod_workspaces=None
     tabs = _field(actual, "tabs", "herdr", list)
     panes = _field(actual, "panes", "herdr", list)
     issues, actions, quiet = [], [], set()
+    ending = set()
     rig_names = {
         _field(spec["rows"][0], "rigName", "rig ps")
         for specs in desired.values()
@@ -437,7 +439,18 @@ def _plan(desired, actual, retries=None, now=0, launched=(), pod_workspaces=None
                 if not _running(row):
                     issues.append({"seat": logical, "reason": "seat stopped"})
                 elif _attached(pane, row["canonicalSessionName"]):
-                    retries.pop(pane["pane_id"], None)
+                    if _agent_differs(row, pane):
+                        actions.append(
+                            {
+                                "kind": "end_attach",
+                                "pane_id": pane["pane_id"],
+                                "session": row["canonicalSessionName"],
+                            }
+                        )
+                        retries[pane["pane_id"]] = {"count": 0, "next": now}
+                        ending.add(pane["pane_id"])
+                    else:
+                        retries.pop(pane["pane_id"], None)
                 elif any(
                     process.get("unknown")
                     for process in pane.get("processes", [])
@@ -449,6 +462,7 @@ def _plan(desired, actual, retries=None, now=0, launched=(), pod_workspaces=None
                     issues.append({"seat": logical, "reason": "pane busy"})
                     continue
                 elif not _agent_differs(row, pane):
+                    issues.append({"seat": logical, "reason": "tile not attached"})
                     ready, limit = _retry(
                         retries,
                         pane["pane_id"],
@@ -471,6 +485,8 @@ def _plan(desired, actual, retries=None, now=0, launched=(), pod_workspaces=None
             if logical in duplicate or logical in quiet or not _running(rows[logical]):
                 continue
             pane = found[0]
+            if pane["pane_id"] in ending:
+                continue
             if _agent_differs(rows[logical], pane):
                 issues.append({"seat": logical, "reason": "pane agent differs"})
             argv, agent = _command(rows[logical])
@@ -931,6 +947,36 @@ class CLIAdapter:
             self._call(
                 "herdr", "pane", "run", action["pane_id"], shlex.join(action["argv"])
             )
+        elif kind == "end_attach":
+
+            def process_info():
+                reply = self._herdr("pane", "process-info", "--pane", action["pane_id"])
+                result = _field(reply, "result", "pane process-info", dict)
+                processes = _processes(result)
+                info = _field(result, "process_info", "pane process-info", dict)
+                return processes, info
+
+            processes, info = process_info()
+            group = info.get("foreground_process_group_id")
+            shell = info.get("shell_pid")
+            if (
+                not _attached({"processes": processes}, action["session"])
+                or type(group) is not int
+                or group <= 1
+                or type(shell) is not int
+                or group == shell
+            ):
+                return {"skipped": "pane changed"}
+            os.kill(-group, signal.SIGTERM)
+            deadline = time.monotonic() + 5
+            while True:
+                _, info = process_info()
+                if info.get("foreground_process_group_id") == info.get("shell_pid"):
+                    return {"ended": True}
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return {"ended": False}
+                time.sleep(min(0.2, remaining))
         elif kind == "report":
             process_result = _field(
                 self._herdr("pane", "process-info", "--pane", action["pane_id"]),
@@ -999,6 +1045,8 @@ def watch(adapter, clock=None, stop=None):
             launches.update(running - previous_running)
             previous_running = running
             result = reconcile(adapter, retries, now=clock(), launched=launches)
+            if any(action["kind"] == "end_attach" for action in result["actions"]):
+                wakeups.put(("end_attach", ()))
             print(
                 json.dumps(
                     {

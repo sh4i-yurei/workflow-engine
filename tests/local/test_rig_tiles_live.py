@@ -8,9 +8,12 @@ relaunch the agent seat and restart that herdr session. Never use a production
 rig or the default herdr session.
 """
 
+import base64
 import json
 import os
+from pathlib import Path
 import queue
+import shlex
 import signal
 import subprocess
 import threading
@@ -160,6 +163,192 @@ def test_01_creates_one_tile_per_running_seat(live):
         assert pane["pane_id"]
         _until(lambda: _attached(live, logical, name))
     print(json.dumps({"case": 1, "tabs": [tab.get("label") for tab in tabs]}))
+
+
+def test_05_idle_tile_is_reported_and_wrong_agent_is_replaced(live):
+    row = live["agent"]
+    assert row["runtime"] == "claude-code", "use a throwaway Claude agent seat"
+    logical, name = row["logicalId"], row["canonicalSessionName"]
+    pane_id = _pane(live, logical)["pane_id"]
+    terminal = json.loads(_call("rig", "terminal", "status", "--json"))
+    socket_path = terminal["tmux"]["socketPath"]
+
+    def session_id():
+        return _call(
+            "tmux",
+            "-S",
+            socket_path,
+            "display-message",
+            "-p",
+            "-t",
+            name,
+            "#{session_id}",
+        ).strip()
+
+    before = session_id()
+    first = _pane(live, logical)
+    assert rig_tiles._attached(first, name)
+    group = first["foreground_process_group_id"]
+    assert type(group) is int and group > 1 and group != first["shell_pid"]
+    os.kill(-group, signal.SIGTERM)
+    _until(lambda: rig_tiles._idle_shell(_pane(live, logical)))
+    assert {"seat": logical, "reason": "tile not attached"} in rig_tiles.status(
+        live["adapter"]
+    )
+    print(json.dumps({"case": "L1", "pane_id": pane_id, "issue": "tile not attached"}))
+
+    try:
+        _call(
+            "herdr",
+            "--session",
+            live["session"],
+            "pane",
+            "run",
+            pane_id,
+            f"env HERDR_AGENT=codex rig terminal attach {name}",
+        )
+        _until(
+            lambda: (
+                _pane(live, logical).get("agent") == "codex"
+                and _attached(live, logical, name)
+            )
+        )
+        retries = {}
+        ended = rig_tiles.reconcile(live["adapter"], retries, now=time.monotonic())
+        assert {"kind": "end_attach", "pane_id": pane_id, "session": name} in ended[
+            "actions"
+        ]
+        _until(lambda: rig_tiles._idle_shell(_pane(live, logical)))
+        attached = rig_tiles.reconcile(live["adapter"], retries, now=time.monotonic())
+        assert any(
+            action["kind"] == "run" and action["pane_id"] == pane_id
+            for action in attached["actions"]
+        )
+        _until(
+            lambda: (
+                _pane(live, logical).get("agent") == "claude"
+                and _attached(live, logical, name)
+            )
+        )
+        rig_tiles.reconcile(live["adapter"], now=time.monotonic())
+        assert _pane(live, logical)["report_source"] == "rig-tiles"
+        assert session_id() == before
+        assert any(
+            r["canonicalSessionName"] == name and r["sessionStatus"] == "running"
+            for r in live["adapter"].read_rig_ps()
+        )
+        print(
+            json.dumps(
+                {
+                    "case": "L2",
+                    "pane_id": pane_id,
+                    "agent": "claude",
+                    "report": "rig-tiles",
+                    "session_id": before,
+                }
+            )
+        )
+    finally:
+        current = _pane(live, logical)
+        if current.get("agent") != "claude" or not _attached(live, logical, name):
+            if rig_tiles._attached(current, name):
+                live["adapter"].apply(
+                    {"kind": "end_attach", "pane_id": pane_id, "session": name}
+                )
+            rig_tiles.reconcile(live["adapter"], now=time.monotonic(), launched=(name,))
+
+
+def test_06_throwaway_container_unit_serializes_starts():
+    root = Path(__file__).resolve().parents[2]
+    box = "tile-test-box"
+    assert box != "dev"
+    unit = "tile-test-dev-container.service"
+    dependent = "tile-test-dependent.service"
+    log = root / ".tile-test-box-starts.log"
+    source = (root / "systemd/dev-container.service").read_text()
+    service = (
+        source.replace("enter dev -- true", f"enter {box} -- true")
+        .replace("stop dev", f"stop {box}")
+        .replace(
+            "[Service]", f"[Service]\nExecStartPre=/usr/bin/sh -c 'echo start >> {log}'"
+        )
+    )
+    assert service != source and "enter dev -- true" not in service
+    dependency = (
+        f"[Unit]\nRequires={unit}\nAfter={unit}\n"
+        f"[Service]\nType=oneshot\nExecStart=/usr/bin/distrobox enter {box} -- true\n"
+    )
+    encoded_service = base64.b64encode(service.encode()).decode()
+    encoded_dependency = base64.b64encode(dependency.encode()).decode()
+    script = f"""
+set -euo pipefail
+box={shlex.quote(box)}
+unit={shlex.quote(unit)}
+dependent={shlex.quote(dependent)}
+log={shlex.quote(str(log))}
+folder="$HOME/.config/systemd/user"
+if podman container exists "$box" || test -e "$folder/$unit" || test -e "$folder/$dependent" || test -e "$log"; then
+  echo 'throwaway names are already in use' >&2
+  exit 1
+fi
+cleanup() {{
+  systemctl --user stop "$dependent" "$unit" >/dev/null 2>&1 || true
+  rm -f "$folder/$dependent" "$folder/$unit" "$log"
+  systemctl --user daemon-reload
+  podman rm -f "$box" >/dev/null 2>&1 || true
+}}
+trap cleanup EXIT
+distrobox create --name "$box" --image registry.fedoraproject.org/fedora-toolbox:44 --yes
+distrobox enter "$box" -- true
+podman stop "$box" >/dev/null
+test "$(podman inspect --format '{{{{.State.Running}}}}' "$box")" = false
+mkdir -p "$folder"
+printf '%s' {shlex.quote(encoded_service)} | base64 -d > "$folder/$unit"
+printf '%s' {shlex.quote(encoded_dependency)} | base64 -d > "$folder/$dependent"
+systemctl --user daemon-reload
+systemctl --user start "$unit" & first=$!
+systemctl --user start "$unit" & second=$!
+wait "$first"
+wait "$second"
+test "$(wc -l < "$log")" -eq 1
+echo 'callers=0,0 execstart=1'
+test "$(podman inspect --format '{{{{.State.Running}}}}' "$box")" = true
+conmon=$(podman inspect --format '{{{{.State.ConmonPid}}}}' "$box")
+group=$(cat "/proc/$conmon/cgroup")
+case "$group" in *"$unit"*) ;; *) echo "conmon in wrong cgroup: $group" >&2; exit 1;; esac
+echo "conmon_cgroup=$group"
+systemctl --user start "$dependent"
+systemctl --user stop "$dependent"
+test "$(podman inspect --format '{{{{.State.Running}}}}' "$box")" = true
+echo 'dependent_stopped_box_running=true'
+systemctl --user stop "$unit"
+test "$(podman inspect --format '{{{{.State.Running}}}}' "$box")" = false
+echo 'unit_stopped_box_running=false'
+cleanup
+trap - EXIT
+test ! -e "$folder/$unit" && test ! -e "$folder/$dependent" && test ! -e "$log"
+if podman container exists "$box"; then exit 1; fi
+echo 'box_and_units_removed=true'
+"""
+    result = subprocess.run(
+        [
+            "systemd-run",
+            "--user",
+            "--wait",
+            "--pipe",
+            "--collect",
+            "--quiet",
+            "/usr/bin/bash",
+            "-c",
+            script,
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    print(result.stdout)
 
 
 def test_02_busy_pane_keeps_its_foreground_and_screen(live):

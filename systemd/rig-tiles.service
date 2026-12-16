@@ -1,5 +1,7 @@
 [Unit]
 Description=Reconcile herdr tiles with OpenRig seats
+Requires=dev-container.service
+After=dev-container.service
 StartLimitIntervalSec=300
 StartLimitBurst=5
 

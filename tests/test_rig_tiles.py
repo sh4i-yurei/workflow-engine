@@ -140,7 +140,7 @@ class FakeAdapter:
             new_id = f"split-{len(self.state['panes']) + 1}"
             self.state["panes"].append(pane("", action["tab_id"], False, new_id, False))
             return {"pane_id": new_id}
-        if kind in ("rename_pane", "run", "report"):
+        if kind in ("rename_pane", "run", "report", "end_attach"):
             target = next(
                 p for p in self.state["panes"] if p["pane_id"] == action["pane_id"]
             )
@@ -155,6 +155,11 @@ class FakeAdapter:
                     if "HERDR_AGENT=claude" in action["argv"]
                     else None
                 )
+            elif kind == "end_attach":
+                target["processes"] = [{"args": ["bash"]}]
+                target["foreground_process_group_id"] = target["shell_pid"]
+                target["agent"] = None
+                target["report_source"] = None
             else:
                 target["report_source"] = "rig-tiles"
         return {}
@@ -1749,7 +1754,10 @@ def test_plan_repairs_a_later_seat_when_an_earlier_one_has_no_tile():
                 ],
             }
         ],
-        "issues": [{"seat": "p.owner", "reason": "missing tile"}],
+        "issues": [
+            {"seat": "p.owner", "reason": "missing tile"},
+            {"seat": "p.builder", "reason": "tile not attached"},
+        ],
     }
 
 
@@ -1934,7 +1942,11 @@ def test_b6_busy_middle_pane_does_not_block_other_seats():
     assert [
         action["pane_id"] for action in result["actions"] if action["kind"] == "run"
     ] == ["pane-p.owner", "pane-p.reviewer"]
-    assert result["issues"] == [{"seat": "p.builder", "reason": "pane busy"}]
+    assert result["issues"] == [
+        {"seat": "p.owner", "reason": "tile not attached"},
+        {"seat": "p.builder", "reason": "pane busy"},
+        {"seat": "p.reviewer", "reason": "tile not attached"},
+    ]
 
 
 @pytest.mark.parametrize(
@@ -3153,10 +3165,20 @@ def owner_plan(runtime, agent, idle, retries=None, now=100):
 @pytest.mark.parametrize("idle", [False, True], ids=["attached", "idle"])
 def test_r6_tile_running_the_wrong_agent_is_reported(idle):
     retries = {}
-    expected = {
-        "actions": [],
-        "issues": [{"seat": "p.owner", "reason": "pane agent differs"}],
-    }
+    expected = (
+        {"actions": [], "issues": [{"seat": "p.owner", "reason": "pane agent differs"}]}
+        if idle
+        else {
+            "actions": [
+                {
+                    "kind": "end_attach",
+                    "pane_id": "pane-p.owner",
+                    "session": "p-owner@tile-test",
+                }
+            ],
+            "issues": [],
+        }
+    )
     assert owner_plan("codex", "claude", idle, retries, now=100) == expected
     assert owner_plan("codex", "claude", idle, retries, now=200) == expected
 
@@ -3178,7 +3200,7 @@ def test_r7_tile_without_a_known_agent_keeps_todays_plan():
                 ],
             }
         ],
-        "issues": [],
+        "issues": [{"seat": "p.owner", "reason": "tile not attached"}],
     }
 
 
@@ -3195,8 +3217,416 @@ def test_r8_runtime_without_an_expected_agent_keeps_todays_plan():
                 "argv": ["rig", "terminal", "attach", "p-owner@tile-test"],
             }
         ],
+        "issues": [{"seat": "p.owner", "reason": "tile not attached"}],
+    }
+
+
+def test_status_names_an_idle_unattached_tile():
+    row = seat("owner")
+    fake = FakeAdapter(
+        rows=[row], state=actual([pane("p.owner", running=False)], [dict(OWNER_TAB)])
+    )
+    assert rig_tiles.status(fake) == [
+        {"seat": "p.owner", "reason": "tile not attached"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "retry, expected",
+    [
+        ({"count": 3, "next": 0}, ["tile not attached", "attach keeps exiting"]),
+        ({"count": 1, "next": 200}, ["tile not attached"]),
+    ],
+)
+def test_unattached_tile_is_named_while_retry_waits_or_exhausts(retry, expected):
+    retries = {"pane-p.owner": retry}
+    result = rig_tiles.plan(
+        desired_of([seat("owner", runtime="codex")]),
+        actual([pane("p.owner", running=False)], [dict(OWNER_TAB)]),
+        retries,
+        now=100,
+    )
+    assert result["actions"] == []
+    assert [issue["reason"] for issue in result["issues"]] == expected
+
+
+@pytest.mark.parametrize("mode", ["busy", "unknown", "different"])
+def test_unattached_issue_excludes_other_pane_states(mode):
+    found = pane("p.owner", running=False)
+    if mode == "busy":
+        found["foreground_process_group_id"] = 202
+    elif mode == "unknown":
+        found["processes"] = [{"args": [], "unknown": True}]
+    else:
+        found["agent"] = "claude"
+    result = rig_tiles.plan(
+        desired_of([seat("owner", runtime="codex")]),
+        actual([found], [dict(OWNER_TAB)]),
+    )
+    assert "tile not attached" not in [issue["reason"] for issue in result["issues"]]
+
+
+def test_wrong_attached_agent_is_ended_and_next_pass_reattaches_immediately():
+    retries = {}
+    found = pane("p.owner")
+    result = rig_tiles.plan(
+        desired_of([seat("owner", runtime="codex")]),
+        actual([found], [dict(OWNER_TAB)]),
+        retries,
+        now=100,
+    )
+    assert result == {
+        "actions": [
+            {
+                "kind": "end_attach",
+                "pane_id": "pane-p.owner",
+                "session": "p-owner@tile-test",
+            }
+        ],
         "issues": [],
     }
+    assert retries == {"pane-p.owner": {"count": 0, "next": 100}}
+    found["processes"] = [{"args": ["bash"]}]
+    found["foreground_process_group_id"] = 101
+    found["agent"] = None
+    next_pass = rig_tiles.plan(
+        desired_of([seat("owner", runtime="codex")]),
+        actual([found], [dict(OWNER_TAB)]),
+        retries,
+        now=100,
+    )
+    assert next_pass["actions"] == [
+        {
+            "kind": "run",
+            "pane_id": "pane-p.owner",
+            "argv": [
+                "env",
+                "HERDR_AGENT=codex",
+                "rig",
+                "terminal",
+                "attach",
+                "p-owner@tile-test",
+            ],
+        }
+    ]
+
+
+def test_wrong_attached_agent_resets_retry_for_immediate_reattach():
+    retries = {"pane-p.owner": {"count": 2, "next": 200}}
+    found = pane("p.owner")
+    rig_tiles.plan(
+        desired_of([seat("owner", runtime="codex")]),
+        actual([found], [dict(OWNER_TAB)]),
+        retries,
+        now=100,
+    )
+    found["processes"] = [{"args": ["bash"]}]
+    found["foreground_process_group_id"] = 101
+    found["agent"] = None
+    next_pass = rig_tiles.plan(
+        desired_of([seat("owner", runtime="codex")]),
+        actual([found], [dict(OWNER_TAB)]),
+        retries,
+        now=100,
+    )
+    assert [action["kind"] for action in next_pass["actions"]] == ["run"]
+
+
+def test_wrong_agent_in_shell_attach_form_is_ended():
+    found = pane("p.owner")
+    found["processes"] = [
+        {"args": ["sh", "-c", "attach", "openrig-tile", "p-owner@tile-test"]}
+    ]
+    result = rig_tiles.plan(
+        desired_of([seat("owner", runtime="codex")]), actual([found], [dict(OWNER_TAB)])
+    )
+    assert result == {
+        "actions": [
+            {
+                "kind": "end_attach",
+                "pane_id": "pane-p.owner",
+                "session": "p-owner@tile-test",
+            }
+        ],
+        "issues": [],
+    }
+
+
+def test_ending_one_attach_still_reports_the_next_seat():
+    owner = pane("p.owner")
+    builder = pane("p.builder", reported=False)
+    result = rig_tiles.plan(
+        desired_of([seat("owner", runtime="codex"), seat("builder")]),
+        actual([owner, builder], [dict(TAB)]),
+    )
+    assert result == {
+        "actions": [
+            {
+                "kind": "end_attach",
+                "pane_id": "pane-p.owner",
+                "session": "p-owner@tile-test",
+            },
+            {
+                "kind": "report",
+                "pane_id": "pane-p.builder",
+                "agent": "claude",
+                "argv": [
+                    "env",
+                    "HERDR_AGENT=claude",
+                    "rig",
+                    "terminal",
+                    "attach",
+                    "p-builder@tile-test",
+                ],
+            },
+        ],
+        "issues": [],
+    }
+
+
+@pytest.mark.parametrize(
+    "runtime, agent, idle, expected",
+    [
+        (
+            "claude-code",
+            "claude",
+            False,
+            {
+                "actions": [
+                    {
+                        "kind": "report",
+                        "pane_id": "pane-p.owner",
+                        "agent": "claude",
+                        "argv": [
+                            "env",
+                            "HERDR_AGENT=claude",
+                            "rig",
+                            "terminal",
+                            "attach",
+                            "p-owner@tile-test",
+                        ],
+                    }
+                ],
+                "issues": [],
+            },
+        ),
+        ("codex", None, False, {"actions": [], "issues": []}),
+        (
+            "codex",
+            "claude",
+            True,
+            {
+                "actions": [],
+                "issues": [{"seat": "p.owner", "reason": "pane agent differs"}],
+            },
+        ),
+        ("terminal", "claude", False, {"actions": [], "issues": []}),
+    ],
+    ids=["same-agent", "attached-no-agent", "idle-differs", "terminal"],
+)
+def test_attach_that_matches_or_cannot_differ_is_not_ended(
+    runtime, agent, idle, expected
+):
+    found = pane("p.owner", reported=False)
+    found["agent"] = agent
+    if idle:
+        found["processes"] = [{"args": ["bash"]}]
+        found["foreground_process_group_id"] = found["shell_pid"]
+    retries = {}
+    result = rig_tiles.plan(
+        desired_of([seat("owner", runtime=runtime)]),
+        actual([found], [dict(OWNER_TAB)]),
+        retries,
+        now=100,
+    )
+    assert result == expected
+    assert "end_attach" not in [action["kind"] for action in result["actions"]]
+
+
+def test_fake_adapter_end_attach_returns_to_idle_shell():
+    fake = FakeAdapter(state=actual([pane("p.owner")], [dict(OWNER_TAB)]))
+    fake.apply(
+        {
+            "kind": "end_attach",
+            "pane_id": "pane-p.owner",
+            "session": "p-owner@tile-test",
+        }
+    )
+    found = fake.state["panes"][0]
+    assert found["processes"] == [{"args": ["bash"]}]
+    assert found["foreground_process_group_id"] == found["shell_pid"]
+    assert found["agent"] is None
+
+
+def apply_end_attach(adapter, action):
+    try:
+        return adapter.apply(action)
+    except ValueError as error:
+        return {"unsupported": str(error)}
+
+
+@pytest.mark.parametrize(
+    "fresh",
+    ["shell", "other-session", "same-group", "group-one", "no-group", "no-shell"],
+)
+def test_end_attach_skips_a_changed_or_unsafe_process(monkeypatch, fresh):
+    calls = []
+    adapter = rig_tiles.CLIAdapter()
+
+    def read(*args):
+        calls.append(args)
+        group = {"shell": 101, "same-group": 101, "group-one": 1, "no-group": None}
+        argv = (
+            ["bash"]
+            if fresh == "shell"
+            else [
+                "rig",
+                "terminal",
+                "attach",
+                "other@tile-test" if fresh == "other-session" else "p-owner@tile-test",
+            ]
+        )
+        return {
+            "result": {
+                "process_info": {
+                    "shell_pid": None if fresh == "no-shell" else 101,
+                    "foreground_process_group_id": group.get(fresh, 202),
+                    "foreground_processes": [{"argv": argv}],
+                }
+            }
+        }
+
+    monkeypatch.setattr(adapter, "_herdr", read)
+    monkeypatch.setattr(
+        rig_tiles.os, "kill", lambda *args: pytest.fail("signalled a changed pane")
+    )
+    assert apply_end_attach(
+        adapter, {"kind": "end_attach", "pane_id": "p1", "session": "p-owner@tile-test"}
+    ) == {"skipped": "pane changed"}
+    assert calls == [("pane", "process-info", "--pane", "p1")]
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_end_attach_signals_once_and_waits_for_shell(monkeypatch, ends):
+    adapter = rig_tiles.CLIAdapter()
+    signals, sleeps = [], []
+    reads = 0
+    ticks = iter([0, 0.2, 0.4, 5.0, 5.0])
+
+    def read(*args):
+        nonlocal reads
+        reads += 1
+        group = 101 if ends and reads > 1 else 202
+        argv = (
+            ["bash"]
+            if group == 101
+            else ["rig", "terminal", "attach", "p-owner@tile-test"]
+        )
+        return {
+            "result": {
+                "process_info": {
+                    "shell_pid": 101,
+                    "foreground_process_group_id": group,
+                    "foreground_processes": [{"argv": argv}],
+                }
+            }
+        }
+
+    monkeypatch.setattr(adapter, "_herdr", read)
+    monkeypatch.setattr(rig_tiles.os, "kill", lambda *args: signals.append(args))
+    monkeypatch.setattr(rig_tiles.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(rig_tiles.time, "sleep", sleeps.append)
+    assert apply_end_attach(
+        adapter, {"kind": "end_attach", "pane_id": "p1", "session": "p-owner@tile-test"}
+    ) == {"ended": ends}
+    assert signals == [(-202, rig_tiles.signal.SIGTERM)]
+    assert all(seconds <= 5 for seconds in sleeps)
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({}, "pane process-info: missing or invalid result"),
+        ({"result": {}}, "pane process-info: missing or invalid process_info"),
+    ],
+    ids=["no-result", "no-process-info"],
+)
+def test_end_attach_needs_a_valid_process_reading(monkeypatch, reply, expected):
+    adapter = rig_tiles.CLIAdapter()
+    monkeypatch.setattr(adapter, "_herdr", lambda *args: reply)
+    monkeypatch.setattr(
+        rig_tiles.os, "kill", lambda *args: pytest.fail("signalled without a reading")
+    )
+    assert apply_end_attach(
+        adapter, {"kind": "end_attach", "pane_id": "p1", "session": "p-owner@tile-test"}
+    ) == {"unsupported": expected}
+
+
+def test_end_attach_polls_every_fifth_of_a_second_until_the_limit(monkeypatch):
+    # Group 2 is the lowest group that may be signalled. The attach is still in
+    # front at 4.5 seconds and gone at the next poll, 0.2 seconds later.
+    adapter = rig_tiles.CLIAdapter()
+    signals, sleeps = [], []
+    reads = 0
+    ticks = iter([0, 4.5])
+
+    def read(*args):
+        nonlocal reads
+        reads += 1
+        group = 101 if reads > 2 else 2
+        argv = (
+            ["bash"]
+            if group == 101
+            else ["rig", "terminal", "attach", "p-owner@tile-test"]
+        )
+        return {
+            "result": {
+                "process_info": {
+                    "shell_pid": 101,
+                    "foreground_process_group_id": group,
+                    "foreground_processes": [{"argv": argv}],
+                }
+            }
+        }
+
+    monkeypatch.setattr(adapter, "_herdr", read)
+    monkeypatch.setattr(rig_tiles.os, "kill", lambda *args: signals.append(args))
+    monkeypatch.setattr(rig_tiles.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(rig_tiles.time, "sleep", sleeps.append)
+    assert apply_end_attach(
+        adapter, {"kind": "end_attach", "pane_id": "p1", "session": "p-owner@tile-test"}
+    ) == {"ended": True}
+    assert signals == [(-2, rig_tiles.signal.SIGTERM)]
+    assert sleeps == [0.2]
+    assert reads == 3
+
+
+def test_end_attach_wakes_watch_before_poll(monkeypatch):
+    harness = WatchHarness(monkeypatch, ["wake", "wake", "stop"])
+    scripted_get = harness.wakes.get
+
+    def get_or_poll(timeout):
+        try:
+            return scripted_get(timeout)
+        except IndexError:
+            return "poll", ()
+
+    harness.wakes.get = get_or_poll
+    seen = 0
+
+    def reconcile(adapter, retries=None, now=0, launched=()):
+        nonlocal seen
+        seen += 1
+        return {"actions": [{"kind": "end_attach"}] if seen == 1 else [], "issues": []}
+
+    monkeypatch.setattr(rig_tiles, "reconcile", reconcile)
+    with pytest.raises(StopIteration):
+        rig_tiles.watch(
+            SimpleNamespace(read_rig_ps=lambda: [seat("owner")]),
+            clock=harness.clock,
+        )
+    assert json.loads(harness.printed[1][0][0])["wake"] == ["end_attach"]
+    assert harness.wakes.timeouts[1] < 60
 
 
 def run_events(monkeypatch, lines):
