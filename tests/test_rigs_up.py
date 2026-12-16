@@ -4,6 +4,7 @@ import re
 import runpy
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -528,6 +529,9 @@ def test_host_reexec(fake_rig, capsys, monkeypatch, container):
         monkeypatch.delenv("CONTAINER_ID")
     else:
         monkeypatch.setenv("CONTAINER_ID", container)
+    monkeypatch.setattr(
+        rigs_up.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0)
+    )
     assert rigs_up.main(["--wait-seconds", "5"]) == 0
     assert execs == [
         [
@@ -618,6 +622,9 @@ def test_exec_gets_full_argument_lists(fake_rig, monkeypatch):
     )
     assert rigs_up.main(ARGS) == 0
     monkeypatch.delenv("CONTAINER_ID")
+    monkeypatch.setattr(
+        rigs_up.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0)
+    )
     assert rigs_up.main(["--wait-seconds", "5"]) == 0
     assert full == [
         ["herdr", ["herdr"]],
@@ -643,6 +650,9 @@ def test_host_reexec_without_arguments_forwards_sys_argv(fake_rig, monkeypatch):
     )
     monkeypatch.delenv("CONTAINER_ID")
     monkeypatch.setattr(
+        rigs_up.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0)
+    )
+    monkeypatch.setattr(
         sys, "argv", [str(ROOT / "tools/rigs_up.py"), "--wait-seconds", "7"]
     )
     assert rigs_up.main() == 0
@@ -660,6 +670,62 @@ def test_host_reexec_without_arguments_forwards_sys_argv(fake_rig, monkeypatch):
             ],
         ]
     ]
+
+
+@pytest.mark.parametrize("outcome", [0, 5, FileNotFoundError("systemctl missing")])
+def test_host_starts_container_unit_before_reexec(monkeypatch, capsys, outcome):
+    calls = []
+    monkeypatch.delenv("CONTAINER_ID", raising=False)
+
+    def start(command, **kwargs):
+        calls.append(("start", command))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return SimpleNamespace(returncode=outcome)
+
+    monkeypatch.setattr(rigs_up.subprocess, "run", start)
+    monkeypatch.setattr(
+        rigs_up.os, "execvp", lambda name, args: calls.append(("exec", name, args))
+    )
+    assert rigs_up.main(["--wait-seconds", "5"]) == 0
+    assert calls == [
+        ("start", ["systemctl", "--user", "start", "dev-container.service"]),
+        (
+            "exec",
+            "distrobox",
+            [
+                "distrobox",
+                "enter",
+                "dev",
+                "--",
+                str(ROOT / "tools/rigs_up.py"),
+                "--wait-seconds",
+                "5",
+            ],
+        ),
+    ]
+    warning = capsys.readouterr().err
+    if outcome == 0:
+        assert warning == ""
+    else:
+        assert warning.startswith("rigs-up: could not start dev-container.service")
+        assert str(outcome if isinstance(outcome, int) else outcome) in warning
+        assert len(warning.splitlines()) == 1
+
+
+def test_inside_the_container_the_unit_is_not_started(fake_rig, monkeypatch):
+    started = []
+    run = rigs_up.subprocess.run
+
+    def recording(command, *args, **kwargs):
+        if command and command[0] == "systemctl":
+            started.append(command)
+            return SimpleNamespace(returncode=0)
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(rigs_up.subprocess, "run", recording)
+    assert rigs_up.main(ARGS) == 0
+    assert started == []
 
 
 def test_queue_output_stays_off_the_terminal(fake_rig, capfd):

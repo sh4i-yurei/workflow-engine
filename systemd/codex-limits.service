@@ -1,5 +1,7 @@
 [Unit]
 Description=Follow the shared Codex usage limit for OpenRig seats
+Requires=dev-container.service
+After=dev-container.service
 
 [Service]
 Type=oneshot

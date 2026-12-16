@@ -119,6 +119,24 @@ def main(argv=None):
     options = parser.parse_args(argv)
 
     if os.environ.get("CONTAINER_ID") != "dev":
+        try:
+            result = subprocess.run(
+                ["systemctl", "--user", "start", "dev-container.service"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode:
+                print(
+                    f"rigs-up: could not start dev-container.service (exit {result.returncode})",
+                    file=sys.stderr,
+                )
+        except OSError as error:
+            print(
+                f"rigs-up: could not start dev-container.service: {error}",
+                file=sys.stderr,
+            )
         progress("entering the dev container")
         sys.stdout.flush()
         path = str(Path(__file__).resolve())

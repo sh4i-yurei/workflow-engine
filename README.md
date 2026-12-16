@@ -88,11 +88,19 @@ change is merged, install the copies from the merged checkout on the host:
 
 ```bash
 install -D -m 0755 tools/rig_tiles.py ~/.local/bin/rig-tiles
+install -D -m 0644 systemd/dev-container.service ~/.config/systemd/user/dev-container.service
 install -D -m 0644 systemd/rig-tiles.service ~/.config/systemd/user/rig-tiles.service
 install -D -m 0644 rigs/herdr-workspaces.toml ~/.config/rig-tiles/workspaces.toml
 systemctl --user daemon-reload
+systemctl --user enable dev-container.service
 systemctl --user enable --now rig-tiles.service
 ```
+
+The dev container is started by `dev-container.service`. Stop it with
+`systemctl --user stop dev-container.service`, because a container started by
+another process remains owned by that process. A container already running when
+the unit is first installed keeps its existing owner until it is restarted under
+the unit.
 
 ## Converging merged team seats
 
@@ -107,8 +115,10 @@ After this change is merged, install copies from the merged checkout on the host
 
 ```bash
 install -D -m 0755 tools/rig_converge.py ~/.local/bin/rig-converge
+install -D -m 0644 systemd/dev-container.service ~/.config/systemd/user/dev-container.service
 install -D -m 0644 -t ~/.config/systemd/user/ systemd/rig-converge.service systemd/rig-converge.timer
 systemctl --user daemon-reload
+systemctl --user enable dev-container.service
 systemctl --user enable --now rig-converge.timer
 ```
 
@@ -132,8 +142,10 @@ After this change is merged, install copies from the merged checkout on the host
 
 ```bash
 install -D -m 0755 tools/codex_limits.py ~/.local/bin/codex-limits
+install -D -m 0644 systemd/dev-container.service ~/.config/systemd/user/dev-container.service
 install -D -m 0644 -t ~/.config/systemd/user/ systemd/codex-limits.service systemd/codex-limits.timer
 systemctl --user daemon-reload
+systemctl --user enable dev-container.service
 systemctl --user enable --now codex-limits.timer
 ```
 

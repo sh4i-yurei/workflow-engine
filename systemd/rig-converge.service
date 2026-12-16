@@ -1,5 +1,7 @@
 [Unit]
 Description=Converge OpenRig seats with merged team files
+Requires=dev-container.service
+After=dev-container.service
 
 [Service]
 Type=oneshot
