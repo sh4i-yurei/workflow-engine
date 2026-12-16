@@ -1,0 +1,20 @@
+{
+  "providers": {
+    "llamaswap": {
+      "baseUrl": "https://wsopticon1.tail4cf2f3.ts.net/v1",
+      "api": "openai-completions",
+      "apiKey": "local-model",
+      "models": [
+        {
+          "id": "gen",
+          "name": "gen",
+          "reasoning": true,
+          "input": ["text"],
+          "contextWindow": 16384,
+          "maxTokens": 2048,
+          "compat": {"thinkingFormat": "qwen-chat-template"}
+        }
+      ]
+    }
+  }
+}

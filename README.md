@@ -9,7 +9,8 @@ The OpenRig team files, the build workflow, and three tools that keep the teams 
   `program-manager`, `project-manager`, `service-owner`, `builder` and `reviewer` for seats, and
   `investigator` and `specialist` for workers. Each has its role text and its own Claude settings
   file. The builder and reviewer are pod seats that queued work starts (Workflow engine decision 51). `agents/owner` is the old project owner kind, kept unchanged until every seat launched from
-  it has been replaced, because a restored seat reads its spec from here.
+  it has been replaced, because a restored seat reads its spec from here. `agents/gatherer` is
+  the gatherer, a helper seat that runs on Pi against the local model service (see below).
 - `workflows/` holds OpenRig workflow specs. `build.yaml` takes one slice from its spec through
   build, review and publish to a merge gate. Check one with `rig workflow validate <file>`.
 
@@ -169,3 +170,41 @@ acts as the seat that started it, so tools such as `rig whoami` work in it, and 
 ```bash
 install -D -m 0755 tools/job_pane.py ~/.local/bin/job-pane
 ```
+
+## The gatherer helper seat
+
+Most of what Claude and Codex spend on a task is reading files. The gatherer is a seat that does
+that reading on the local model service instead. A caller puts a question on a queue row addressed
+to it; the gatherer reads with read-only tools and closes the row with `path:line` excerpts and a
+short answer. Before the row closes, `tools/gatherer.py answer` checks that every excerpt is really
+on the line it names, so a made-up citation never reaches the caller. A row it can't answer within
+its limits closes as `NOT ANSWERED: <reason>`, and the caller reads the files itself.
+
+The seat runs Pi 1.9.1 with the files in `agents/gatherer/pi/`: `models.json` and `settings.json`
+point it at the `gen` model with thinking and compaction off, `APPEND_SYSTEM.md` is its
+instructions, and `extensions/gatherer.ts` keeps it on one row at a time. The extension pulls rows
+from the queue itself and treats every wake as a trigger only, drops earlier rows from each request,
+caps tool results against one shared token budget, and limits tool calls and refused answers. Every
+decision with a rule in it is a `gatherer.py` subcommand (`take`, `cap`, `answer`, `fail`), which the
+extension starts with `node:child_process` and its text on standard input.
+
+`gatherer.py launch -- <pi command>` is the seat's launch wrapper. It copies the four Pi files as
+committed at HEAD of the repository that holds the running script into the seat's agent folder, then
+starts Pi under `bwrap` with a clean environment and read-only binds of an allowlist of code and work
+folders. The lockbox, personal and school folders, SSH keys and tokens are absent inside it.
+
+Three test files cover it. `tests/test_gatherer.py` runs in the ordinary Python job. The extension
+cases run real Pi against a fake model endpoint and a fake `rig`, and need Pi from the lock file:
+
+```bash
+npm ci
+GATHERER_PI=1 python -m pytest tests/test_gatherer_pi.py
+```
+
+CI runs that as the `pi-extension` job. The real-sandbox test needs `bwrap` and unprivileged user
+namespaces, which GitHub's runners may refuse, so it runs on the laptop only:
+`GATHERER_BWRAP=1 python -m pytest tests/local/test_gatherer_sandbox.py`.
+
+The seat itself is declared in `rigs/workflow-engine.yaml` by the OpenRig team, and Pi is installed
+on the laptop with `npm install -g @earendil-works/pi-coding-agent@1.9.1`, so that `pi` is in
+`~/.npm-global/bin`, which the sandbox binds.

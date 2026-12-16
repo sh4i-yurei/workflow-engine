@@ -3,6 +3,7 @@ __pycache__/
 .coverage
 coverage.xml
 mutants/
+node_modules/
 
 # Files OpenRig writes into a seat's working directory. Seats work in this
 # repository, so these stay out of git and out of the reaper's workspace check.

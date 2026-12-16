@@ -1,0 +1,13 @@
+{
+  "defaultProvider": "llamaswap",
+  "defaultModel": "gen",
+  "defaultThinkingLevel": "off",
+  "defaultTools": ["read", "grep", "find", "ls"],
+  "compaction": {"enabled": false},
+  "retry": {
+    "provider": {
+      "maxRetries": 100000,
+      "maxRetryDelayMs": 0
+    }
+  }
+}
