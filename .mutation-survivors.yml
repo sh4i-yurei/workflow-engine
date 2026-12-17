@@ -670,3 +670,19 @@
   reason: >-
     bytes.rfind reads a start of None as the start of the data, the same as 0,
     so the last newline before the limit is found at the same place.
+- mutant: tools.idle_stop.x_why_not_stop__mutmut_12
+  reason: >-
+    The "protected" reason is never printed. The plan only asks whether a reason
+    exists, and the re-check before a stop never sees a protected seat, because
+    the plan already left it out with the same options. Any non-empty reason
+    leaves the seat alone in the same way.
+- mutant: tools.idle_stop.x_why_not_stop__mutmut_13
+  reason: >-
+    The "protected" reason is never printed. The plan only asks whether a reason
+    exists, and the re-check before a stop never sees a protected seat, because
+    the plan already left it out with the same options. Any non-empty reason
+    leaves the seat alone in the same way.
+- mutant: tools.idle_stop.x_act__mutmut_35
+  reason: >-
+    The break that ends the stop loop at the cap is the last statement of act,
+    so returning there instead leaves the same calls and output.

@@ -665,7 +665,94 @@ def test_08_seat_left_at_recheck_does_not_use_the_cap(world, capsys):
     assert out.startswith("left s1@a: ")
 
 
+def test_08_seat_gone_at_recheck_does_not_use_the_cap(world, capsys):
+    gone = world.add("a", "x")
+    world.activity(gone, 50)
+    world.activity(world.add("b", "y"), 40)
+    world.on_reread["a"] = lambda: world.rigs["a"].remove(gone)
+    assert world.main("pass", "--max-stops", "1") == 0
+    assert world.stops() == [stop_call("y@b", 40)]
+    assert capsys.readouterr().out == (
+        "left x@a: no longer listed\nstopped y@b (idle 40 min)\n"
+    )
+
+
+def test_08_rig_unreadable_at_recheck_does_not_use_the_cap(world, capsys):
+    world.activity(world.add("a", "x"), 50)
+    world.activity(world.add("b", "y"), 40)
+
+    def refuse():
+        raise urllib.error.URLError("connection refused")
+
+    world.on_reread["a"] = refuse
+    assert world.main("pass", "--max-stops", "1") == 0
+    assert world.stops() == [stop_call("y@b", 40)]
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("left x@a: nodes unreadable: ")
+    assert lines[1:] == ["stopped y@b (idle 40 min)"]
+
+
+def test_08_seats_idle_since_the_same_moment_are_all_stopped(world):
+    # No activity events: both seats' idle clocks are their shared start time.
+    world.add("a", "x")
+    world.add("a", "y")
+    assert world.main("pass") == 0
+    assert world.stops() == [stop_call("x@a", 599), stop_call("y@a", 599)]
+
+
 # Case 9: the re-check before each stop.
+
+
+def lose_the_idle_clock(world, seat):
+    seat.update(startupCompletedAt=None, sessionStartedAt=None)
+
+
+@pytest.mark.parametrize(
+    "change, reason",
+    [
+        (
+            lambda world, seat: seat.update(sessionStatus="exited"),
+            "not running and ready",
+        ),
+        (
+            lambda world, seat: seat.update(
+                activityState={**IDLE, "needsInput": {"count": 1, "reason": "prompt"}}
+            ),
+            "needs input",
+        ),
+        (lambda world, seat: seat.update(arbitratedNeedsInput=True), "needs input"),
+        (
+            lambda world, seat: seat.update(
+                activityState={**IDLE, "backgroundWork": [{"kind": "shell"}]}
+            ),
+            "background work",
+        ),
+        (lambda world, seat: seat.update(assignedWorkCount=None), "work count unknown"),
+        (lambda world, seat: seat.update(resumeToken=None), "cannot resume"),
+        (
+            lambda world, seat: world.switch(seat, "preparing"),
+            "runtime switch in progress",
+        ),
+        (lose_the_idle_clock, "no idle clock"),
+    ],
+    ids=[
+        "not-running",
+        "needs-input",
+        "arbitrated",
+        "background-work",
+        "unknown-work-count",
+        "no-token",
+        "switch",
+        "no-idle-clock",
+    ],
+)
+def test_09_recheck_says_why_the_seat_was_left(world, capsys, change, reason):
+    # No activity events: the idle clock is the seat's start, 599 minutes ago.
+    seat = world.add("a", "x")
+    world.on_reread["a"] = lambda: change(world, seat)
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert capsys.readouterr().out == f"left x@a: {reason}\n"
 
 
 def test_09_recheck_finds_the_seat_working(world, capsys):
