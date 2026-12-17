@@ -686,3 +686,30 @@ pods:
             - path: startup/workflow-engine-program.md
               delivery_hint: send_text
               required: true
+  # The gatherer, a helper seat on the workstation's local model (Workstation model service,
+  # slice 01, requirement 10). It answers gathering rows with checked path:line excerpts from
+  # read-only files. It runs on Pi, inside the sandbox that tools/gatherer.py builds as its
+  # launch wrapper; the wrapper also copies the seat's Pi settings, model list, instructions
+  # and extension from agents/gatherer/pi/ at this checkout's HEAD. There is no
+  # PI_CODING_AGENT_DIR under env: OpenRig gives every Pi seat its own agent directory, and
+  # declaring one would select an account home that must hold an auth.json. The model
+  # service's dummy key is in models.json, so the seat needs no login.
+  - id: local-helpers
+    label: Local helpers
+    members:
+      - id: gatherer
+        agent_ref: "local:../agents/gatherer"
+        runtime: pi
+        cold_start: true
+        model: llamaswap/gen
+        effort: "off"
+        profile: default
+        launch_wrapper: ["/usr/bin/python3", "/var/home/sh4i_yurei/Documents/workflow-engine/tools/gatherer.py", "launch", "--"]
+        cwd: "/var/home/sh4i_yurei/Documents"
+
+# A gathering row the gatherer can't clear reaches the workstation model service's owner, which
+# asked for the seat, after OpenRig's 30-minute overdue check.
+edges:
+  - kind: escalates_to
+    from: local-helpers.gatherer
+    to: workstation-model-service.owner

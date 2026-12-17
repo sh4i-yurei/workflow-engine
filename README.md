@@ -205,6 +205,11 @@ CI runs that as the `pi-extension` job. The real-sandbox test needs `bwrap` and 
 namespaces, which GitHub's runners may refuse, so it runs on the laptop only:
 `GATHERER_BWRAP=1 python -m pytest tests/local/test_gatherer_sandbox.py`.
 
-The seat itself is declared in `rigs/workflow-engine.yaml` by the OpenRig team, and Pi is installed
+The seat itself is declared in `rigs/workflow-engine.yaml` by the OpenRig team, as
+`local-helpers-gatherer@workflow-engine` in the `local-helpers` pod, with `agents/gatherer/agent.yaml`
+as its agent spec. Its effort is `off`, which OpenRig passes to Pi as `--thinking off`. It declares no
+`PI_CODING_AGENT_DIR`, because OpenRig gives each Pi seat its own agent folder and a declared one
+would select an account home that needs a login. An `escalates_to` edge sends a row it can't clear
+to `workstation-model-service-owner@workflow-engine` after OpenRig's 30-minute overdue check. Pi is installed
 on the laptop with `npm install -g @earendil-works/pi-coding-agent@1.9.1`, so that `pi` is in
 `~/.npm-global/bin`, which the sandbox binds.
