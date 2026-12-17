@@ -1544,3 +1544,59 @@ def test_tuning_p12_instructions_and_example_are_current():
     # The worked call must be true of this repository's own file.
     lines = SCRIPT.read_text().split("\n")
     assert lines[15:17] == ["WINDOW = 16384", "REPLY = 2048"]
+
+
+# Behaviour that CI's mutation run showed no test held (run 50006998584).
+def test_tuning_p8_contains_may_run_across_the_cited_line_break(rig, tmp_path, source):
+    # Two cited lines are quoted as one text, joined by a single space.
+    assert accepted(rig, cite("run(x): return x"), tmp_path) == (
+        f"{source}:3-4\ndef run(x):\n    return x\n\nIt runs."
+    )
+
+
+def test_tuning_p8_contains_must_end_where_the_file_text_ends(rig, tmp_path):
+    # "def runXX" is not in "def run x": only spaces join the words, so nothing
+    # may be matched across the gap between "run" and "x".
+    (tmp_path / "w.py").write_text("def run x\n")
+    value = cite("def runXX", path="w.py", line=1, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        "answer refused: citation 1 w.py:1: contains is not in these lines"
+        "\n1: def run x\n"
+    )
+
+
+def test_tuning_p9_a_cite_far_past_the_end_shows_the_last_three_lines(rig, twenty):
+    value = cite("row number", path="f.txt", line=23, last_line=None)
+    assert refused(rig, value, twenty) == (
+        "answer refused: citation 1 f.txt:23: "
+        "past the end of the file, which has 20 lines" + window(18, 20) + "\n"
+    )
+
+
+def test_tuning_p9_a_long_ascii_refusal_is_cut_to_1999_bytes(rig, tmp_path):
+    # With the newline it is printed with, the refusal is exactly 2,000 bytes.
+    value = cite("row number", path="x" * 3000, line=0, last_line=None)
+    expected = ("answer refused: citation 1 " + "x" * 3000)[:1999]
+    assert refused(rig, value, tmp_path) == expected + "\n"
+
+
+def test_tuning_p3_cap_refuses_a_tool_it_does_not_know(rig, tmp_path):
+    (tmp_path / "f.txt").write_text(FIVE)
+    result, calls = rig(
+        ["cap", "--used-tokens", "0", "--tool", "edit", "--path", "f.txt"],
+        stdin=FIVE,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "argument --tool: invalid choice: 'edit'" in result.stderr
+    assert calls == []
+
+
+def test_tuning_p5b_a_file_root_skips_an_earlier_split_inside_its_name(rig, split_tree):
+    # The file's own name holds ":1: ", so the first split is not the file's
+    # and the one after its whole name is.
+    assert (
+        search_out(rig, "a:1: b.md:2: text", cwd=split_tree, path="sub/a:1: b.md")
+        == "sub/a:1: b.md:2: text"
+    )
