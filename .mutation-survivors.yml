@@ -666,28 +666,7 @@
   reason: >-
     Leaving out check gives subprocess.run its default of False, the value the
     code passes, so a failing git show still returns its result.
-- mutant: tools.gatherer.x_cap__mutmut_18
+- mutant: tools.gatherer.x_cap__mutmut_45
   reason: >-
     bytes.rfind reads a start of None as the start of the data, the same as 0,
     so the last newline before the limit is found at the same place.
-- mutant: tools.gatherer.x_file_lines__mutmut_8
-  reason: >-
-    Python's codec lookup ignores case, so UTF-8 and utf-8 name the same codec
-    and every file decodes or fails identically.
-- mutant: tools.gatherer.x_validate_answer__mutmut_59
-  reason: >-
-    The slice may hold one extra line after the quote, but zip stops at the
-    cited range's length, and len(quote) is below count exactly when the
-    answer runs out early either way, so every answer is judged the same.
-- mutant: tools.gatherer.x_validate_answer__mutmut_82
-  reason: >-
-    blocks is only tested for truth after the loop, and setting it to 1 after
-    each block leaves it non-zero exactly when at least one block was seen.
-- mutant: tools.gatherer.x_validate_answer__mutmut_83
-  reason: >-
-    blocks is only tested for truth after the loop, and counting down by one
-    leaves it non-zero exactly when at least one block was seen.
-- mutant: tools.gatherer.x_validate_answer__mutmut_84
-  reason: >-
-    blocks is only tested for truth after the loop, and counting up by two
-    leaves it non-zero exactly when at least one block was seen.

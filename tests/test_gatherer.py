@@ -4,12 +4,15 @@ The command line runs in-process, so coverage and mutation see it. Only the fake
 ``rig`` on ``PATH`` runs as a separate process, as the real one does.
 """
 
+import contextlib
 import importlib
 import io
 import json
 import os
+import re
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -47,7 +50,8 @@ def run_cli(args, *, stdin="", getcwd=None, as_script=False):
     stdout = io.TextIOWrapper(out, encoding="utf-8", write_through=True)
     saved = (sys.argv, sys.stdin, sys.stdout, sys.stderr, os.getcwd)
     sys.argv = [str(SCRIPT), *args]
-    sys.stdin = io.TextIOWrapper(io.BytesIO(stdin.encode()), encoding="utf-8")
+    raw = stdin if isinstance(stdin, bytes) else stdin.encode()
+    sys.stdin = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")
     sys.stdout, sys.stderr = stdout, err
     if getcwd is not None:
         os.getcwd = lambda: getcwd
@@ -64,7 +68,9 @@ def run_cli(args, *, stdin="", getcwd=None, as_script=False):
         stdout.flush()
         sys.argv, sys.stdin, sys.stdout, sys.stderr, os.getcwd = saved
     return SimpleNamespace(
-        returncode=code, stdout=out.getvalue().decode(), stderr=err.getvalue()
+        returncode=code,
+        stdout=out.getvalue().decode(errors="surrogateescape"),
+        stderr=err.getvalue(),
     )
 
 
@@ -159,9 +165,7 @@ def test_p2_a_row_without_tags_is_still_taken(rig):
     # rig sends tags on every row; a row without the field is no sweep finding.
     untagged = row("A")
     del untagged["tags"]
-    result, calls = rig(
-        ["take"], [reply([untagged]), reply(untagged), reply(untagged)]
-    )
+    result, calls = rig(["take"], [reply([untagged]), reply(untagged), reply(untagged)])
     task(result, "A")
     assert [c[1] for c in calls] == ["list", "claim", "show"]
 
@@ -239,8 +243,8 @@ def test_p5_claim_refusals_continue_and_list_error(rig):
 
 
 NO_ROOM = (
-    "[no room left for more reading: call answer_row now with what you have, "
-    "or start with NOT FOUND:]\n"
+    "[no room left for more reading: call answer_row now with what you found, "
+    "or with no citations and an answer starting NOT FOUND:]\n"
 )
 
 
@@ -304,263 +308,6 @@ def test_p7_cap_keeps_utf8_lines_whole(rig):
     kept = result.stdout.removesuffix(note(37, 37))
     assert kept == line * 36
     assert len(kept.encode()) == 5436 <= 5520
-
-
-def answer_text(tmp_path, name="src/a.py"):
-    source = tmp_path / name
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text("first\nsecond\n    third\n  fourth\nfifth\n")
-    return f"{name}:3-4\nthird\nfourth\n\nThe requested lines."
-
-
-def test_p8_checked_citation_closes_with_exact_resolution(rig, tmp_path):
-    answer = answer_text(tmp_path)
-    result, calls = rig(["answer", "row-a"], [reply({})], stdin=answer, cwd=tmp_path)
-    assert result.returncode == 0, result.stderr
-    assert calls == [
-        [
-            "queue",
-            "update",
-            "row-a",
-            "--state",
-            "done",
-            "--closure-reason",
-            "no-follow-on",
-            "--expect-state",
-            "in-progress",
-            f"--resolution={answer}",
-        ]
-    ]
-
-
-def test_p8_absolute_path_and_block_only_answer(rig, tmp_path):
-    answer_text(tmp_path)
-    answer = f"{tmp_path}/src/a.py:5\nfifth"
-    result, calls = rig(["answer", "row-a"], [reply({})], stdin=answer)
-    assert result.returncode == 0, result.stderr
-    assert calls[0][-1] == f"--resolution={answer}"
-
-
-def test_p8_relative_path_resolves_against_working_folder(rig, tmp_path):
-    answer = answer_text(tmp_path)
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    result, calls = rig(["answer", "row-a"], stdin=answer, cwd=elsewhere)
-    assert result.returncode == 1
-    assert "src/a.py:3-4: file does not exist" in result.stderr
-    assert calls == []
-
-
-def test_p9_leading_dash_path_is_one_resolution_token(rig, tmp_path):
-    (tmp_path / "--state.md").write_text("line\n")
-    answer = "--state.md:1\nline\n\nThe line."
-    result, calls = rig(["answer", "row-a"], [reply({})], stdin=answer, cwd=tmp_path)
-    assert result.returncode == 0, result.stderr
-    assert calls[0][-1] == f"--resolution={answer}"
-    assert "--state.md:1" not in calls[0]
-
-
-@pytest.mark.parametrize(
-    "invalid,rule",
-    [
-        ("src/a.py:99\nline\n\ntext", "src/a.py:99"),
-        ("missing.py:1\nline\n\ntext", "missing.py:1"),
-        ("src/a.py:3\nwrong\n\ntext", "src/a.py:3"),
-        ("src/a.py:1-13\nline\n\ntext", "src/a.py:1-13"),
-        ("src/a.py:3\nthird\nfourth\n\ntext", "src/a.py:3"),
-        ("plain text", "block"),
-        ("z" * 6001, "6000"),
-    ],
-)
-def test_p10_bad_answers_never_close(rig, tmp_path, invalid, rule):
-    answer_text(tmp_path)
-    result, calls = rig(["answer", "row-a"], stdin=invalid, cwd=tmp_path)
-    assert result.returncode != 0
-    assert rule in result.stderr
-    assert calls == []
-
-
-def test_p10_not_found_is_valid(rig):
-    text = "NOT FOUND: searched tools/ and rigs/"
-    result, calls = rig(["answer", "row-a"], [reply({})], stdin=text)
-    assert result.returncode == 0
-    assert calls[0][-1] == f"--resolution={text}"
-
-
-@pytest.mark.parametrize(
-    "invalid,message",
-    [
-        ("z" * 6001, "answer exceeds 6000 bytes"),
-        ("plain text", "answer needs a citation block or NOT FOUND:"),
-        (
-            "NOT FOUND searched tools/ and rigs/",
-            "answer needs a citation block or NOT FOUND:",
-        ),
-    ],
-)
-def test_p10_whole_answer_refusals_say_what_to_fix(rig, invalid, message):
-    result, calls = rig(["answer", "row-a"], stdin=invalid)
-    assert result.returncode == 1
-    assert result.stderr == message + "\n"
-    assert calls == []
-
-
-def test_p10_an_answer_of_exactly_6000_bytes_is_allowed(rig):
-    text = "NOT FOUND: " + "z" * 5989
-    assert len(text.encode()) == 6000
-    result, calls = rig(["answer", "row-a"], [reply({})], stdin=text)
-    assert result.returncode == 0, result.stderr
-    assert calls[0][-1] == f"--resolution={text}"
-
-
-LONG = [f"line {number}" for number in range(1, 21)]
-
-
-def long_file(tmp_path):
-    """A 20-line file, long enough that the 12-line limit is what refuses 13 lines."""
-    source = tmp_path / "src/long.py"
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text("\n".join(LONG) + "\n")
-
-
-def block(reference, lines):
-    return f"{reference}\n" + "\n".join(lines) + "\n\nThe lines."
-
-
-@pytest.mark.parametrize(
-    "invalid,rule",
-    [
-        # Thirteen lines that all exist and match: only the limit refuses them.
-        (
-            block("src/long.py:1-13", LONG[:13]),
-            "src/long.py:1-13: invalid range or more than 12",
-        ),
-        # One line past the end of a 20-line file.
-        (
-            block("src/long.py:20-21", [*LONG[19:], "extra"]),
-            "src/long.py:20-21: line past end",
-        ),
-        (block("src/long.py:21", ["extra"]), "src/long.py:21: line past end"),
-        # Line numbers start at 1, and a range runs forwards.
-        (block("src/long.py:0", ["line 1"]), "src/long.py:0: invalid range"),
-        (
-            block("src/long.py:0-1", ["line 1", "line 1"]),
-            "src/long.py:0-1: invalid range",
-        ),
-        (block("src/long.py:5-3", ["line 5"]), "src/long.py:5-3: invalid range"),
-        # The marker needs its colon, or an unmarked prose answer could close a row.
-        ("NOT FOUND searched tools/ and rigs/", "block or NOT FOUND:"),
-        # A folder is not a file that can be quoted.
-        (block("src:1", ["x"]), "src:1: not a readable file"),
-        # The second block is checked too, not taken as prose.
-        (
-            "src/long.py:1\nline 1\n\nsrc/long.py:2\nwrong\n\nThe lines.",
-            "src/long.py:2: quoted line differs",
-        ),
-    ],
-)
-def test_p10_each_rule_refuses_on_its_own(rig, tmp_path, invalid, rule):
-    long_file(tmp_path)
-    result, calls = rig(["answer", "row-a"], stdin=invalid, cwd=tmp_path)
-    assert result.returncode == 1
-    assert rule in result.stderr
-    assert calls == []
-
-
-@pytest.mark.parametrize(
-    "content,answer",
-    [
-        # Twelve lines is the limit, and it is allowed.
-        ("\n".join(LONG) + "\n", block("src/f.py:1-12", LONG[:12])),
-        ("\n".join(LONG) + "\n", block("src/f.py:20", LONG[19:])),
-        # A blank line inside the cited range is quoted as a blank line.
-        ("alpha\n\nbeta\ngamma\n", block("src/f.py:1-3", ["alpha", "", "beta"])),
-        # Lines are counted by newline, as Pi's read counts them, so a form feed
-        # does not start a new line.
-        ("one\x0ctwo\nthree\n", block("src/f.py:2", ["three"])),
-        # The answer is split the same way, so a quoted line may hold them too.
-        ("one\x0ctwo\nthree\n", block("src/f.py:1", ["one\x0ctwo"])),
-        ("one\u2028two\nthree\n", block("src/f.py:1-2", ["one\u2028two", "three"])),
-        # A file holding one newline has one blank line.
-        ("\n", block("src/f.py:1", [""])),
-        # A last line with no newline still counts.
-        ("one\ntwo", block("src/f.py:2", ["two"])),
-        # A block may end the answer with its newline and no prose after it.
-        ("one\ntwo\n", "src/f.py:1-2\none\ntwo\n"),
-        # A second block starts after the first block's blank line.
-        ("A\nB\nC\nD\nE\n", "src/f.py:1-2\nA\nB\n\nsrc/f.py:5\nE\n\nThe lines."),
-    ],
-)
-def test_p10_lines_are_counted_as_pi_counts_them(rig, tmp_path, content, answer):
-    source = tmp_path / "src/f.py"
-    source.parent.mkdir(parents=True)
-    source.write_text(content, encoding="utf-8")
-    result, calls = rig(["answer", "row-a"], [reply({})], stdin=answer, cwd=tmp_path)
-    assert result.returncode == 0, result.stderr
-    assert calls[0][-1] == f"--resolution={answer}"
-
-
-@pytest.mark.parametrize(
-    "content,answer,rule",
-    [
-        # With a trailing newline the file has two lines, not three.
-        ("one\ntwo\n", block("src/f.py:3", [""]), "src/f.py:3: line past end"),
-        # An empty file has no lines, so even line 1 is past its end.
-        ("", block("src/f.py:1", [""]), "src/f.py:1: line past end"),
-        # The block ends at its blank line: a short quote is caught, not padded
-        # out with the prose after it.
-        (
-            "one\ntwo\nthree\n",
-            "src/f.py:1-2\none\n\ntwo",
-            "src/f.py:1-2: quoted line count differs",
-        ),
-        ("one\ntwo\n", "src/f.py:1-2\none", "src/f.py:1-2: quoted line count differs"),
-        # A quote must be followed by its blank line or the end of the answer.
-        (
-            "one\ntwo\n",
-            "src/f.py:1\none\ntwo\n\nThe lines.",
-            "src/f.py:1: quoted line count differs",
-        ),
-    ],
-)
-def test_p10_block_boundaries(rig, tmp_path, content, answer, rule):
-    source = tmp_path / "src/f.py"
-    source.parent.mkdir(parents=True)
-    source.write_text(content)
-    result, calls = rig(["answer", "row-a"], stdin=answer, cwd=tmp_path)
-    assert result.returncode == 1
-    assert rule in result.stderr
-    assert calls == []
-
-
-def test_p10_unreadable_file_is_refused_not_raised(rig, tmp_path):
-    source = tmp_path / "src/bin.dat"
-    source.parent.mkdir(parents=True)
-    source.write_bytes(b"\xff\xfe\x00\n")
-    result, calls = rig(
-        ["answer", "row-a"], stdin=block("src/bin.dat:1", ["x"]), cwd=tmp_path
-    )
-    assert result.returncode == 1
-    assert "src/bin.dat:1: file is not UTF-8 text" in result.stderr
-    assert calls == []
-
-
-def test_p11_state_change_has_distinct_exit(rig, tmp_path):
-    answer = answer_text(tmp_path)
-    changed = (SOURCE_FIXTURES / "update-expect-state-refused.json").read_text()
-    result, _ = rig(
-        ["answer", "row-a"], [reply(changed, 1)], stdin=answer, cwd=tmp_path
-    )
-    assert result.returncode == 3
-    assert result.stderr == changed.strip() + "\n"
-    result, _ = rig(
-        ["answer", "row-a"],
-        [reply("", 1, "daemon unavailable")],
-        stdin=answer,
-        cwd=tmp_path,
-    )
-    assert result.returncode not in (0, 3)
-    assert "daemon unavailable" in result.stderr
 
 
 def test_p12_fail_closes_honestly(rig):
@@ -1031,10 +778,825 @@ def test_script_entry_point_runs_the_command_line():
 
 
 @pytest.mark.parametrize(
-    "args,message", [([], "expected take, cap, answer, fail or launch"), (["x"], "unknown command x")]
+    "args,message",
+    [([], "expected take, cap, answer, fail or launch"), (["x"], "unknown command x")],
 )
 def test_unknown_command_exits_nonzero(args, message):
     result = run_cli(args)
     assert result.returncode == 1
     assert result.stderr == message + "\n"
     assert result.stdout == ""
+
+
+# Slice 02: reads carry line numbers, searches carry citable paths, and
+# answer_row takes structured citations that the code quotes from the file.
+FIVE = "l1\nl2\nl3\nl4\nl5\n"
+ANSWER_EXAMPLE = (
+    '{"citations":[{"path":"workflow-engine/tools/gatherer.py",'
+    '"line":16,"last_line":17,"contains":"WINDOW = 16384"}],'
+    '"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}'
+)
+CLOSE = [
+    "queue",
+    "update",
+    "row-a",
+    "--state",
+    "done",
+    "--closure-reason",
+    "no-follow-on",
+    "--expect-state",
+    "in-progress",
+]
+
+
+@contextlib.contextmanager
+def hang_guard(seconds=5):
+    """Fail a test that blocks, such as one opening a FIFO nobody writes to."""
+
+    def stop(signum, frame):
+        raise RuntimeError("blocked")
+
+    previous = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def cap_out(rig, stdin, *args, cwd, extra_env=None):
+    result, calls = rig(
+        ["cap", "--used-tokens", "0", *args], stdin=stdin, cwd=cwd, extra_env=extra_env
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert calls == []
+    return result.stdout
+
+
+def read_out(rig, text, *, cwd, path="f.txt", start=0, extra=(), extra_env=None):
+    return cap_out(
+        rig,
+        text,
+        "--start",
+        str(start),
+        "--tool",
+        "read",
+        "--path",
+        path,
+        *extra,
+        cwd=cwd,
+        extra_env=extra_env,
+    )
+
+
+def search_out(rig, text, *, cwd, tool="grep", path="sub", extra_env=None):
+    return cap_out(
+        rig, text, "--tool", tool, "--path", path, cwd=cwd, extra_env=extra_env
+    )
+
+
+def answer_call(rig, value, *, cwd, responses=((0, "{}", ""),)):
+    stdin = value if isinstance(value, str) else json.dumps(value)
+    return rig(["answer", "row-a"], [list(r) for r in responses], stdin=stdin, cwd=cwd)
+
+
+def refused(rig, value, cwd):
+    result, calls = answer_call(rig, value, cwd=cwd)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert calls == []
+    assert len(result.stderr.encode()) <= 2000
+    return result.stderr
+
+
+def accepted(rig, value, cwd):
+    result, calls = answer_call(rig, value, cwd=cwd)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "" and result.stderr == ""
+    assert len(calls) == 1 and calls[0][:-1] == CLOSE
+    assert calls[0][-1].startswith("--resolution=")
+    return calls[0][-1].removeprefix("--resolution=")
+
+
+def test_tuning_p1_whole_file_reads_are_numbered_without_the_empty_piece(rig, tmp_path):
+    (tmp_path / "f.txt").write_text(FIVE)
+    (tmp_path / "g.txt").write_text(FIVE.removesuffix("\n"))
+    numbered = "1: l1\n2: l2\n3: l3\n4: l4\n5: l5"
+    assert read_out(rig, FIVE, cwd=tmp_path) == numbered + "\n"
+    assert (
+        read_out(rig, FIVE.removesuffix("\n"), cwd=tmp_path, path="g.txt") == numbered
+    )
+
+
+def test_tuning_p1_offset_and_limit_keep_pis_notice(rig, tmp_path):
+    (tmp_path / "f.txt").write_text(FIVE)
+    (tmp_path / "g.txt").write_text(FIVE + "l6\n")
+    notice = "\n\n[1 more lines in file. Use offset=6 to continue.]"
+    out = read_out(
+        rig,
+        "l4\nl5" + notice,
+        cwd=tmp_path,
+        path="g.txt",
+        start=3,
+        extra=("--limit", "2"),
+    )
+    assert out == "4: l4\n5: l5" + notice
+    assert read_out(rig, "l4\nl5\n", cwd=tmp_path, start=3) == "4: l4\n5: l5\n"
+    out = read_out(rig, "l2\nl3", cwd=tmp_path, start=1, extra=("--limit", "2"))
+    assert out == "2: l2\n3: l3"
+
+
+def big_file(path):
+    """100,000 lines: l1 to l6, then a line that is not UTF-8, then x lines."""
+    path.write_bytes(
+        b"".join(b"l%d\n" % n for n in range(1, 7))
+        + b"\xff\xfe\n"
+        + b"x\n" * (100_000 - 7)
+    )
+
+
+def test_tuning_p1_an_unlimited_read_that_is_not_the_rest_passes_unchanged(
+    rig, tmp_path
+):
+    # Three lines at offset 3 with no limit cannot be the rest of a 100,000-line
+    # file. Reading only start + 3 lines would wrongly number them.
+    big_file(tmp_path / "f.txt")
+    assert read_out(rig, "l3\nl4\nl5", cwd=tmp_path, start=2) == "l3\nl4\nl5"
+
+
+def test_tuning_p1_cap_reads_only_the_lines_the_result_can_show(rig, tmp_path):
+    # The result has five pieces, so cap reads six lines and never reaches the
+    # bytes on line 7 that are not UTF-8; reading one more would fail.
+    big_file(tmp_path / "f.txt")
+    notice = "\n\n[99997 more lines in file. Use offset=4 to continue.]"
+    out = read_out(rig, "l1\nl2\nl3" + notice, cwd=tmp_path, extra=("--limit", "3"))
+    assert out == "1: l1\n2: l2\n3: l3" + notice
+
+
+def test_tuning_p2_shown_counts_the_lines_pi_showed(rig, tmp_path):
+    (tmp_path / "f.txt").write_text(FIVE)
+    notice = "\n\n[Showing lines 1-3 of 5. Use offset=4 to continue.]"
+    text = "l1\nl2\nl3" + notice
+    assert (
+        read_out(rig, text, cwd=tmp_path, extra=("--shown", "3"))
+        == "1: l1\n2: l2\n3: l3" + notice
+    )
+    assert read_out(rig, text, cwd=tmp_path, extra=("--shown", "2")) == text
+    long_line = (
+        "[Line 1 is 60000 bytes, exceeds 50KB limit. Use bash: sed -n '1p' f.txt]"
+    )
+    assert read_out(rig, long_line, cwd=tmp_path, extra=("--shown", "0")) == long_line
+
+
+@pytest.mark.parametrize(
+    "path,content,text,start,extra",
+    [
+        ("f.txt", "l1\nchanged\nl3\nl4\nl5\n", FIVE, 0, ()),
+        ("f.txt", FIVE, "\n", 0, ()),
+        ("f.txt", FIVE, FIVE + "extra", 0, ()),
+        ("f.txt", FIVE, FIVE + "\nx", 0, ()),
+        ("f.txt", "l1\nl2\nl3\n", "l1\nl2\nl3\n", 0, ("--shown", "5")),
+        ("gone.txt", None, FIVE, 0, ()),
+        (".", None, FIVE, 0, ()),
+        ("f.txt", FIVE, "l1\nl2", -5, ()),
+        ("f.txt", b"l1\n\xff\n", "l1\nx", 0, ()),
+        ("f.txt", FIVE, "", 5, ()),
+        ("f.txt", FIVE, "", 7, ()),
+    ],
+)
+def test_tuning_p3_results_that_are_not_the_files_lines_pass_unchanged(
+    rig, tmp_path, path, content, text, start, extra
+):
+    if isinstance(content, bytes):
+        (tmp_path / path).write_bytes(content)
+    elif content is not None:
+        (tmp_path / path).write_text(content)
+    assert (
+        read_out(rig, text, cwd=tmp_path, path=path, start=start, extra=extra) == text
+    )
+
+
+def test_tuning_p3_reads_without_a_path_or_tool_are_not_numbered(rig, tmp_path):
+    (tmp_path / "f.txt").write_text(FIVE)
+    assert cap_out(rig, FIVE, "--tool", "read", cwd=tmp_path) == FIVE
+    assert cap_out(rig, FIVE, "--path", "f.txt", cwd=tmp_path) == FIVE
+
+
+def test_tuning_p3_unreadable_files_and_results_pass_unchanged(rig, tmp_path):
+    os.mkfifo(tmp_path / "pipe")
+    with hang_guard():
+        assert read_out(rig, FIVE, cwd=tmp_path, path="pipe") == FIVE
+    (tmp_path / "f.txt").write_text(FIVE)
+    assert read_out(rig, b"l1\n\xff", cwd=tmp_path) == "l1\n\udcff"
+    locked = tmp_path / "locked.txt"
+    locked.write_text(FIVE)
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("running as a user that can read a mode 000 file")
+        assert read_out(rig, FIVE, cwd=tmp_path, path="locked.txt") == FIVE
+    finally:
+        locked.chmod(0o644)
+
+
+def test_tuning_p3_carriage_returns_and_paths_resolve_as_pi_does(rig, tmp_path):
+    (tmp_path / "f.txt").write_bytes(b"first\r\nsecond\n")
+    assert read_out(rig, "first\r\nsecond\n", cwd=tmp_path) == "1: first\r\n2: second\n"
+    (tmp_path / "f.txt").write_text(FIVE)
+    numbered = "1: l1\n2: l2\n3: l3\n4: l4\n5: l5\n"
+    assert read_out(rig, FIVE, cwd=tmp_path, path="@f.txt") == numbered
+    work = tmp_path / "work"
+    work.mkdir()
+    assert (
+        read_out(rig, FIVE, cwd=work, path="~/f.txt", extra_env={"HOME": str(tmp_path)})
+        == numbered
+    )
+    assert read_out(rig, FIVE, cwd=work, path="../f.txt") == numbered
+
+
+def test_tuning_p4_numbering_comes_before_the_cut(rig, tmp_path):
+    row = "x" * 96
+    (tmp_path / "f.txt").write_text(f"{row}\n" * 200)
+    out = read_out(rig, f"{row}\n" * 190, cwd=tmp_path, start=10)
+    # Numbered lines are 101 bytes up to line 99 and 102 after, so 118 fit in
+    # 12,000 bytes; unnumbered they would be 97 bytes and 123 would fit.
+    kept = "".join(f"{n}: {row}\n" for n in range(11, 129))
+    assert out == kept + (
+        "[cut at line 119 of this result; read again with offset 129 to continue]\n"
+    )
+
+
+@pytest.fixture
+def tree(tmp_path):
+    """sub/a/b.py with four lines, and an empty working folder beside it."""
+    (tmp_path / "sub/a").mkdir(parents=True)
+    (tmp_path / "sub/a/b.py").write_text("one\ntwo\nx\ny\n")
+    (tmp_path / "work").mkdir()
+    return tmp_path
+
+
+def test_tuning_p5_grep_paths_become_relative_to_the_working_folder(rig, tree):
+    text = "a/b.py:3: x\na/b.py-4- y\na/b.py:1: one"
+    expected = "sub/a/b.py:3: x\nsub/a/b.py-4- y\nsub/a/b.py:1: one"
+    assert search_out(rig, text, cwd=tree) == expected
+    assert search_out(rig, text, cwd=tree, path="@sub") == expected
+    home = {"HOME": str(tree)}
+    assert search_out(rig, text, cwd=tree, path="~/sub", extra_env=home) == expected
+    assert (
+        search_out(rig, "b.py:3: x", cwd=tree, path="sub/a/b.py") == "sub/a/b.py:3: x"
+    )
+
+
+def test_tuning_p5_grep_paths_outside_the_working_folder_are_absolute(rig, tree):
+    expected = f"{tree}/sub/a/b.py:3: x"
+    assert search_out(rig, "a/b.py:3: x", cwd=tree / "work", path="../sub") == expected
+    assert (
+        search_out(rig, "a/b.py:3: x", cwd=tree / "work", path=str(tree / "sub"))
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        (
+            "a/b.py:3: x\n\n[100 matches limit reached. Use limit=200 for more, "
+            "or refine pattern. 50KB limit reached]",
+            "sub/a/b.py:3: x\n\n[100 matches limit reached. Use limit=200 for more, "
+            "or refine pattern. 50KB limit reached]",
+        ),
+        ("No matches found", "No matches found"),
+        ("", ""),
+    ],
+)
+def test_tuning_p5_grep_notices_pass_unchanged(rig, tree, text, expected):
+    assert search_out(rig, text, cwd=tree) == expected
+
+
+@pytest.fixture
+def split_tree(tmp_path):
+    """Files whose names or lines hold ":<n>: " or "-<n>- " inside sub/."""
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "a").write_text("wrong\n")
+    (sub / "a:1: b.md").write_text("first\ntext\n")
+    (sub / "x-3- y.md").write_text("1\n2\n3\nz\n")
+    (sub / "c.py").write_text("other\nq:5: r\n")
+    (sub / "dir:1: e").mkdir()
+    (sub / "e").write_text("dir-line\n")
+    (sub / "long.py").write_text("y" * 600 + "\n" + "w" * 500 + "\n" + "v" * 501 + "\n")
+    (sub / "crlf.txt").write_bytes(b"one\r\ntwo\r\n")
+    (sub / "bad.txt").write_bytes(b"\xff\n")
+    (sub / "big.txt").write_bytes(b"one\ntwo\n\xff\n")
+    os.mkfifo(sub / "pipe")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        ("a:1: b.md:2: text", "sub/a:1: b.md:2: text"),
+        ("x-3- y.md-4- z", "sub/x-3- y.md-4- z"),
+        ("c.py:2: q:5: r", "sub/c.py:2: q:5: r"),
+        ("long.py:1: " + "y" * 500 + "... [truncated]", None),
+        ("long.py:2: " + "w" * 500, None),
+        ("long.py:3: " + "v" * 500 + "... [truncated]", None),
+        ("crlf.txt:2: two", "sub/crlf.txt:2: two"),
+        ("big.txt:2: two", "sub/big.txt:2: two"),
+        ("big.txt:1: one\nbig.txt:2: two", "sub/big.txt:1: one\nsub/big.txt:2: two"),
+        # Unchanged: no candidate holds the text, a line 0, a line past the end,
+        # a file that is not UTF-8, a folder, a FIFO, a truncation that differs.
+        ("c.py:2: wrong", "c.py:2: wrong"),
+        ("c.py:0: q:5: r", "c.py:0: q:5: r"),
+        ("c.py:3: q", "c.py:3: q"),
+        ("bad.txt:1: x", "bad.txt:1: x"),
+        ("dir:1: e:1: dir-line", "dir:1: e:1: dir-line"),
+        ("pipe:1: x", "pipe:1: x"),
+        ("long.py:1: " + "y" * 600, "long.py:1: " + "y" * 600),
+    ],
+)
+def test_tuning_p5b_a_grep_line_is_rewritten_only_for_one_checked_split(
+    rig, split_tree, line, expected
+):
+    if expected is None:
+        expected = "sub/" + line
+    with hang_guard():
+        assert search_out(rig, line, cwd=split_tree) == expected
+
+
+def test_tuning_p5b_two_matching_candidates_leave_the_line_unchanged(rig, split_tree):
+    (split_tree / "sub/a").write_text("b.md:2: text\n")
+    line = "a:1: b.md:2: text"
+    assert search_out(rig, line, cwd=split_tree) == line
+
+
+def test_tuning_p5b_a_file_root_uses_only_its_own_name(rig, split_tree):
+    assert (
+        search_out(rig, "c.py:2: q:5: r", cwd=split_tree, path="sub/c.py")
+        == "sub/c.py:2: q:5: r"
+    )
+    assert (
+        search_out(rig, "d.py:2: q:5: r", cwd=split_tree, path="sub/c.py")
+        == "d.py:2: q:5: r"
+    )
+
+
+def test_tuning_p5b_a_result_that_is_not_utf8_passes_unchanged(rig, split_tree):
+    assert search_out(rig, b"c.py:2: \xff", cwd=split_tree) == "c.py:2: \udcff"
+
+
+def test_tuning_p6_find_paths_are_joined_and_kept_when_they_exist(rig, tree):
+    notice = (
+        "\n\n[100 results limit reached. Use limit=200 for more, or refine pattern]"
+    )
+    text = "a/b.py\na/\nmissing.py" + notice
+    assert (
+        search_out(rig, text, cwd=tree, tool="find")
+        == "sub/a/b.py\nsub/a/\nmissing.py" + notice
+    )
+    none = "No files found matching pattern"
+    assert search_out(rig, none, cwd=tree, tool="find") == none
+    assert (
+        search_out(rig, "a/b.py\na/", cwd=tree / "work", tool="find", path="../sub")
+        == f"{tree}/sub/a/b.py\n{tree}/sub/a/"
+    )
+
+
+@pytest.fixture
+def source(tmp_path):
+    """src/a.py: lines 3 and 4 are the cited function; line 2 is 200 bytes."""
+    path = tmp_path / "src/a.py"
+    path.parent.mkdir()
+    path.write_text(
+        "first\n"
+        + "s" * 200
+        + "\ndef run(x):\n    return x\nfifth\nsixth\nseventh\neighth\nninth\n"
+    )
+    (tmp_path / "src/b.py").write_text("def run(x):\n")
+    return path
+
+
+def cite(contains, path="src/a.py", line=3, last_line=4, answer="It runs."):
+    citation = {"path": path, "line": line, "contains": contains}
+    if last_line is not None:
+        citation["last_line"] = last_line
+    return {"citations": [citation], "answer": answer}
+
+
+def test_tuning_p7_the_resolution_is_quoted_from_the_file(rig, tmp_path, source):
+    result, calls = answer_call(rig, cite("def  run("), cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert calls == [
+        [*CLOSE, f"--resolution={source}:3-4\ndef run(x):\n    return x\n\nIt runs."]
+    ]
+
+
+def test_tuning_p7_citations_keep_their_order(rig, tmp_path, source):
+    value = {
+        "citations": [
+            {"path": "src/a.py", "line": 8, "contains": "eighth"},
+            {"path": "src/a.py", "line": 7, "contains": "seventh"},
+        ],
+        "answer": " Two places. ",
+    }
+    assert accepted(rig, value, tmp_path) == (
+        f"{source}:8\neighth\n\n{source}:7\nseventh\n\nTwo places."
+    )
+
+
+@pytest.mark.parametrize(
+    "contains",
+    [
+        "3: def run(x)",
+        "src/a.py:3: def run(x)",
+        "{abs}:3: def run(x)",
+        "./src/a.py:3: def run(x)",
+        "src/a.py-4-     return x",
+        "def run(x... [truncated]",
+        "def run",
+    ],
+)
+def test_tuning_p8_contains_is_accepted_as_results_show_it(
+    rig, tmp_path, source, contains
+):
+    contains = contains.replace("{abs}", str(source))
+    assert accepted(rig, cite(contains), tmp_path) == (
+        f"{source}:3-4\ndef run(x):\n    return x\n\nIt runs."
+    )
+
+
+def test_tuning_p8_a_line_that_really_starts_with_a_number(rig, tmp_path):
+    (tmp_path / "t.py").write_text("a\nb\n3: total = 0\n")
+    value = cite("3: total = 0", path="t.py", last_line=None, answer="Zero.")
+    assert accepted(rig, value, tmp_path) == f"{tmp_path}/t.py:3\n3: total = 0\n\nZero."
+
+
+WINDOW_LINES = (
+    "\n1: first\n2: "
+    + "s" * 160
+    + "\n3: def run(x):\n4:     return x\n5: fifth\n6: sixth\n7: seventh\n"
+)
+
+
+@pytest.mark.parametrize(
+    "contains,rule",
+    [
+        ("src/b.py:3: def run(x)", "contains is not in these lines"),
+        ("src/a.py:3: ", "contains is not in these lines"),
+        ("... [truncated]", "contains is not in these lines"),
+        ("nowhere text", "contains is not in these lines"),
+        ("def", "contains needs at least 6 characters that are not spaces"),
+        ("def ru", "contains needs at least 6 characters that are not spaces"),
+        (
+            "          ",
+            "contains needs at least 6 characters that are not spaces",
+        ),
+    ],
+)
+def test_tuning_p8_contains_that_is_not_in_the_lines_is_refused(
+    rig, tmp_path, source, contains, rule
+):
+    assert refused(rig, cite(contains), tmp_path) == (
+        f"answer refused: citation 1 src/a.py:3-4: {rule}" + WINDOW_LINES
+    )
+
+
+@pytest.fixture
+def twenty(tmp_path):
+    (tmp_path / "f.txt").write_text("".join(f"row number {n}\n" for n in range(1, 21)))
+    return tmp_path
+
+
+def window(first, last):
+    return "".join(f"\n{n}: row number {n}" for n in range(first, last + 1))
+
+
+@pytest.mark.parametrize(
+    "line,last_line,message",
+    [
+        (0, None, "f.txt:0: line must be at least 1"),
+        (-2, 3, "f.txt:-2-3: line must be at least 1"),
+        (5, 3, "f.txt:5-3: last_line is below line"),
+        (1, 13, "f.txt:1-13: a range is at most 12 lines"),
+        (
+            21,
+            None,
+            "f.txt:21: past the end of the file, which has 20 lines" + window(18, 20),
+        ),
+        (
+            15,
+            21,
+            "f.txt:15-21: past the end of the file, which has 20 lines"
+            + window(12, 20),
+        ),
+    ],
+)
+def test_tuning_p9_ranges_outside_the_file_are_refused(
+    rig, twenty, line, last_line, message
+):
+    value = cite("row number", path="f.txt", line=line, last_line=last_line)
+    assert refused(rig, value, twenty) == f"answer refused: citation 1 {message}\n"
+
+
+@pytest.mark.parametrize(
+    "line,last_line,span,lines",
+    [
+        (1, 12, "1-12", range(1, 13)),
+        (20, None, "20", [20]),
+        (16.0, None, "16", [16]),
+        (16, 16.0, "16", [16]),
+    ],
+)
+def test_tuning_p9_ranges_at_the_boundaries_are_accepted(
+    rig, twenty, line, last_line, span, lines
+):
+    value = cite("row number", path="f.txt", line=line, last_line=last_line)
+    quoted = "\n".join(f"row number {n}" for n in lines)
+    assert (
+        accepted(rig, value, twenty) == f"{twenty}/f.txt:{span}\n{quoted}\n\nIt runs."
+    )
+
+
+def test_tuning_p9_files_that_cannot_be_cited_are_refused(rig, twenty):
+    (twenty / "folder").mkdir()
+    (twenty / "bad.txt").write_bytes(b"row number \xff\n")
+    for path, rule in (
+        ("folder", "not a regular file"),
+        ("gone.txt", "file does not exist"),
+        ("bad.txt", "file is not UTF-8 text"),
+    ):
+        value = cite("row number", path=path, line=1, last_line=None)
+        assert refused(rig, value, twenty) == (
+            f"answer refused: citation 1 {path}:1: {rule}\n"
+        )
+    (twenty / "empty.txt").write_text("")
+    value = cite("row number", path="empty.txt", line=1, last_line=None)
+    assert refused(rig, value, twenty) == (
+        "answer refused: citation 1 empty.txt:1: "
+        "past the end of the file, which has 0 lines\n"
+    )
+
+
+def test_tuning_p9_an_unreadable_file_is_refused(rig, twenty):
+    locked = twenty / "f.txt"
+    locked.chmod(0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("running as a user that can read a mode 000 file")
+        value = cite("row number", path="f.txt", line=1, last_line=None)
+        assert refused(rig, value, twenty) == (
+            "answer refused: citation 1 f.txt:1: "
+            "not a readable file (Permission denied)\n"
+        )
+    finally:
+        locked.chmod(0o644)
+
+
+@pytest.mark.parametrize(
+    "value,rule",
+    [
+        ("not json", "input is not JSON"),
+        ("[1]", "input is not a JSON object"),
+        ({"citations": []}, "answer must be a non-empty string"),
+        ({"answer": "   "}, "answer must be a non-empty string"),
+        ({"answer": 5}, "answer must be a non-empty string"),
+        ({"citations": "f.txt:1", "answer": "ok"}, "citations must be a list"),
+        ({"citations": None, "answer": "NOT FOUND: x"}, "citations must be a list"),
+        (
+            {"citations": [5], "answer": "ok"},
+            "citation 1 must be an object with path, line and contains",
+        ),
+        (
+            {
+                "citations": [{"path": 5, "line": 1, "contains": "row number"}],
+                "answer": "ok",
+            },
+            "citation 1 path must be a string",
+        ),
+        (
+            {"citations": [{"path": "f.txt", "line": 1}], "answer": "ok"},
+            "citation 1 contains must be a string",
+        ),
+        (
+            cite("row number", path="f.txt", line="16"),
+            "citation 1 line must be an integer",
+        ),
+        (
+            cite("row number", path="f.txt", line=16.5),
+            "citation 1 line must be an integer",
+        ),
+        (
+            cite("row number", path="f.txt", line=True),
+            "citation 1 line must be an integer",
+        ),
+        (
+            cite("row number", path="f.txt", line=1, last_line=1.5),
+            "citation 1 last_line must be an integer",
+        ),
+        (
+            {"citations": [], "answer": "NOT FOUND searched tools/"},
+            "with no citations, the answer must start NOT FOUND:",
+        ),
+        (
+            {"answer": "The window is large."},
+            "with no citations, the answer must start NOT FOUND:",
+        ),
+    ],
+)
+def test_tuning_p9_the_wrong_shape_is_refused_with_the_example(
+    rig, twenty, value, rule
+):
+    assert refused(rig, value, twenty) == (
+        f"answer refused: {rule}. Call answer_row like this: {ANSWER_EXAMPLE}\n"
+    )
+
+
+def test_tuning_p9_the_shown_lines_stop_before_2000_bytes(rig, tmp_path):
+    # Fifteen lines shown 160 bytes each: lines 1 to 9 add 164 bytes and later
+    # ones 165. With a 130-byte name, line 11 would make the message exactly
+    # 2,000 bytes, which leaves no room for the newline, so it stops at line 10.
+    name = "n" * 126 + ".txt"
+    (tmp_path / name).write_text(("z" * 200 + "\n") * 20)
+    value = cite("absent text", path=name, line=1, last_line=12)
+    expected = f"answer refused: citation 1 {name}:1-12: contains is not in these lines"
+    expected += "".join(f"\n{n}: " + "z" * 160 for n in range(1, 11))
+    assert len(expected.encode()) == 2000 - 165
+    assert refused(rig, value, tmp_path) == expected + "\n"
+
+
+def test_tuning_p9_a_long_refusal_is_cut_on_a_character_boundary(rig, tmp_path):
+    # The path is echoed in the refusal; 28 ASCII bytes and 985 two-byte
+    # characters fill 1,998 bytes, and the half character that follows is dropped.
+    value = cite("row number", path="x" + "é" * 1500, line=0, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        "answer refused: citation 1 x" + "é" * 985 + "\n"
+    )
+
+
+def test_tuning_p10_not_found_answers(rig, twenty):
+    text = "NOT FOUND: searched tools/"
+    assert accepted(rig, {"citations": [], "answer": text}, twenty) == text
+    assert accepted(rig, {"answer": f"  {text}  "}, twenty) == text
+    value = cite("row number 3", path="f.txt", line=3, last_line=None, answer=text)
+    assert accepted(rig, value, twenty) == f"{text}\n\n{twenty}/f.txt:3\nrow number 3"
+
+
+def test_tuning_p10_the_resolution_is_at_most_6000_bytes(rig, twenty):
+    text = "NOT FOUND: " + "z" * (6000 - 11)
+    assert accepted(rig, {"answer": text}, twenty) == text
+    assert refused(rig, {"answer": text + "z"}, twenty) == (
+        "answer refused: the resolution is 6001 bytes, over the 6000-byte limit; "
+        "cite fewer lines\n"
+    )
+    block = f"{twenty}/f.txt:1\nrow number 1\n\n"
+    answer = "a" * (6000 - len(block.encode()))
+    value = cite("row number 1", path="f.txt", line=1, last_line=None, answer=answer)
+    assert accepted(rig, value, twenty) == block + answer
+    value["answer"] += "a"
+    assert "6001 bytes" in refused(rig, value, twenty)
+
+
+def test_tuning_p5b_a_grep_match_keeps_the_spaces_around_its_text(rig, tmp_path):
+    # Pi strips only the line terminator, so indentation and trailing spaces are
+    # part of the shown text and must match the file's line as they are.
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub/c.py").write_text("def f():\n    return 1\nx = 2  \n")
+    text = "c.py:2:     return 1\nc.py-3- x = 2  "
+    assert search_out(rig, text, cwd=tmp_path) == (
+        "sub/c.py:2:     return 1\nsub/c.py-3- x = 2  "
+    )
+
+
+def test_tuning_p8_whitespace_runs_in_the_cited_lines_collapse(rig, tmp_path):
+    (tmp_path / "w.py").write_text("xx =    111\n")
+    value = cite("xx = 111", path="w.py", line=1, last_line=None)
+    assert (
+        accepted(rig, value, tmp_path) == f"{tmp_path}/w.py:1\nxx =    111\n\nIt runs."
+    )
+
+
+def test_tuning_p8_contains_needs_six_characters_that_are_not_spaces(rig, tmp_path):
+    (tmp_path / "g.txt").write_text("abcdefg\n")
+    value = cite("abcde", path="g.txt", line=1, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        "answer refused: citation 1 g.txt:1: "
+        "contains needs at least 6 characters that are not spaces\n1: abcdefg\n"
+    )
+    value = cite("abcdef", path="g.txt", line=1, last_line=None)
+    assert accepted(rig, value, tmp_path) == f"{tmp_path}/g.txt:1\nabcdefg\n\nIt runs."
+
+
+def test_tuning_p8_a_number_prefix_without_its_space_is_not_stripped(
+    rig, tmp_path, source
+):
+    assert refused(rig, cite("3:def run(x)"), tmp_path) == (
+        "answer refused: citation 1 src/a.py:3-4: contains is not in these lines"
+        + WINDOW_LINES
+    )
+
+
+def test_tuning_p10_the_answer_is_stripped_before_the_not_found_test(rig, twenty):
+    assert accepted(rig, {"answer": "  NOT FOUND: x"}, twenty) == "NOT FOUND: x"
+
+
+def test_tuning_p10_only_not_found_with_its_colon_goes_first(rig, twenty):
+    value = cite("row number 3", path="f.txt", line=3, last_line=None)
+    value["answer"] = "NOT FOUND x"
+    assert (
+        accepted(rig, value, twenty) == f"{twenty}/f.txt:3\nrow number 3\n\nNOT FOUND x"
+    )
+
+
+def test_tuning_p11_a_path_like_an_option_stays_inside_one_token(rig, tmp_path):
+    source = tmp_path / "--state.md"
+    source.write_text("meaningful line\n")
+    value = cite("meaningful", path=str(source), line=1, last_line=None)
+    result, calls = answer_call(rig, value, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert calls == [[*CLOSE, f"--resolution={source}:1\nmeaningful line\n\nIt runs."]]
+
+
+def test_tuning_p11_rig_failures_reach_the_caller(rig, tmp_path, source):
+    changed = (SOURCE_FIXTURES / "update-expect-state-refused.json").read_text()
+    result, calls = answer_call(
+        rig, cite("def run"), cwd=tmp_path, responses=[(1, changed, "")]
+    )
+    assert result.returncode == 3
+    assert result.stderr == changed.strip() + "\n"
+    assert len(calls) == 1
+    result, calls = answer_call(
+        rig, cite("def run"), cwd=tmp_path, responses=[(1, "", "queue is down")]
+    )
+    assert result.returncode == 1
+    assert result.stderr == "queue is down\n"
+
+
+def test_tuning_p12_instructions_and_example_are_current():
+    text = (ROOT / "agents/gatherer/pi/APPEND_SYSTEM.md").read_text()
+    assert len(text.encode()) < 1200
+    assert "never from Documents itself, because the worktrees and the vault" in text
+    assert "If the question names a file, read it first" in text
+    assert "answer_row" in text and ANSWER_EXAMPLE in text
+    assert "start with NOT FOUND:" not in text
+    assert "start with NOT FOUND:" not in NO_ROOM
+    # The worked call must be true of this repository's own file.
+    lines = SCRIPT.read_text().split("\n")
+    assert lines[15:17] == ["WINDOW = 16384", "REPLY = 2048"]
+
+
+# Behaviour that CI's mutation run showed no test held (run 50006998584).
+def test_tuning_p8_contains_may_run_across_the_cited_line_break(rig, tmp_path, source):
+    # Two cited lines are quoted as one text, joined by a single space.
+    assert accepted(rig, cite("run(x): return x"), tmp_path) == (
+        f"{source}:3-4\ndef run(x):\n    return x\n\nIt runs."
+    )
+
+
+def test_tuning_p8_contains_must_end_where_the_file_text_ends(rig, tmp_path):
+    # "def runXX" is not in "def run x": only spaces join the words, so nothing
+    # may be matched across the gap between "run" and "x".
+    (tmp_path / "w.py").write_text("def run x\n")
+    value = cite("def runXX", path="w.py", line=1, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        "answer refused: citation 1 w.py:1: contains is not in these lines"
+        "\n1: def run x\n"
+    )
+
+
+def test_tuning_p9_a_cite_far_past_the_end_shows_the_last_three_lines(rig, twenty):
+    value = cite("row number", path="f.txt", line=23, last_line=None)
+    assert refused(rig, value, twenty) == (
+        "answer refused: citation 1 f.txt:23: "
+        "past the end of the file, which has 20 lines" + window(18, 20) + "\n"
+    )
+
+
+def test_tuning_p9_a_long_ascii_refusal_is_cut_to_1999_bytes(rig, tmp_path):
+    # With the newline it is printed with, the refusal is exactly 2,000 bytes.
+    value = cite("row number", path="x" * 3000, line=0, last_line=None)
+    expected = ("answer refused: citation 1 " + "x" * 3000)[:1999]
+    assert refused(rig, value, tmp_path) == expected + "\n"
+
+
+def test_tuning_p3_cap_refuses_a_tool_it_does_not_know(rig, tmp_path):
+    (tmp_path / "f.txt").write_text(FIVE)
+    result, calls = rig(
+        ["cap", "--used-tokens", "0", "--tool", "edit", "--path", "f.txt"],
+        stdin=FIVE,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert "argument --tool: invalid choice: 'edit'" in result.stderr
+    assert calls == []
+
+
+def test_tuning_p5b_a_file_root_skips_an_earlier_split_inside_its_name(rig, split_tree):
+    # The file's own name holds ":1: ", so the first split is not the file's
+    # and the one after its whole name is.
+    assert (
+        search_out(rig, "a:1: b.md:2: text", cwd=split_tree, path="sub/a:1: b.md")
+        == "sub/a:1: b.md:2: text"
+    )
