@@ -657,7 +657,7 @@ def test_p13b_launch_outside_a_repository_fails_closed(sandbox, monkeypatch):
     loose = sandbox.tmp / "loose"
     (loose / "tools").mkdir(parents=True)
     case = global_case(sandbox, monkeypatch)
-    with pytest.raises(gatherer.GathererError, match="reads.toml"):
+    with pytest.raises(gatherer.GathererError, match="cannot identify repository"):
         launch_in(sandbox, monkeypatch, loose, cwd=str(case.work))
     assert sandbox.execs == []
 
@@ -710,7 +710,7 @@ def test_unknown_command_exits_nonzero(args, message):
 FIVE = "l1\nl2\nl3\nl4\nl5\n"
 ANSWER_EXAMPLE = (
     '{"citations":[{"path":"workflow-engine/tools/gatherer.py",'
-    '"line":17,"last_line":18,"contains":"WINDOW = 16384"}],'
+    '"line":16,"last_line":17,"contains":"WINDOW = 16384"}],'
     '"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}'
 )
 CLOSE = [
@@ -1460,7 +1460,7 @@ def test_tuning_p12_instructions_and_example_are_current():
     assert "start with NOT FOUND:" not in NO_ROOM
     # The worked call must be true of this repository's own file.
     lines = SCRIPT.read_text().split("\n")
-    assert lines[16:18] == ["WINDOW = 16384", "REPLY = 2048"]
+    assert lines[15:17] == ["WINDOW = 16384", "REPLY = 2048"]
 
 
 # Behaviour that CI's mutation run showed no test held (run 50006998584).
@@ -1631,9 +1631,25 @@ def test_global_p1_discovers_only_direct_owner_repositories(
         "rw": f'[remote "origin"]\nurl = {good_url}\n[url "other"]\ninsteadOf = x\n',
         "inc": f'[remote "origin"]\nurl = {good_url}\n[include]\npath = x\n',
         "iota": "[core]\nrepositoryformatversion = 0\n",
+        # git joins a continued line, so this url is part of the fetch value.
+        "cont": (
+            f'[remote "origin"]\n\tfetch = +refs/heads/*:refs/remotes/origin/* \\\n'
+            f"\turl = {good_url}\n"
+        ),
+        # A quoted value, a header spelled another way, a key before any
+        # section and a bare key are lines the parser does not understand.
+        "quote": f'[remote "origin"]\n\turl = {good_url}\n\tfetch = "+refs/heads/*"\n',
+        "dotted": f"[remote.origin]\n\turl = {good_url}\n",
+        "early": f'url = {good_url}\n[remote "origin"]\n\turl = {good_url}\n',
+        "bare": f'[remote "origin"]\n\turl = {good_url}\n\tmirror\n',
     }
     for name, config in configs.items():
         global_project(docs, name, config=config)
+    # A config that is not text cannot be parsed.
+    binary = global_project(docs, "bin")
+    (binary / ".git/config").write_bytes(
+        b'[remote "origin"]\n\turl = https://github.com/sh4i-yurei/bin.git\n\xff\n'
+    )
     (docs / "delta").mkdir()
     (docs / "delta/.git").write_text("gitdir: ../alpha/.git\n")
     (docs / "eps/.git").mkdir(parents=True)
@@ -1673,7 +1689,7 @@ def test_global_p2_denied_project_cannot_return_as_an_extra(
     assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
     [(_, argv)] = sandbox.execs
     assert set(document_binds(argv, case.documents)) == {case.documents / "beta"}
-    assert "alpha" in capsys.readouterr().err
+    assert f"denied {case.documents / 'alpha'}" in capsys.readouterr().err.splitlines()
 
 
 @pytest.mark.parametrize("extra", ["~/Documents", "~", "/"])
@@ -1685,6 +1701,25 @@ def test_global_p2_extra_containing_a_denied_child_refuses(sandbox, monkeypatch,
     with pytest.raises(gatherer.GathererError, match="lockbox"):
         launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work))
     assert sandbox.execs == []
+
+
+def test_global_p2_extra_that_is_a_root_refuses(sandbox, monkeypatch):
+    from tools import gatherer
+
+    # No denied folder exists, so only the root rule can stop this extra.
+    case = global_case(sandbox, monkeypatch, global_reads(extras=("~/Documents/",)))
+    global_project(case.documents, "alpha")
+    with pytest.raises(gatherer.GathererError, match="is the root"):
+        launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work))
+    assert sandbox.execs == []
+
+
+def test_global_p2_missing_extra_is_skipped_and_named(sandbox, monkeypatch, capsys):
+    case = global_case(sandbox, monkeypatch, global_reads(extras=("~/missing-extra",)))
+    assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
+    missing = case.home / "missing-extra"
+    assert str(missing) not in binds(sandbox.execs[0][1])
+    assert f"skipped missing extra {missing}" in capsys.readouterr().err.splitlines()
 
 
 def test_global_p3_only_binds_named_existing_children(sandbox, monkeypatch, capsys):
@@ -1706,7 +1741,9 @@ def test_global_p3_only_binds_named_existing_children(sandbox, monkeypatch, caps
         vault / "10_Projects",
         vault / "INDEX.md",
     }
-    assert "99_Missing" in capsys.readouterr().err
+    stderr = capsys.readouterr().err.splitlines()
+    assert f"skipped missing {vault / '99_Missing'}" in stderr
+    assert "skipped only absent: no discovered project" in stderr
 
 
 def test_global_p5_masks_secret_named_files_under_every_bind(sandbox, monkeypatch):
@@ -1758,6 +1795,51 @@ def test_global_p5_masks_secret_named_files_under_every_bind(sandbox, monkeypatc
         )
     } | {vault / "10_Projects/.env", extra / ".env"}
     assert not any(str(path).startswith(str(alpha / "outside")) for path in masks)
+    mask_at = {
+        Path(argv[i + 2]): i
+        for i in range(len(argv) - 2)
+        if argv[i : i + 2] == ["--ro-bind", "/dev/null"]
+    }
+    for path, index in mask_at.items():
+        assert any(
+            argv[i] == "--ro-bind"
+            and argv[i + 1] != "/dev/null"
+            and path.is_relative_to(argv[i + 1])
+            for i in range(index)
+        ), path
+
+
+def test_global_p5_masks_files_in_an_extra_that_is_a_link(sandbox, monkeypatch):
+    case = global_case(sandbox, monkeypatch, global_reads(extras=("~/linked",)))
+    target = sandbox.tmp / "elsewhere"
+    target.mkdir()
+    (target / ".env").write_text("fixture\n")
+    (target / "notes.md").write_text("fixture\n")
+    (case.home / "linked").symlink_to(target, target_is_directory=True)
+    assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
+    argv = sandbox.execs[0][1]
+    assert str(case.home / "linked") in binds(argv)
+    assert binds(argv).count("/dev/null") == 1
+    assert argv[argv.index("/dev/null") + 1] == str(case.home / "linked/.env")
+
+
+def test_global_p5_a_link_named_like_a_secret_is_not_masked(sandbox, monkeypatch):
+    # A link is no file of its own: a /dev/null bind on it would hide its target.
+    case = global_case(sandbox, monkeypatch)
+    alpha = global_project(case.documents, "alpha")
+    (alpha / "notes.md").write_text("fixture\n")
+    (alpha / ".env").symlink_to(alpha / "notes.md")
+    assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
+    assert "/dev/null" not in binds(sandbox.execs[0][1])
+
+
+def test_global_runtime_is_bound_only_when_present(sandbox, monkeypatch):
+    case = global_case(sandbox, monkeypatch)
+    assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
+    assert str(case.home / ".npm-global") in binds(sandbox.execs[0][1])
+    (case.home / ".npm-global").rmdir()
+    assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
+    assert str(case.home / ".npm-global") not in binds(sandbox.execs[1][1])
 
 
 def test_global_p7_home_is_bound_but_documents_itself_is_not(sandbox, monkeypatch):
@@ -1782,14 +1864,24 @@ def test_global_p7_home_is_bound_but_documents_itself_is_not(sandbox, monkeypatc
         (global_reads(roots=()), "roots"),
         (global_reads(deny=("a/b",)), "deny"),
         (global_reads(extras=("relative/path",)), "extras"),
-        (global_reads().replace("secret_names = [", 'secret_names = "'), "TOML"),
+        (
+            global_reads().replace(
+                f"secret_names = {json.dumps(SECRET_NAMES)}", 'secret_names = ".env"'
+            ),
+            "secret_names must be a list of strings",
+        ),
+        (global_reads(only={"vault": ["a/b"]}), "only"),
+        (global_reads(only={"vault": "10_Projects"}), "only"),
         (global_reads(roots=("~/missing",)), "missing"),
+        ("uncommitted", "HEAD lacks agents/gatherer/reads.toml"),
     ],
 )
 def test_global_p4_invalid_policy_refuses(sandbox, monkeypatch, bad, problem):
     from tools import gatherer
 
-    case = global_case(sandbox, monkeypatch, bad)
+    case = global_case(sandbox, monkeypatch, None if bad == "uncommitted" else bad)
+    if bad == "uncommitted":
+        (case.repo / "agents/gatherer/reads.toml").write_text(global_reads())
     with pytest.raises(gatherer.GathererError, match=problem):
         launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work))
     assert sandbox.execs == []
@@ -1824,6 +1916,38 @@ def test_global_p6_secret_check(sandbox, monkeypatch, value, accepted):
         check=False,
     )
     assert (result.returncode == 0) == accepted
+    assert result.stdout == ""
+    if not accepted:
+        assert (
+            result.stderr.strip() == "that file may hold a secret and is not read"
+        )
+    assert secret_check_in_process(sandbox, monkeypatch, case, value) == accepted
+
+
+def test_global_p6_tilde_alone_is_the_home_folder(sandbox, monkeypatch):
+    # Pi reads ~ as the home folder, so a home whose name looks like a secret
+    # is refused under ~ and under its own path, and a file inside it is not.
+    case = global_case(sandbox, monkeypatch)
+    home = sandbox.tmp / "seat.key"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    assert not secret_check_in_process(sandbox, monkeypatch, case, "~")
+    assert not secret_check_in_process(sandbox, monkeypatch, case, str(home))
+    assert secret_check_in_process(sandbox, monkeypatch, case, "~/notes.md")
+
+
+def secret_check_in_process(sandbox, monkeypatch, case, value):
+    from tools import gatherer
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gatherer, "__file__", str(case.repo / "tools/gatherer.py"))
+        patch.chdir(case.work)
+        try:
+            assert gatherer.main(["secret-check", "--path", value]) == 0
+        except gatherer.GathererError as error:
+            assert str(error) == "that file may hold a secret and is not read"
+            return False
+    return True
 
 
 def test_global_p11_dry_run_omits_environment_values(sandbox, monkeypatch, capsys):
@@ -1950,23 +2074,36 @@ def test_global_p6_secret_check_follows_link_name(sandbox, monkeypatch):
     )
     assert result.returncode == 1
     assert "may hold a secret" in result.stderr
+    assert not secret_check_in_process(sandbox, monkeypatch, case, "notes.txt")
 
 
-def test_global_p7_missing_working_folder_refuses_before_exec(sandbox, monkeypatch):
+@pytest.mark.parametrize("pwd", [True, False])
+def test_global_p7_missing_working_folder_refuses_before_exec(
+    sandbox, monkeypatch, pwd
+):
     from tools import gatherer
 
     case = global_case(sandbox, monkeypatch)
     missing = case.work / "missing"
-    with pytest.raises(gatherer.GathererError, match="does not exist"):
-        launch_in(sandbox, monkeypatch, case.repo, cwd=str(missing))
+    missing.mkdir()
+    monkeypatch.chdir(missing)
+    missing.rmdir()
+    if pwd:
+        monkeypatch.setenv("PWD", str(missing))
+    else:
+        monkeypatch.delenv("PWD", raising=False)
+    with monkeypatch.context() as patch:
+        patch.setattr(gatherer, "__file__", str(case.repo / "tools/gatherer.py"))
+        with pytest.raises(gatherer.GathererError) as raised:
+            gatherer.main(["launch", "--", "/path/pi"])
+    folder = str(missing) if pwd else "the current folder"
+    assert str(raised.value) == f"working folder {folder} does not exist"
     assert sandbox.execs == []
 
 
 def test_global_p2_acceptance_extra_exists(sandbox, monkeypatch):
     case = global_case(
-        sandbox,
-        monkeypatch,
-        global_reads(extras=("~/Documents/worktrees/gatherer-acceptance",)),
+        sandbox, monkeypatch, (ROOT / "agents/gatherer/reads.toml").read_text()
     )
     extra = case.documents / "worktrees/gatherer-acceptance"
     extra.mkdir(parents=True)
@@ -2015,3 +2152,24 @@ print(json.dumps(seen))
         and not any(Path(path).is_relative_to(root) for root in allowed)
     ]
     assert bad == []
+
+
+def test_global_p9_prompt_drops_the_documents_rule():
+    text = (ROOT / "agents/gatherer/pi/APPEND_SYSTEM.md").read_text()
+    assert "never from Documents itself" not in text
+    assert "ls ~/Documents" in text
+    assert len(text.encode()) < 1200
+
+
+def test_global_p10_committed_policy_is_exactly_the_spec():
+    expected = (
+        'owner = "sh4i-yurei"\n'
+        'roots = ["~/Documents"]\n'
+        'deny = ["lockbox", "school_stuff", "engine-verify"]\n'
+        'extras = ["~/Documents/pong_project", "~/Documents/worktrees/gatherer-acceptance", "~/.openrig/workspace"]\n'
+        'secret_names = [".env", ".env.*", "*.pem", "*.key", "*.token", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.p12", "*.pfx", "*.kdbx", "*.age", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials*", "*.tfvars", "*.tfstate", "*.gpg", "*.pat", "*.jks"]\n'
+        "\n"
+        "[only]\n"
+        'Second_Brain = ["05_Agents", "07_Issues", "10_Projects", "20_Buildlogs", "30_Posts", "40_Reference", "60_Operational_Manual", "70_Research", "INDEX.md"]\n'
+    )
+    assert (ROOT / "agents/gatherer/reads.toml").read_text() == expected

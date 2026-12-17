@@ -7,7 +7,6 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tomllib
@@ -25,7 +24,7 @@ RESOLUTION_LIMIT = 6000
 REFUSAL_LIMIT = 2000
 ANSWER_EXAMPLE = (
     '{"citations":[{"path":"workflow-engine/tools/gatherer.py",'
-    '"line":17,"last_line":18,"contains":"WINDOW = 16384"}],'
+    '"line":16,"last_line":17,"contains":"WINDOW = 16384"}],'
     '"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}'
 )
 GREP_SPLIT = re.compile(r":(\d+): |-(\d+)- ")
@@ -60,10 +59,25 @@ def policy_path(value, home):
     )
 
 
-def load_reads():
+def committed_head():
+    """The repository this script is in, and the commit its HEAD names."""
     repository = Path(__file__).resolve().parent.parent
+    commit = subprocess.run(
+        ["git", "-C", str(repository), "rev-parse", "HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    if commit.returncode:
+        raise GathererError(
+            f"cannot identify repository at {repository}: "
+            f"{commit.stderr.decode(errors='replace').strip()}"
+        )
+    return repository, commit.stdout.decode().strip()
+
+
+def load_reads(repository, commit):
     result = subprocess.run(
-        ["git", "-C", str(repository), "show", f"HEAD:{POLICY_FILE}"],
+        ["git", "-C", str(repository), "show", f"{commit}:{POLICY_FILE}"],
         capture_output=True,
         check=False,
     )
@@ -176,10 +190,12 @@ def discover_reads(policy, home):
     denied = []
     found = set()
     messages = []
+    roots = []
     for root_value in policy["roots"]:
         root = policy_path(root_value, home)
         if not root.is_dir():
             raise GathererError(f"root {root} does not exist")
+        roots.append(Path(os.path.realpath(root)))
         for child in sorted(root.iterdir()):
             if child.name in policy["deny"]:
                 denied.append(Path(os.path.realpath(child)))
@@ -199,13 +215,6 @@ def discover_reads(policy, home):
             else:
                 paths.append(child)
                 messages.append(f"bind {child}")
-        for name in policy["deny"]:
-            denied_path = root / name
-            if (
-                denied_path.exists()
-                and Path(os.path.realpath(denied_path)) not in denied
-            ):
-                denied.append(Path(os.path.realpath(denied_path)))
     for name in policy["only"]:
         if name not in found:
             messages.append(f"skipped only {name}: no discovered project")
@@ -218,6 +227,8 @@ def discover_reads(policy, home):
         if any(item.is_relative_to(real) for item in denied):
             blocked = next(item for item in denied if item.is_relative_to(real))
             raise GathererError(f"extra {extra} contains denied folder {blocked}")
+        if real in roots:
+            raise GathererError(f"extra {extra} is the root {real}")
         if extra.exists():
             paths.append(extra)
             messages.append(f"bind extra {extra}")
@@ -232,8 +243,6 @@ def discover_reads(policy, home):
 
 def hidden_files(paths, patterns):
     for root in paths:
-        if root.is_symlink():
-            continue
         if root.is_file():
             candidates = [root]
         else:
@@ -243,11 +252,7 @@ def hidden_files(paths, patterns):
                 for name in files
             )
         for path in candidates:
-            try:
-                mode = path.lstat().st_mode
-            except OSError:
-                continue
-            if stat.S_ISREG(mode) and any(
+            if path.is_file() and not path.is_symlink() and any(
                 fnmatch.fnmatch(path.name.lower(), pattern.lower())
                 for pattern in patterns
             ):
@@ -660,23 +665,12 @@ def close_row(row_id, resolution):
     return 0
 
 
-def committed_pi_files(agent_dir):
-    repository = Path(__file__).resolve().parent.parent
-    commit = subprocess.run(
-        ["git", "-C", str(repository), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if commit.returncode:
-        raise GathererError(
-            f"cannot identify repository at {repository}: {commit.stderr.strip()}"
-        )
+def committed_pi_files(agent_dir, repository, commit):
     files = {}
     for relative in PI_FILES:
         path = f"agents/gatherer/pi/{relative}"
         result = subprocess.run(
-            ["git", "-C", str(repository), "show", f"HEAD:{path}"],
+            ["git", "-C", str(repository), "show", f"{commit}:{path}"],
             capture_output=True,
             check=False,
         )
@@ -689,7 +683,7 @@ def committed_pi_files(agent_dir):
         target = agent_dir / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(contents)
-    print(f"gatherer Pi files from {commit.stdout.strip()}", file=sys.stderr)
+    print(f"gatherer Pi files from {commit}", file=sys.stderr)
 
 
 def launch(command, dry_run=False):
@@ -700,10 +694,13 @@ def launch(command, dry_run=False):
     bwrap = shutil.which("bwrap")
     if not bwrap:
         raise GathererError("bwrap is missing from PATH")
-    cwd = Path(os.getcwd())
-    if not cwd.is_dir():
-        raise GathererError(f"working folder {cwd} does not exist")
-    policy = load_reads()
+    try:
+        cwd = Path(os.getcwd())
+    except FileNotFoundError as error:
+        folder = os.environ.get("PWD", "the current folder")
+        raise GathererError(f"working folder {folder} does not exist") from error
+    repository, commit = committed_head()
+    policy = load_reads(repository, commit)
     paths, messages = discover_reads(policy, home)
     if not any(cwd == path or cwd.is_relative_to(path) for path in paths):
         raise GathererError(f"working folder {cwd} is outside the sandbox allowlist")
@@ -715,7 +712,7 @@ def launch(command, dry_run=False):
     if dry_run:
         return
     agent_dir = Path(agent_value)
-    committed_pi_files(agent_dir)
+    committed_pi_files(agent_dir, repository, commit)
     state_dir = agent_dir.parent
     passed = {
         key: os.environ[key]
@@ -762,8 +759,7 @@ def launch(command, dry_run=False):
 
 
 def secret_check(name):
-    home = home_path()
-    policy = load_reads()
+    policy = load_reads(*committed_head())
     path = resolve_path(name)
     real = Path(os.path.realpath(path))
     if any(

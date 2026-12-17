@@ -6,7 +6,7 @@ import { Type } from "typebox";
 type CommandResult = { code: number; stdout: string; stderr: string };
 type Task = { action: "task"; id: string; source: string; body: string };
 type TakeResult = Task | { action: "idle" | "error"; message?: string };
-const WORKED = '{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":17,"last_line":18,"contains":"WINDOW = 16384"}],"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}';
+const WORKED = '{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":16,"last_line":17,"contains":"WINDOW = 16384"}],"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}';
 const REMINDER = 'You have not called answer_row. Call it now, for example {"citations":[{"path":"...","line":16,"contains":"..."}],"answer":"..."}, or with no citations and an answer starting NOT FOUND:';
 
 function reply(text: string, extra: { isError?: boolean; terminate?: boolean } = {}) {

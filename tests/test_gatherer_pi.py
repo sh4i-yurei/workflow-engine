@@ -35,8 +35,8 @@ REMINDER = (
     "citations and an answer starting NOT FOUND:"
 )
 WORKED = (
-    '{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":17,'
-    '"last_line":18,"contains":"WINDOW = 16384"}],"answer":"The window is '
+    '{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":16,'
+    '"last_line":17,"contains":"WINDOW = 16384"}],"answer":"The window is '
     '16,384 tokens and 2,048 are kept for the reply."}'
 )
 NOTE = re.compile(
@@ -365,7 +365,7 @@ def task_prompt(row_id, body):
     return (
         f"Row {row_id}. Question from caller@rig-x:\n{body}\n"
         "Answer with the answer_row tool. Results show line numbers and paths: cite them as shown, never\n"
-        'count lines. For example:\n{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":17,"last_line":18,"contains":"WINDOW = 16384"}],"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}\n'
+        'count lines. For example:\n{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":16,"last_line":17,"contains":"WINDOW = 16384"}],"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}\n'
         "If the files do not hold the answer, call answer_row with no citations and an answer that starts\n"
         "NOT FOUND: and says where you looked."
     )
