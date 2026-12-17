@@ -1,0 +1,9 @@
+[Unit]
+Description=Stop idle OpenRig seats and wake the ones it stopped when they get work
+Requires=dev-container.service
+After=dev-container.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=%h/.local/bin/idle-stop pass --protect-rig hq --protect-rig kernel
