@@ -8,6 +8,7 @@ import runpy
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from tools import rig_tiles
 
@@ -3959,6 +3960,43 @@ def test_w02_a_declared_pod_moves_whole_to_its_workspace(monkeypatch, tmp_path):
     assert [m["kind"] for m in fake.mutations] == ["move_pane", "move_pane"]
 
 
+def test_w02_two_pods_share_one_existing_workspace(monkeypatch, tmp_path):
+    declare(monkeypatch, tmp_path, '[tile-test]\np = "Shared"\nq = "Shared"\n')
+    shared = {"workspace_id": "w2", "label": "Shared"}
+    fake = q_fake(
+        [tile("q.owner", "t5", "w1")],
+        [{"tab_id": "t5", "workspace_id": "w1", "label": "Q: owner"}],
+        [RIG_W, shared],
+        roles=("owner",),
+    )
+    fake.state["panes"][0]["workspace_id"] = "w2"
+    fake.state["tabs"][0]["workspace_id"] = "w2"
+
+    result = run(fake)
+
+    assert result["actions"] == [
+        {
+            "kind": "move_tab",
+            "tab_id": "t5",
+            "label": "Q: owner",
+            "panes": ["pane-q.owner"],
+            "seats": ["q.owner"],
+            "workspace_label": "Shared",
+            "workspace_id": "w2",
+        }
+    ]
+    assert result["issues"] == []
+    assert next(t for t in fake.state["tabs"] if t["tab_id"] == "t1") == {
+        "tab_id": "t1",
+        "workspace_id": "w2",
+        "label": "P: owner",
+    }
+    assert seats_in(fake, "Shared") == [
+        ("P: owner", "p.owner"),
+        ("Q: owner", "q.owner"),
+    ]
+
+
 def test_w03_a_missing_pod_workspace_is_named_in_the_move(monkeypatch, tmp_path):
     declare(monkeypatch, tmp_path, Q_HOME)
     fake = q_fake(
@@ -4493,15 +4531,49 @@ def test_an_empty_xdg_config_home_falls_back_to_home(monkeypatch, tmp_path):
     assert rig_tiles._workspace_map() == {RIG: {"q": "Q home"}}
 
 
+def _assert_repository_map_is_valid(monkeypatch, path):
+    monkeypatch.setenv("RIG_TILES_WORKSPACES", str(path))
+    workspace_map = rig_tiles._workspace_map()
+    assert workspace_map, "workspace map is empty"
+    rigs = Path(__file__).resolve().parents[1] / "rigs"
+    specs = {}
+    for spec_path in rigs.glob("*.yaml"):
+        spec = yaml.safe_load(spec_path.read_text())
+        specs[spec["name"]] = spec
+    for rig, pods in workspace_map.items():
+        for pod in pods:
+            assert rig in specs, f"{rig}.{pod}: no rig spec"
+            declared = {entry["id"] for entry in specs[rig]["pods"]}
+            assert pod in declared, f"{rig}.{pod}: pod is not declared"
+
+
 def test_the_repository_map_is_valid(monkeypatch):
     path = Path(__file__).resolve().parents[1] / "rigs" / "herdr-workspaces.toml"
-    monkeypatch.setenv("RIG_TILES_WORKSPACES", str(path))
-    assert rig_tiles._workspace_map() == {
-        "workflow-engine": {
-            "workstation-model-service": "Workstation model service",
-            "jev-decision-layer": "Jev",
-        }
-    }
+    _assert_repository_map_is_valid(monkeypatch, path)
+
+
+@pytest.mark.parametrize(
+    ("replacement", "expected"),
+    [
+        ("local-helper", "workflow-engine.local-helper: pod is not declared"),
+        ("no-such-rig", "no-such-rig.p: no rig spec"),
+    ],
+)
+def test_repository_map_rejects_undeclared_keys(
+    monkeypatch, tmp_path, replacement, expected
+):
+    original = (
+        Path(__file__).resolve().parents[1] / "rigs" / "herdr-workspaces.toml"
+    ).read_text()
+    if replacement == "local-helper":
+        altered = original.replace("local-helpers =", "local-helper =", 1)
+    else:
+        altered = original + '\n[no-such-rig]\np = "Somewhere"\n'
+    path = tmp_path / "herdr-workspaces.toml"
+    path.write_text(altered)
+    with pytest.raises(AssertionError) as error:
+        _assert_repository_map_is_valid(monkeypatch, path)
+    assert str(error.value).splitlines()[0] == expected
 
 
 def _q_in_rig_workspace():
