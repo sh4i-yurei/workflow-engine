@@ -158,6 +158,61 @@ rm ~/.local/bin/codex-limits ~/.config/systemd/user/codex-limits.service ~/.conf
 systemctl --user daemon-reload
 ```
 
+## Stopping idle seats
+
+An agent seat that sits at its prompt with no work still costs memory and CPU on the
+laptop. `idle-stop` stops such seats and starts them again when work arrives, so a team
+can stay declared without every seat running. `idle-stop status` shows what a pass would
+do and changes nothing. `idle-stop pass` makes one pass over every rig the daemon knows;
+`--rig NAME` limits it to a rig and can be repeated.
+
+It follows two rules.
+
+- **Stop.** A Claude, Codex or Pi seat is stopped when it has been idle at its prompt for
+  30 minutes (`--idle-minutes`), holds no queue rows, isn't asking for input, has no
+  background work, can resume its conversation, and isn't in the middle of a runtime
+  switch. Idle time counts from the seat's last activity event, or from its start when that
+  is later. Just before each stop the tool reads the seat again and leaves it alone if it no
+  longer qualifies. A pass stops at most 5 seats (`--max-stops`), the longest idle first.
+  The stop is recorded with a reason starting `idle-stop:`.
+- **Wake.** A seat that this tool stopped, and that now holds queue rows, is started again
+  with `rig launch`, which resumes its own conversation, and is told to check its queue.
+  A seat stopped by anyone else, or for any other reason, is never woken. When a wake fails,
+  the tool raises one row for Operator naming the seat and the failed command, and tries
+  again next pass.
+
+The rigs `hq` and `kernel` are protected: their seats are never stopped. `--protect-rig`
+and `--protect-seat` set the protected set, and the service passes it explicitly. Waking
+ignores protection, because a protected seat is never stopped by the tool.
+
+One race is left open on purpose. A row can arrive between the last check and the stop.
+The next pass then sees a stopped seat holding work and wakes it, so the row waits at most
+one pass, about a minute.
+
+OpenRig's own reaper (`policies.seat_scale.enabled`) is turned off when this is installed,
+so the two never stop seats together. Installing this and that settings change both wait
+for a yes after the merge. Then, from the merged checkout on the host:
+
+```bash
+ln -sf "$PWD/tools/idle_stop.py" ~/.local/bin/idle-stop
+install -D -m 0644 systemd/dev-container.service ~/.config/systemd/user/dev-container.service
+install -D -m 0644 -t ~/.config/systemd/user/ systemd/idle-stop.service systemd/idle-stop.timer
+systemctl --user daemon-reload
+systemctl --user enable dev-container.service
+systemctl --user enable --now idle-stop.timer
+```
+
+To undo it, on the host run:
+
+```bash
+systemctl --user disable --now idle-stop.timer
+rm ~/.local/bin/idle-stop ~/.config/systemd/user/idle-stop.service ~/.config/systemd/user/idle-stop.timer
+systemctl --user daemon-reload
+```
+
+Seats it stopped stay stopped after the undo. Start one with
+`rig launch <rig> <logical id>`.
+
 ## Running a job in a pane
 
 A seat runs each job with one line, `job-pane run <item> <job> <log> -- <command>`, from its own
