@@ -47,6 +47,7 @@ pods:
         label: Infrastructure service owner
         agent_ref: "local:../agents/service-owner"
         runtime: claude-code
+        cold_start: true
         model: claude-sonnet-5-5
         effort: medium
         profile: infrastructure
@@ -163,6 +164,7 @@ pods:
         label: Operations project manager
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-opus-5-5
         effort: medium
         profile: default

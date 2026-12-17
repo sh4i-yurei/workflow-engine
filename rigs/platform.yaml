@@ -46,6 +46,7 @@ pods:
       - id: owner
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-opus-5-5
         effort: medium
         profile: default
@@ -163,6 +164,7 @@ pods:
       - id: owner
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-opus-5-5
         effort: medium
         profile: default
@@ -278,6 +280,7 @@ pods:
       - id: owner
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-opus-5-5
         effort: medium
         profile: default
@@ -397,6 +400,7 @@ pods:
       - id: owner
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-opus-5-5
         effort: medium
         profile: default
@@ -443,6 +447,7 @@ pods:
       - id: owner
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-opus-5-5
         effort: medium
         profile: default
@@ -490,6 +495,7 @@ pods:
         label: Program manager
         agent_ref: "local:../agents/program-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-sonnet-5-5
         effort: medium
         profile: platform

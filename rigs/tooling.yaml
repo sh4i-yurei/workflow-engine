@@ -51,6 +51,7 @@ pods:
         label: Workflow upkeep project manager
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-opus-5-5
         effort: medium
         profile: default
@@ -109,6 +110,7 @@ pods:
         label: Agent platform service owner
         agent_ref: "local:../agents/service-owner"
         runtime: claude-code
+        cold_start: true
         model: claude-sonnet-5-5
         effort: medium
         profile: agent-platform
@@ -225,6 +227,7 @@ pods:
         label: Project manager
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-opus-5-5
         effort: medium
         profile: default
@@ -345,6 +348,7 @@ pods:
         label: Project manager
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
+        cold_start: true
         model: claude-opus-5-5
         effort: medium
         profile: default

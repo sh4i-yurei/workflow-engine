@@ -48,6 +48,7 @@ pods:
         label: Service owner
         agent_ref: "local:../agents/service-owner"
         runtime: claude-code
+        cold_start: true
         model: claude-sonnet-5-5
         effort: medium
         profile: ai-and-data
@@ -95,6 +96,7 @@ pods:
         label: Service owner
         agent_ref: "local:../agents/service-owner"
         runtime: claude-code
+        cold_start: true
         model: claude-sonnet-5-5
         effort: medium
         profile: security
@@ -142,6 +144,7 @@ pods:
         label: Service owner
         agent_ref: "local:../agents/service-owner"
         runtime: claude-code
+        cold_start: true
         model: claude-sonnet-5-5
         effort: medium
         profile: websites
