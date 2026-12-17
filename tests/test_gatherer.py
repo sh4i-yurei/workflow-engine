@@ -684,6 +684,29 @@ def test_p13b_git_errors_that_are_not_utf8_still_fail_closed(sandbox, monkeypatc
     assert sandbox.execs == []
 
 
+def test_p13b_committed_pi_error_replaces_invalid_utf8(sandbox, monkeypatch):
+    from tools import gatherer
+
+    case = global_case(sandbox, monkeypatch)
+    real_git = shutil.which("git")
+    fake = sandbox.bin / "git"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os,sys\n"
+        "if 'show' in sys.argv and sys.argv[-1].endswith('agents/gatherer/pi/settings.json'):\n"
+        "    sys.stderr.buffer.write(b'fatal: bad path \\xff\\n')\n"
+        "    sys.exit(128)\n"
+        f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n"
+    )
+    fake.chmod(0o755)
+    with pytest.raises(gatherer.GathererError) as raised:
+        launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work))
+    assert str(raised.value) == (
+        "HEAD lacks agents/gatherer/pi/settings.json: fatal: bad path \ufffd"
+    )
+    assert sandbox.execs == []
+
+
 def test_script_entry_point_runs_the_command_line():
     result = run_cli(["x"], as_script=True)
     assert result.returncode == 1

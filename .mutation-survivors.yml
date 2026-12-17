@@ -650,6 +650,14 @@
   reason: >-
     Leaving out check gives subprocess.run its default of False, the value the
     code passes, so a failing rig call still returns its result.
+- mutant: tools.gatherer.x_committed_pi_files__mutmut_6
+  reason: >-
+    subprocess.run tests check for truth. None and False both leave the git
+    process result available for committed_pi_files to inspect.
+- mutant: tools.gatherer.x_committed_pi_files__mutmut_9
+  reason: >-
+    Omitting check uses subprocess.run's default False, the value the function
+    already passes, so failure still returns a result for the function to inspect.
 - mutant: tools.gatherer.x_cap__mutmut_45
   reason: >-
     bytes.rfind reads a start of None as the start of the data, the same as 0,
