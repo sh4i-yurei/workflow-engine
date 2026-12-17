@@ -2,17 +2,18 @@
 """Queue and sandbox operations for the local read-only gatherer seat."""
 
 import argparse
+import fnmatch
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 
-DOCUMENTS = Path("/var/home/sh4i_yurei/Documents")
-HOME = Path("/var/home/sh4i_yurei")
 WINDOW = 16384
 REPLY = 2048
 MARGIN = 4096
@@ -24,7 +25,7 @@ RESOLUTION_LIMIT = 6000
 REFUSAL_LIMIT = 2000
 ANSWER_EXAMPLE = (
     '{"citations":[{"path":"workflow-engine/tools/gatherer.py",'
-    '"line":16,"last_line":17,"contains":"WINDOW = 16384"}],'
+    '"line":17,"last_line":18,"contains":"WINDOW = 16384"}],'
     '"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}'
 )
 GREP_SPLIT = re.compile(r":(\d+): |-(\d+)- ")
@@ -34,37 +35,223 @@ PI_FILES = (
     "APPEND_SYSTEM.md",
     "extensions/gatherer.ts",
 )
-CODE_FOLDERS = (
-    "workflow-engine",
-    "workflow-engine-backend",
-    "workflow-engine-wt-pods",
-    "claude-config",
-    "claude-config-wt",
-    "codex-config",
-    "keepbreathing-infra",
-    "keepbreathing",
-    "keepbreath-contact-api",
-    "jev-decision-layer",
-    "ci-workflows",
-    "dot-github",
-    "engine-verify",
-    "pong_project",
-)
-VAULT_FOLDERS = (
-    "05_Agents",
-    "07_Issues",
-    "10_Projects",
-    "20_Buildlogs",
-    "30_Posts",
-    "40_Reference",
-    "60_Operational_Manual",
-    "70_Research",
-    "INDEX.md",
-)
+POLICY_FILE = "agents/gatherer/reads.toml"
+POLICY_KEYS = {"owner", "roots", "deny", "extras", "secret_names", "only"}
 
 
 class GathererError(Exception):
     pass
+
+
+def home_path():
+    value = os.environ.get("HOME")
+    if not value or not Path(value).is_absolute():
+        raise GathererError("HOME must be an absolute path")
+    return Path(value)
+
+
+def policy_path(value, home):
+    return (
+        home
+        if value == "~"
+        else home / value[2:]
+        if value.startswith("~/")
+        else Path(value)
+    )
+
+
+def load_reads():
+    repository = Path(__file__).resolve().parent.parent
+    result = subprocess.run(
+        ["git", "-C", str(repository), "show", f"HEAD:{POLICY_FILE}"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode:
+        raise GathererError(f"HEAD lacks {POLICY_FILE}")
+    try:
+        value = tomllib.loads(result.stdout.decode())
+    except (UnicodeError, tomllib.TOMLDecodeError) as error:
+        raise GathererError(f"invalid TOML in {POLICY_FILE}: {error}") from error
+    if set(value) - POLICY_KEYS or POLICY_KEYS - set(value) - {"only"}:
+        raise GathererError(
+            f"reads.toml has missing or unknown keys: {set(value) ^ POLICY_KEYS}"
+        )
+    value.setdefault("only", {})
+    if not isinstance(value["owner"], str) or not re.fullmatch(
+        r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", value["owner"]
+    ):
+        raise GathererError("reads.toml owner is invalid")
+    for key in ("roots", "deny", "extras", "secret_names"):
+        if not isinstance(value[key], list) or any(
+            not isinstance(item, str) for item in value[key]
+        ):
+            raise GathererError(f"reads.toml {key} must be a list of strings")
+    if not value["roots"]:
+        raise GathererError("reads.toml roots is empty")
+    if any(
+        not (item == "~" or item.startswith(("~/", "/")))
+        for key in ("roots", "extras")
+        for item in value[key]
+    ):
+        raise GathererError("reads.toml roots and extras need absolute paths")
+    if any(not item or "/" in item or item in (".", "..") for item in value["deny"]):
+        raise GathererError("reads.toml deny needs folder names")
+    if not isinstance(value["only"], dict) or any(
+        not isinstance(name, str)
+        or not name
+        or "/" in name
+        or name in (".", "..")
+        or not isinstance(children, list)
+        or any(
+            not isinstance(child, str)
+            or not child
+            or "/" in child
+            or child in (".", "..")
+            for child in children
+        )
+        for name, children in value["only"].items()
+    ):
+        raise GathererError("reads.toml only needs folder names and child lists")
+    return value
+
+
+def origin_is_owned(config, owner):
+    try:
+        lines = config.read_text().splitlines()
+    except (OSError, UnicodeError):
+        return False
+    section = None
+    origins = 0
+    urls = []
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.endswith("\\") or '"' in line and not line.startswith("["):
+            return False
+        if line.startswith("["):
+            match = re.fullmatch(
+                r'\[([A-Za-z][A-Za-z0-9-]*)(?:\s+"([^"\n]+)")?\]', line
+            )
+            if not match:
+                return False
+            section = (match.group(1).lower(), match.group(2))
+            if section[0] in ("include", "includeif", "url"):
+                return False
+            if section == ("remote", "origin"):
+                origins += 1
+            continue
+        match = re.fullmatch(r"([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)", line)
+        if not match or section is None:
+            return False
+        if section == ("remote", "origin") and match.group(1).lower() == "url":
+            urls.append(match.group(2))
+    if origins != 1 or len(urls) != 1:
+        return False
+    pattern = rf"(?:https://github\.com/|git@github\.com:)({re.escape(owner)})/([A-Za-z0-9._-]+?)(?:\.git)?"
+    match = re.fullmatch(pattern, urls[0], re.IGNORECASE)
+    return bool(match and match.group(2) not in (".", ".."))
+
+
+def is_project(path, owner):
+    git = path / ".git"
+    head = git / "HEAD"
+    config = git / "config"
+    return (
+        path.is_dir()
+        and not path.is_symlink()
+        and git.is_dir()
+        and not git.is_symlink()
+        and head.is_file()
+        and not head.is_symlink()
+        and config.is_file()
+        and not config.is_symlink()
+        and origin_is_owned(config, owner)
+    )
+
+
+def discover_reads(policy, home):
+    paths = []
+    denied = []
+    found = set()
+    messages = []
+    for root_value in policy["roots"]:
+        root = policy_path(root_value, home)
+        if not root.is_dir():
+            raise GathererError(f"root {root} does not exist")
+        for child in sorted(root.iterdir()):
+            if child.name in policy["deny"]:
+                denied.append(Path(os.path.realpath(child)))
+                messages.append(f"denied {child}")
+                continue
+            if not is_project(child, policy["owner"]):
+                continue
+            found.add(child.name)
+            if child.name in policy["only"]:
+                for name in policy["only"][child.name]:
+                    entry = child / name
+                    if entry.exists():
+                        paths.append(entry)
+                        messages.append(f"bind {entry}")
+                    else:
+                        messages.append(f"skipped missing {entry}")
+            else:
+                paths.append(child)
+                messages.append(f"bind {child}")
+        for name in policy["deny"]:
+            denied_path = root / name
+            if (
+                denied_path.exists()
+                and Path(os.path.realpath(denied_path)) not in denied
+            ):
+                denied.append(Path(os.path.realpath(denied_path)))
+    for name in policy["only"]:
+        if name not in found:
+            messages.append(f"skipped only {name}: no discovered project")
+    for extra_value in policy["extras"]:
+        extra = policy_path(extra_value, home)
+        real = Path(os.path.realpath(extra))
+        if any(real == item or real.is_relative_to(item) for item in denied):
+            messages.append(f"denied extra {extra}")
+            continue
+        if any(item.is_relative_to(real) for item in denied):
+            blocked = next(item for item in denied if item.is_relative_to(real))
+            raise GathererError(f"extra {extra} contains denied folder {blocked}")
+        if extra.exists():
+            paths.append(extra)
+            messages.append(f"bind extra {extra}")
+        else:
+            messages.append(f"skipped missing extra {extra}")
+    runtime = home / ".npm-global"
+    if runtime.exists():
+        paths.append(runtime)
+        messages.append(f"bind runtime {runtime}")
+    return list(dict.fromkeys(paths)), messages
+
+
+def hidden_files(paths, patterns):
+    for root in paths:
+        if root.is_symlink():
+            continue
+        if root.is_file():
+            candidates = [root]
+        else:
+            candidates = (
+                Path(folder) / name
+                for folder, dirs, files in os.walk(root, followlinks=False)
+                for name in files
+            )
+        for path in candidates:
+            try:
+                mode = path.lstat().st_mode
+            except OSError:
+                continue
+            if stat.S_ISREG(mode) and any(
+                fnmatch.fnmatch(path.name.lower(), pattern.lower())
+                for pattern in patterns
+            ):
+                yield path
 
 
 def call_rig(*args):
@@ -125,7 +312,13 @@ def resolve_path(name):
     """Resolve a tool path as Pi does: a leading @ is dropped, ~ is the home
     folder, and a relative path is taken against the working folder. Pi does
     not follow symlinks, so neither does this."""
-    return Path(os.path.abspath(os.path.expanduser(name.removeprefix("@"))))
+    home = home_path()
+    value = name.removeprefix("@")
+    if value == "~":
+        value = str(home)
+    elif value.startswith("~/"):
+        value = str(home / value[2:])
+    return Path(os.path.abspath(value))
 
 
 def first_lines(path, count):
@@ -171,8 +364,15 @@ def number_read(data, path, start, limit, shown):
 
 
 def citable_name(path, cwd):
-    """A path relative to the working folder when it is inside it, else absolute."""
-    return path.relative_to(cwd).as_posix() if path.is_relative_to(cwd) else str(path)
+    """Show paths under the working folder, then home, in their short forms."""
+    if path.is_relative_to(cwd):
+        return path.relative_to(cwd).as_posix()
+    home = home_path()
+    return (
+        "~/" + path.relative_to(home).as_posix()
+        if path.is_relative_to(home)
+        else str(path)
+    )
 
 
 def truncate_line(line):
@@ -492,17 +692,8 @@ def committed_pi_files(agent_dir):
     print(f"gatherer Pi files from {commit.stdout.strip()}", file=sys.stderr)
 
 
-def allowed_paths():
-    paths = [DOCUMENTS / name for name in CODE_FOLDERS]
-    paths.extend(DOCUMENTS / "Second_Brain" / name for name in VAULT_FOLDERS)
-    acceptance = DOCUMENTS / "worktrees/gatherer-acceptance"
-    if acceptance.exists():
-        paths.append(acceptance)
-    paths.extend((HOME / ".openrig/workspace", HOME / ".npm-global"))
-    return paths
-
-
-def launch(command):
+def launch(command, dry_run=False):
+    home = home_path()
     agent_value = os.environ.get("PI_CODING_AGENT_DIR")
     if not agent_value:
         raise GathererError("PI_CODING_AGENT_DIR is missing")
@@ -510,11 +701,19 @@ def launch(command):
     if not bwrap:
         raise GathererError("bwrap is missing from PATH")
     cwd = Path(os.getcwd())
-    paths = allowed_paths()
-    if cwd != DOCUMENTS and not any(
-        cwd == path or path in cwd.parents for path in paths
-    ):
+    if not cwd.is_dir():
+        raise GathererError(f"working folder {cwd} does not exist")
+    policy = load_reads()
+    paths, messages = discover_reads(policy, home)
+    if not any(cwd == path or cwd.is_relative_to(path) for path in paths):
         raise GathererError(f"working folder {cwd} is outside the sandbox allowlist")
+    masks = list(dict.fromkeys(hidden_files(paths, policy["secret_names"])))
+    for message in messages:
+        print(message, file=sys.stderr)
+    for path in masks:
+        print(f"hidden {path}", file=sys.stderr)
+    if dry_run:
+        return
     agent_dir = Path(agent_value)
     committed_pi_files(agent_dir)
     state_dir = agent_dir.parent
@@ -523,11 +722,12 @@ def launch(command):
         for key in ("HOME", "USER", "LANG", "TERM")
         if key in os.environ
     }
-    passed["PATH"] = "/var/home/sh4i_yurei/.npm-global/bin:/usr/bin:/bin"
+    passed["PATH"] = f"{home}/.npm-global/bin:/usr/bin:/bin"
     passed.update(
         {key: value for key, value in os.environ.items() if key.startswith("OPENRIG_")}
     )
     passed["PI_CODING_AGENT_DIR"] = str(agent_dir)
+    passed["GATHERER_SCRIPT"] = str(Path(__file__).resolve())
     if "PI_CODING_AGENT_SESSION_DIR" in os.environ:
         passed["PI_CODING_AGENT_SESSION_DIR"] = os.environ[
             "PI_CODING_AGENT_SESSION_DIR"
@@ -554,16 +754,32 @@ def launch(command):
     )
     for path in paths:
         args.extend(("--ro-bind", str(path), str(path)))
+    for path in masks:
+        args.extend(("--ro-bind", "/dev/null", str(path)))
     args.extend(("--bind", str(state_dir), str(state_dir), "--chdir", str(cwd)))
     args.extend(("--unshare-pid", "--die-with-parent", "--new-session", *command))
     os.execv(bwrap, args)
 
 
+def secret_check(name):
+    home = home_path()
+    policy = load_reads()
+    path = resolve_path(name)
+    real = Path(os.path.realpath(path))
+    if any(
+        fnmatch.fnmatch(base.lower(), pattern.lower())
+        for base in (path.name, real.name)
+        for pattern in policy["secret_names"]
+    ):
+        raise GathererError("that file may hold a secret and is not read")
+
+
 def main(argv):
     arguments = list(argv)
     if not arguments:
-        raise GathererError("expected take, cap, answer, fail or launch")
+        raise GathererError("expected take, cap, answer, fail, secret-check or launch")
     command = arguments.pop(0)
+    home_path()
     if command == "take":
         parser = argparse.ArgumentParser()
         parser.add_argument("--attempted", default="")
@@ -599,9 +815,17 @@ def main(argv):
     elif command == "fail":
         return close_row(arguments[0], f"NOT ANSWERED: {' '.join(arguments[1:])}")
     elif command == "launch":
+        dry_run = bool(arguments and arguments[0] == "--dry-run")
+        if dry_run:
+            arguments.pop(0)
         if arguments and arguments[0] == "--":
             arguments.pop(0)
-        launch(arguments)
+        launch(arguments, dry_run=dry_run)
+    elif command == "secret-check":
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--path", required=True)
+        options = parser.parse_args(arguments)
+        secret_check(options.path)
     else:
         raise GathererError(f"unknown command {command}")
     return 0
