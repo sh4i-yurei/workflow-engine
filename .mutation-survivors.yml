@@ -690,3 +690,132 @@
   reason: >-
     The only caller, main, always passes dry_run explicitly, so the parameter's
     default never takes effect and no command line can reach it.
+- mutant: tools.idle_stop.x_why_not_stop__mutmut_12
+  reason: >-
+    The "protected" reason is never printed. The plan only asks whether a reason
+    exists, and the re-check before a stop never sees a protected seat, because
+    the plan already left it out with the same options. Any non-empty reason
+    leaves the seat alone in the same way.
+- mutant: tools.idle_stop.x_why_not_stop__mutmut_13
+  reason: >-
+    The "protected" reason is never printed. The plan only asks whether a reason
+    exists, and the re-check before a stop never sees a protected seat, because
+    the plan already left it out with the same options. Any non-empty reason
+    leaves the seat alone in the same way.
+- mutant: tools.idle_stop.x_act__mutmut_35
+  reason: >-
+    The break that ends the stop loop at the cap is the last statement of act,
+    so returning there instead leaves the same calls and output.
+- mutant: tools.idle_stop.x_parse__mutmut_2
+  reason: >-
+    ArgumentParser treats add_help only for truth, and None is false like False,
+    so the shared options parser still adds no -h of its own and the actions' -h
+    works the same.
+- mutant: tools.idle_stop.x_parse__mutmut_6
+  reason: >-
+    Without a default of [], an option given no times is None instead of an
+    empty list. The code reads --rig only as no names meaning every rig, and
+    --protect-rig only through "or" with the default protected rigs, and None
+    and [] are both false there, so the same rigs are read and protected.
+- mutant: tools.idle_stop.x_parse__mutmut_10
+  reason: >-
+    Without a default of [], an option given no times is None instead of an
+    empty list. The code reads --rig only as no names meaning every rig, and
+    --protect-rig only through "or" with the default protected rigs, and None
+    and [] are both false there, so the same rigs are read and protected.
+- mutant: tools.idle_stop.x_parse__mutmut_20
+  reason: >-
+    Without a default of [], an option given no times is None instead of an
+    empty list. The code reads --rig only as no names meaning every rig, and
+    --protect-rig only through "or" with the default protected rigs, and None
+    and [] are both false there, so the same rigs are read and protected.
+- mutant: tools.idle_stop.x_parse__mutmut_24
+  reason: >-
+    Without a default of [], an option given no times is None instead of an
+    empty list. The code reads --rig only as no names meaning every rig, and
+    --protect-rig only through "or" with the default protected rigs, and None
+    and [] are both false there, so the same rigs are read and protected.
+- mutant: tools.idle_stop.x_raise_row__mutmut_11
+  reason: >-
+    The prefix only changes the name of the temporary folder that holds the
+    row's body for the moment rig queue create reads it. The folder is removed
+    straight after, and the row, its body and the output are the same; only a
+    test that pinned the temporary path could tell.
+- mutant: tools.idle_stop.x_raise_row__mutmut_12
+  reason: >-
+    The prefix only changes the name of the temporary folder that holds the
+    row's body for the moment rig queue create reads it. The folder is removed
+    straight after, and the row, its body and the output are the same; only a
+    test that pinned the temporary path could tell.
+- mutant: tools.idle_stop.x_raise_row__mutmut_13
+  reason: >-
+    The prefix only changes the name of the temporary folder that holds the
+    row's body for the moment rig queue create reads it. The folder is removed
+    straight after, and the row, its body and the output are the same; only a
+    test that pinned the temporary path could tell.
+- mutant: tools.idle_stop.x_raise_row__mutmut_17
+  reason: >-
+    The file name only changes the temporary path passed to --body-file, which
+    rig queue create reads and the folder's removal then deletes. The row, its
+    body and the output are the same; only a test that pinned the temporary path
+    could tell.
+- mutant: tools.idle_stop.x_raise_row__mutmut_18
+  reason: >-
+    The file name only changes the temporary path passed to --body-file, which
+    rig queue create reads and the folder's removal then deletes. The row, its
+    body and the output are the same; only a test that pinned the temporary path
+    could tell.
+- mutant: tools.idle_stop.x_raise_row__mutmut_24
+  reason: >-
+    Python looks codec names up without regard to case, so "UTF-8" and "utf-8"
+    name the same codec and write the same bytes.
+- mutant: tools.idle_stop.xǁHistoryǁlast_activity__mutmut_7
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
+- mutant: tools.idle_stop.xǁHistoryǁlast_activity__mutmut_8
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
+- mutant: tools.idle_stop.xǁHistoryǁlast_activity__mutmut_10
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
+- mutant: tools.idle_stop.xǁHistoryǁlast_stop_reason__mutmut_7
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
+- mutant: tools.idle_stop.xǁHistoryǁlast_stop_reason__mutmut_10
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
+- mutant: tools.idle_stop.xǁHistoryǁlast_stop_reason__mutmut_11
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
+- mutant: tools.idle_stop.xǁHistoryǁswitching__mutmut_7
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
+- mutant: tools.idle_stop.xǁHistoryǁswitching__mutmut_8
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
+- mutant: tools.idle_stop.xǁHistoryǁswitching__mutmut_10
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
+- mutant: tools.idle_stop.xǁHistoryǁswitching__mutmut_11
+  reason: >-
+    SQLite reads keywords, function names, table names and column names without
+    regard to case, and no quoted string or parameter changes, so the query
+    returns the same rows.
