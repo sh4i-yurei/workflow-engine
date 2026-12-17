@@ -1967,22 +1967,9 @@ def test_global_p4_invalid_policy_refuses(sandbox, monkeypatch, bad, problem):
         ("tokens.py", True),
     ],
 )
-def test_global_p6_secret_check(sandbox, monkeypatch, value, accepted):
+def test_global_p6_secret_check(sandbox, monkeypatch, capsys, value, accepted):
     case = global_case(sandbox, monkeypatch)
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(case.repo / "tools/gatherer.py"),
-            "secret-check",
-            "--path",
-            value,
-        ],
-        cwd=case.work,
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = secret_check_command(monkeypatch, capsys, case, value)
     assert (result.returncode == 0) == accepted
     assert result.stdout == ""
     if not accepted:
@@ -2000,6 +1987,30 @@ def test_global_p6_tilde_alone_is_the_home_folder(sandbox, monkeypatch):
     assert not secret_check_in_process(sandbox, monkeypatch, case, "~")
     assert not secret_check_in_process(sandbox, monkeypatch, case, str(home))
     assert secret_check_in_process(sandbox, monkeypatch, case, "~/notes.md")
+
+
+def secret_check_command(monkeypatch, capsys, case, value):
+    """Run ``gatherer.py secret-check --path <value>`` from the case's working
+    folder, as the committed copy in ``case.repo``, and return what a shell sees.
+
+    It runs in this process rather than as a child: under mutation testing the
+    module is the trampolined copy, which only works inside the test process,
+    and running it here keeps the command line under mutation testing.
+    """
+    from tools import gatherer
+
+    script = str(case.repo / "tools/gatherer.py")
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        patch.setattr(gatherer, "__file__", script)
+        patch.chdir(case.work)
+        patch.setattr(sys, "argv", [script, "secret-check", "--path", value])
+        with pytest.raises(SystemExit) as exited:
+            sys.exit(gatherer.run())
+    output = capsys.readouterr()
+    return SimpleNamespace(
+        returncode=exited.value.code, stdout=output.out, stderr=output.err
+    )
 
 
 def secret_check_in_process(sandbox, monkeypatch, case, value):
@@ -2120,51 +2131,25 @@ def test_global_p4_every_subcommand_requires_absolute_home(monkeypatch, value, c
     assert "HOME must be an absolute path" in result.stderr
 
 
-def test_global_p6_secret_check_follows_link_name(sandbox, monkeypatch):
+def test_global_p6_secret_check_follows_link_name(sandbox, monkeypatch, capsys):
     case = global_case(sandbox, monkeypatch)
     (case.work / "real.token").write_text("hidden")
     (case.work / "notes.txt").symlink_to(case.work / "real.token")
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(case.repo / "tools/gatherer.py"),
-            "secret-check",
-            "--path",
-            "notes.txt",
-        ],
-        cwd=case.work,
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = secret_check_command(monkeypatch, capsys, case, "notes.txt")
     assert result.returncode == 1
     assert "may hold a secret" in result.stderr
     assert not secret_check_in_process(sandbox, monkeypatch, case, "notes.txt")
 
 
 def test_global_p6_secret_check_refuses_a_link_named_like_a_secret(
-    sandbox, monkeypatch
+    sandbox, monkeypatch, capsys
 ):
     # The given name counts as well as the real one: a link named .env is
     # refused even though the file it points at has an ordinary name.
     case = global_case(sandbox, monkeypatch)
     (case.work / "notes.txt").write_text("plain")
     (case.work / ".env").symlink_to(case.work / "notes.txt")
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(case.repo / "tools/gatherer.py"),
-            "secret-check",
-            "--path",
-            ".env",
-        ],
-        cwd=case.work,
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    result = secret_check_command(monkeypatch, capsys, case, ".env")
     assert result.returncode == 1
     assert result.stderr.strip() == "that file may hold a secret and is not read"
     assert not secret_check_in_process(sandbox, monkeypatch, case, ".env")
@@ -2205,37 +2190,67 @@ def test_global_p2_acceptance_extra_exists(sandbox, monkeypatch):
     assert str(extra) in binds(sandbox.execs[0][1])
 
 
+AUDITED_EVENTS = ("open", "os.listdir", "os.scandir")
+AUDIT = {"seen": None}
+
+
+def _record_paths(event, args):
+    seen = AUDIT["seen"]
+    if (
+        seen is not None
+        and event in AUDITED_EVENTS
+        and args
+        and isinstance(args[0], (str, bytes, os.PathLike))
+    ):
+        seen.append(os.fsdecode(args[0]))
+
+
+@contextlib.contextmanager
+def audited_paths():
+    """Record every path opened or listed in this process while the block runs.
+
+    An audit hook cannot be removed once added, so one hook is added the first
+    time and records only while a block like this one is open.
+    """
+    if not AUDIT.get("installed"):
+        sys.addaudithook(_record_paths)
+        AUDIT["installed"] = True
+    seen = []
+    AUDIT["seen"] = seen
+    try:
+        yield seen
+    finally:
+        AUDIT["seen"] = None
+
+
 def test_global_p12_fixture_home_operations_do_not_read_real_home(sandbox, monkeypatch):
+    # The operations run in this process, as the committed copy in case.repo:
+    # under mutation testing the module is the trampolined copy, which only
+    # works inside the test process.
+    from tools import gatherer
+
     case = global_case(sandbox, monkeypatch)
     project = global_project(case.documents, "alpha")
     (project / "a.py").write_text("def run(x):\n")
-    code = """
-import io,json,os,sys
-from pathlib import Path
-from tools import gatherer
-seen=[]
-def audit(event,args):
-    if event in ('open','os.listdir','os.scandir') and args and isinstance(args[0], (str, bytes, os.PathLike)):
-        seen.append(os.fsdecode(args[0]))
-sys.addaudithook(audit)
-file=Path(os.environ['HOME'])/'Documents/alpha/a.py'
-gatherer.cap(b'def run(x):',0,0,'read',str(file))
-gatherer.build_answer(json.dumps({'citations':[{'path':'~/Documents/alpha/a.py','line':1,'contains':'def run(x)'}],'answer':'It runs.'}))
-gatherer.secret_check('plain.md')
-gatherer.main(['launch','--dry-run'])
-print(json.dumps(seen))
-"""
-    env = dict(os.environ, PYTHONPATH=str(case.repo))
-    result = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=case.work,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+    file = case.home / "Documents/alpha/a.py"
+    answer = json.dumps(
+        {
+            "citations": [
+                {"path": "~/Documents/alpha/a.py", "line": 1, "contains": "def run(x)"}
+            ],
+            "answer": "It runs.",
+        }
     )
-    assert result.returncode == 0, result.stderr
-    seen = json.loads(result.stdout.splitlines()[-1])
+    with monkeypatch.context() as patch:
+        patch.setattr(gatherer, "__file__", str(case.repo / "tools/gatherer.py"))
+        patch.chdir(case.work)
+        with audited_paths() as seen:
+            gatherer.cap(b"def run(x):", 0, 0, "read", str(file))
+            gatherer.build_answer(answer)
+            gatherer.secret_check("plain.md")
+            assert gatherer.main(["launch", "--dry-run"]) == 0
+    # The hook was recording: the cited file was opened inside the block.
+    assert any(path.endswith("Documents/alpha/a.py") for path in seen)
     real_home = Path(sandbox.environment["HOME"])
     allowed = (case.repo, Path(sys.prefix), sandbox.tmp)
     bad = [
