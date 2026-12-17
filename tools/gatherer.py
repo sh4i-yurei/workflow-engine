@@ -234,10 +234,6 @@ def discover_reads(policy, home):
             messages.append(f"bind extra {extra}")
         else:
             messages.append(f"skipped missing extra {extra}")
-    runtime = home / ".npm-global"
-    if runtime.exists():
-        paths.append(runtime)
-        messages.append(f"bind runtime {runtime}")
     return list(dict.fromkeys(paths)), messages
 
 
@@ -252,9 +248,13 @@ def hidden_files(paths, patterns):
                 for name in files
             )
         for path in candidates:
-            if path.is_file() and not path.is_symlink() and any(
-                fnmatch.fnmatch(path.name.lower(), pattern.lower())
-                for pattern in patterns
+            if (
+                path.is_file()
+                and not path.is_symlink()
+                and any(
+                    fnmatch.fnmatch(path.name.lower(), pattern.lower())
+                    for pattern in patterns
+                )
             ):
                 yield path
 
@@ -701,10 +701,17 @@ def launch(command, dry_run=False):
         raise GathererError(f"working folder {folder} does not exist") from error
     repository, commit = committed_head()
     policy = load_reads(repository, commit)
-    paths, messages = discover_reads(policy, home)
+    reads, messages = discover_reads(policy, home)
+    # Pi's own install is bound for Pi to run, not to be read, so it is never
+    # walked for secret names: hiding its code breaks Pi.
+    runtime = home / ".npm-global"
+    paths = list(reads)
+    if runtime.exists():
+        paths = list(dict.fromkeys((*reads, runtime)))
+        messages.append(f"bind runtime {runtime}")
     if not any(cwd == path or cwd.is_relative_to(path) for path in paths):
         raise GathererError(f"working folder {cwd} is outside the sandbox allowlist")
-    masks = list(dict.fromkeys(hidden_files(paths, policy["secret_names"])))
+    masks = list(dict.fromkeys(hidden_files(reads, policy["secret_names"])))
     for message in messages:
         print(message, file=sys.stderr)
     for path in masks:

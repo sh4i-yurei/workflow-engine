@@ -1842,6 +1842,34 @@ def test_global_runtime_is_bound_only_when_present(sandbox, monkeypatch):
     assert str(case.home / ".npm-global") not in binds(sandbox.execs[1][1])
 
 
+def test_global_p5_runtime_path_is_not_walked_for_secrets(sandbox, monkeypatch):
+    # Pi's own install holds code named credentials.mjs; hiding it breaks Pi (G15).
+    case = global_case(
+        sandbox,
+        monkeypatch,
+        global_reads(secret_names=[*SECRET_NAMES, "credentials*"]),
+    )
+    runtime = case.home / ".npm-global"
+    alpha = global_project(case.documents, "alpha")
+    for root in (runtime, alpha):
+        module = root / "lib/node_modules/openai/credentials.mjs"
+        module.parent.mkdir(parents=True)
+        module.write_text("export const fixture = 1;\n")
+        (root / ".env").write_text("fixture\n")
+    assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
+    argv = sandbox.execs[0][1]
+    assert str(runtime) in binds(argv)
+    masks = [
+        argv[i + 2]
+        for i in range(len(argv) - 2)
+        if argv[i : i + 2] == ["--ro-bind", "/dev/null"]
+    ]
+    # The same names inside a read bind are hidden, so the patterns do match them.
+    assert sorted(masks) == sorted(
+        [str(alpha / ".env"), str(alpha / "lib/node_modules/openai/credentials.mjs")]
+    )
+
+
 def test_global_p7_home_is_bound_but_documents_itself_is_not(sandbox, monkeypatch):
     from tools import gatherer
 
@@ -1918,9 +1946,7 @@ def test_global_p6_secret_check(sandbox, monkeypatch, value, accepted):
     assert (result.returncode == 0) == accepted
     assert result.stdout == ""
     if not accepted:
-        assert (
-            result.stderr.strip() == "that file may hold a secret and is not read"
-        )
+        assert result.stderr.strip() == "that file may hold a secret and is not read"
     assert secret_check_in_process(sandbox, monkeypatch, case, value) == accepted
 
 
