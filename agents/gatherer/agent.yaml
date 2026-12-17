@@ -1,0 +1,31 @@
+name: gatherer
+version: "1.0"
+description: "Gatherer: a helper seat on the local model that answers gathering rows with checked path:line excerpts from read-only files"
+
+defaults:
+  runtime: pi
+
+# No shared imports and no skills: the seat's instructions are agents/gatherer/pi/APPEND_SYSTEM.md,
+# which tools/gatherer.py copies into the seat's Pi directory, and every extra byte of startup text
+# comes out of a 16,384-token context window.
+profiles:
+  default:
+    uses:
+      skills: []
+      guidance: []
+      subagents: []
+      plugins: []
+      runtime_resources: []
+
+resources:
+  guidance:
+    - id: role
+      path: guidance/role.md
+
+startup:
+  files:
+    - path: guidance/role.md
+      orientation: role
+      delivery_hint: send_text
+      required: true
+  actions: []
