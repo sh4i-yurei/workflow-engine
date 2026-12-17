@@ -14,3 +14,8 @@ CLAUDE.local.md
 .rigged-checkpoint-*.md
 .mcp.json
 .ruff_cache/
+
+# uv writes an empty lock file when a seat runs uv in the checkout. The project
+# has no dependencies to lock, so it stays out of git and out of the reaper's
+# workspace check.
+uv.lock
