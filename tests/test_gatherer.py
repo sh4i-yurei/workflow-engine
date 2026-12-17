@@ -2305,3 +2305,247 @@ def test_global_p10_committed_policy_is_exactly_the_spec():
         'Second_Brain = ["05_Agents", "07_Issues", "10_Projects", "20_Buildlogs", "30_Posts", "40_Reference", "60_Operational_Manual", "70_Research", "INDEX.md"]\n'
     )
     assert (ROOT / "agents/gatherer/reads.toml").read_text() == expected
+
+
+# The launch command line, the dry-run report and every reads.toml refusal,
+# checked exactly, so a changed flag, name, path or message fails a test.
+@pytest.mark.parametrize(
+    "args",
+    [("--", "/path/pi", "--mode", "rpc"), ("/path/pi", "--mode", "rpc")],
+)
+def test_global_launch_execs_exactly_the_sandbox_command(sandbox, monkeypatch, args):
+    case = global_case(sandbox, monkeypatch)
+    alpha = global_project(case.documents, "alpha")
+    (alpha / ".env").write_text("fixture\n")
+    workspace = case.home / ".openrig/workspace"
+    runtime = case.home / ".npm-global"
+    assert (
+        launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work), args=args) == 0
+    )
+    [(path, argv)] = sandbox.execs
+    assert path == sandbox.bwrap
+    environment = {
+        "HOME": str(case.home),
+        "USER": "sh4i_yurei",
+        "LANG": "C.UTF-8",
+        "TERM": "xterm-256color",
+        "PATH": f"{case.home}/.npm-global/bin:/usr/bin:/bin",
+        "OPENRIG_SESSION_NAME": "local-helpers-gatherer@workflow-engine",
+        "OPENRIG_URL": "http://127.0.0.1:7433",
+        "PI_CODING_AGENT_DIR": str(sandbox.agent),
+        "GATHERER_SCRIPT": str((case.repo / "tools/gatherer.py").resolve()),
+        "PI_CODING_AGENT_SESSION_DIR": str(sandbox.state / "sessions"),
+        "PI_SKIP_VERSION_CHECK": "1",
+    }
+    assert argv[:2] == [sandbox.bwrap, "--clearenv"]
+    setenv = argv[2 : 2 + 3 * len(environment)]
+    assert setenv[0::3] == ["--setenv"] * len(environment)
+    assert dict(zip(setenv[1::3], setenv[2::3])) == environment
+    assert argv[2 + 3 * len(environment) :] == [
+        "--ro-bind", "/usr", "/usr",
+        "--symlink", "usr/bin", "/bin",
+        "--symlink", "usr/sbin", "/sbin",
+        "--symlink", "usr/lib", "/lib",
+        "--symlink", "usr/lib64", "/lib64",
+        "--ro-bind", "/etc", "/etc",
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--tmpfs", "/tmp",
+        "--ro-bind", str(alpha), str(alpha),
+        "--ro-bind", str(workspace), str(workspace),
+        "--ro-bind", str(runtime), str(runtime),
+        "--ro-bind", "/dev/null", str(alpha / ".env"),
+        "--bind", str(sandbox.state), str(sandbox.state),
+        "--chdir", str(case.work),
+        "--unshare-pid", "--die-with-parent", "--new-session",
+        "/path/pi", "--mode", "rpc",
+    ]  # fmt: skip
+
+
+def test_global_dry_run_reports_every_read_on_stderr(sandbox, monkeypatch, capsys):
+    from tools import gatherer
+
+    absolute = sandbox.tmp / "absolute-extra"
+    absolute.mkdir()
+    case = global_case(
+        sandbox,
+        monkeypatch,
+        global_reads(
+            extras=("~/extra", "~/missing-extra", str(absolute)),
+            only={"vault": ["10_Projects", "99_Missing"], "absent": ["x"]},
+        ),
+    )
+    docs = case.documents
+    alpha = global_project(docs, "alpha")
+    (alpha / ".env").write_text("fixture\n")
+    (docs / "lockbox").mkdir()
+    vault = global_project(docs, "vault")
+    (vault / "10_Projects").mkdir()
+    (case.home / "extra").mkdir()
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        patch.setattr(gatherer, "__file__", str(case.repo / "tools/gatherer.py"))
+        patch.setattr(os, "getcwd", lambda: str(case.work))
+        assert gatherer.main(["launch", "--dry-run"]) == 0
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err.splitlines() == [
+        f"bind {alpha}",
+        f"denied {docs / 'lockbox'}",
+        f"bind {vault / '10_Projects'}",
+        f"skipped missing {vault / '99_Missing'}",
+        "skipped only absent: no discovered project",
+        f"bind extra {case.home / 'extra'}",
+        f"skipped missing extra {case.home / 'missing-extra'}",
+        f"bind extra {absolute}",
+        f"bind extra {case.home / '.openrig/workspace'}",
+        f"bind runtime {case.home / '.npm-global'}",
+        f"hidden {alpha / '.env'}",
+    ]
+    assert sandbox.execs == []
+
+
+def only_reads(name, children):
+    return global_reads() + f"[only]\n{json.dumps(name)} = {json.dumps(children)}\n"
+
+
+ONLY_REFUSED = "reads.toml only needs folder names and child lists"
+
+
+@pytest.mark.parametrize(
+    "bad,message",
+    [
+        (
+            'unknown = "x"\n' + global_reads(only={"vault": ["x"]}),
+            "reads.toml has missing or unknown keys: {'unknown'}",
+        ),
+        (global_reads().replace("sh4i-yurei", "a/b"), "reads.toml owner is invalid"),
+        (global_reads(roots=()), "reads.toml roots is empty"),
+        (
+            global_reads(extras=("relative/path",)),
+            "reads.toml roots and extras need absolute paths",
+        ),
+        (global_reads(deny=("",)), "reads.toml deny needs folder names"),
+        (global_reads(deny=(".",)), "reads.toml deny needs folder names"),
+        (global_reads(deny=("..",)), "reads.toml deny needs folder names"),
+        (only_reads("", ["x"]), ONLY_REFUSED),
+        (only_reads("a/b", ["x"]), ONLY_REFUSED),
+        (only_reads(".", ["x"]), ONLY_REFUSED),
+        (only_reads("..", ["x"]), ONLY_REFUSED),
+        (only_reads("vault", [""]), ONLY_REFUSED),
+        (only_reads("vault", ["."]), ONLY_REFUSED),
+        (only_reads("vault", [".."]), ONLY_REFUSED),
+    ],
+)
+def test_global_p4_policy_refusal_names_the_problem_exactly(
+    sandbox, monkeypatch, bad, message
+):
+    from tools import gatherer
+
+    case = global_case(sandbox, monkeypatch, bad)
+    with pytest.raises(gatherer.GathererError) as raised:
+        launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work))
+    assert str(raised.value) == message
+    assert sandbox.execs == []
+
+
+def test_global_p4_owner_may_have_capital_letters(sandbox, monkeypatch):
+    # GitHub owner names ignore case, so a capitalised owner is valid and
+    # still matches a remote spelled in lower case.
+    case = global_case(
+        sandbox, monkeypatch, global_reads().replace("sh4i-yurei", "Sh4i-Yurei")
+    )
+    alpha = global_project(case.documents, "alpha")
+    assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
+    assert set(document_binds(sandbox.execs[0][1], case.documents)) == {alpha}
+
+
+def test_global_p1_origin_parser_reads_git_config_as_git_does(sandbox, monkeypatch):
+    # Comments and blank lines are skipped, section and key names ignore case,
+    # and a second origin section counts as a second remote.
+    case = global_case(sandbox, monkeypatch)
+    docs = case.documents
+    url = "https://github.com/sh4i-yurei/x.git"
+    commented = global_project(
+        docs,
+        "commented",
+        config=(
+            "# written by git\n\n; another comment\n[core]\n\tbare = false\n\n"
+            f'[remote "origin"]\n\t# the url follows\n\turl = {url}\n'
+        ),
+    )
+    capitals = global_project(
+        docs, "capitals", config=f'[Remote "origin"]\n\tURL = {url}\n'
+    )
+    global_project(
+        docs,
+        "split",
+        config=(
+            f'[remote "origin"]\n\turl = {url}\n'
+            '[remote "origin"]\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n'
+        ),
+    )
+    assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
+    assert set(document_binds(sandbox.execs[0][1], docs)) == {commented, capitals}
+
+
+def test_p13b_repository_error_replaces_invalid_utf8(sandbox, monkeypatch):
+    from tools import gatherer
+
+    case = global_case(sandbox, monkeypatch)
+    real_git = shutil.which("git")
+    fake = sandbox.bin / "git"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os,sys\n"
+        "if 'rev-parse' in sys.argv:\n"
+        "    sys.stderr.buffer.write(b'fatal: not a git repository \\xff\\n')\n"
+        "    sys.exit(128)\n"
+        f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n"
+    )
+    fake.chmod(0o755)
+    with pytest.raises(gatherer.GathererError) as raised:
+        launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work))
+    assert str(raised.value) == (
+        f"cannot identify repository at {case.repo.resolve()}: "
+        "fatal: not a git repository \ufffd"
+    )
+    assert sandbox.execs == []
+
+
+@pytest.mark.parametrize(
+    "missing,message",
+    [
+        ("unset", "PI_CODING_AGENT_DIR is missing"),
+        ("nobwrap", "bwrap is missing from PATH"),
+    ],
+)
+def test_p15_launch_refusal_message_is_exact(sandbox, monkeypatch, missing, message):
+    from tools import gatherer
+
+    case = global_case(sandbox, monkeypatch)
+    if missing == "unset":
+        monkeypatch.delenv("PI_CODING_AGENT_DIR")
+    else:
+        empty = sandbox.tmp / "empty-bin"
+        empty.mkdir()
+        monkeypatch.setenv("PATH", str(empty))
+    with pytest.raises(gatherer.GathererError) as raised:
+        launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work))
+    assert str(raised.value) == message
+    assert sandbox.execs == []
+
+
+def test_global_p4_home_refusal_is_the_whole_message(monkeypatch):
+    monkeypatch.delenv("HOME")
+    result = run_cli(["launch", "--dry-run"])
+    assert result.returncode == 1
+    assert result.stderr == "HOME must be an absolute path\n"
+    assert result.stdout == ""
+
+
+def test_global_p6_secret_check_requires_a_path():
+    result = run_cli(["secret-check"])
+    assert result.returncode == 2
+    assert "the following arguments are required: --path" in result.stderr
+    assert result.stdout == ""
