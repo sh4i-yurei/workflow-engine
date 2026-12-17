@@ -169,17 +169,29 @@ do and changes nothing. `idle-stop pass` makes one pass over every rig the daemo
 It follows two rules.
 
 - **Stop.** A Claude, Codex or Pi seat is stopped when it has been idle at its prompt for
-  30 minutes (`--idle-minutes`), holds no queue rows, isn't asking for input, has no
-  background work, can resume its conversation, and isn't in the middle of a runtime
-  switch. Idle time counts from the seat's last activity event, or from its start when that
-  is later. Just before each stop the tool reads the seat again and leaves it alone if it no
-  longer qualifies. A pass stops at most 5 seats (`--max-stops`), the longest idle first.
-  The stop is recorded with a reason starting `idle-stop:`.
-- **Wake.** A seat that this tool stopped, and that now holds queue rows, is started again
-  with `rig launch`, which resumes its own conversation, and is told to check its queue.
-  A seat stopped by anyone else, or for any other reason, is never woken. When a wake fails,
-  the tool raises one row for Operator naming the seat and the failed command, and tries
-  again next pass.
+  30 minutes (`--idle-minutes`), has no queue rows that need it now, isn't asking for
+  input, has no background work, can resume its conversation, and isn't in the middle of a
+  runtime switch. A row needs the seat now when it is pending or in progress. A parked
+  row doesn't keep the seat running, unless its wake timer has already fired and OpenRig
+  couldn't deliver the reminder. Idle time counts from the seat's last activity event, or
+  from its start when that is later. Just before each stop the tool reads the seat again
+  and leaves it alone if it no longer qualifies. A pass stops at most 5 seats
+  (`--max-stops`), the longest idle first. The stop is recorded with a reason starting
+  `idle-stop:`.
+- **Wake.** A seat that this tool stopped is started again with `rig launch`, which
+  resumes its own conversation, when work needs it. There are three causes: a new row
+  arrives, a parked row unparks because its blocker closed or its question was answered,
+  or a parked row's wake timer fires while the seat is stopped. For the first two the seat
+  is told to check its queue. For a timer, the seat is told which row's timer fired:
+  OpenRig keeps retrying that reminder and delivers it within about 5 minutes of the
+  wake. A seat with only parked rows and no fired timer stays stopped. A seat stopped by
+  anyone else, or for any other reason, is never woken. When a wake fails, the tool raises
+  one row for Operator naming the seat, the failed command and the cause of the wake, and
+  tries again next pass.
+
+A Pi seat with parked rows is never stopped. Pi can take its reminders on the queue
+instead of in its pane, so a timer that fires at a stopped Pi seat might never show up as
+a failed delivery, and nothing would wake the seat.
 
 The rigs `hq` and `kernel` are protected: their seats are never stopped. `--protect-rig`
 and `--protect-seat` set the protected set, and the service passes it explicitly. Waking

@@ -2,12 +2,22 @@
 """Stop OpenRig agent seats left idle, and wake the ones it stopped when work arrives.
 
 One pass reads every rig from the daemon's API and the daemon database's
-activity history. A seat idle at its prompt for ``--idle-minutes`` with no
-queue rows is stopped with ``rig seat stop`` and a reason starting
-``idle-stop:``. A seat stopped with that reason that now holds rows is started
-again with ``rig launch``, which resumes its own conversation, and told to
-check its queue. OpenRig never wakes a seat another tool stopped, so the wake
-belongs here as much as the stop does.
+activity, queue and wake-timer history. A seat idle at its prompt for
+``--idle-minutes`` with no rows that need it now is stopped with ``rig seat
+stop`` and a reason starting ``idle-stop:``. Parked rows do not keep a seat
+running unless a parked row's wake timer has fired and its reminder could not
+be delivered.
+
+A seat stopped with that reason is started again with ``rig launch``, which
+resumes its own conversation, when work needs it: a new row arrives, a parked
+row unparks, or a parked row's wake timer fires while it is stopped. In the
+last case OpenRig retries the timer's reminder and delivers it within about
+five minutes of the wake. OpenRig never wakes a seat another tool stopped, so
+the wake belongs here as much as the stop does.
+
+A Pi seat with parked rows is never stopped, because Pi can take its
+reminders on the queue instead of its pane, so a timer that fires at a stopped
+Pi seat may never show as a failed delivery that would wake it.
 """
 
 import argparse
@@ -30,11 +40,47 @@ OPERATOR_SEAT = "main-lead@hq"
 OPEN_ROW_STATES = frozenset({"pending", "in-progress", "blocked"})
 SETTLED_SWITCH_PHASES = ("finished", "abandoned")
 WAKE_MESSAGE = "idle-stop started you again: check your queue."
+TIMER_WAKE_MESSAGE = (
+    "idle-stop started you again: the wake timer for {qitem} fired while you were "
+    "stopped, and OpenRig will deliver it within 5 minutes."
+)
 API_TIMEOUT_SECONDS = 10
 NEEDED_COLUMNS = {
     "events": {"seq", "node_id", "type", "payload", "created_at"},
     "seat_runtime_switches": {"canonical_session", "phase"},
+    "queue_items": {"qitem_id", "destination_session", "state"},
+    "queue_transition_wakes": {
+        "transition_id",
+        "qitem_id",
+        "phase",
+        "wake_kind",
+        "wake_ref",
+    },
+    "watchdog_jobs": {"job_id", "state"},
+    "watchdog_history": {"history_id", "job_id", "evaluated_at", "outcome"},
 }
+OWED_TIMERS_QUERY = """
+SELECT q.qitem_id, h.evaluated_at
+FROM queue_items q
+JOIN queue_transition_wakes w
+  ON w.qitem_id = q.qitem_id
+ AND w.transition_id = (
+     SELECT max(transition_id) FROM queue_transition_wakes WHERE qitem_id = q.qitem_id
+ )
+JOIN watchdog_jobs j ON j.job_id = w.wake_ref
+JOIN watchdog_history h
+  ON h.history_id = (
+     SELECT history_id FROM watchdog_history WHERE job_id = j.job_id
+     ORDER BY evaluated_at DESC, history_id DESC LIMIT 1
+ )
+WHERE q.destination_session = ?
+  AND q.state = 'blocked'
+  AND w.phase = 'armed'
+  AND w.wake_kind = 'timer'
+  AND j.state = 'active'
+  AND h.outcome = 'failed'
+ORDER BY q.qitem_id
+"""
 
 
 def rig(*args):
@@ -137,7 +183,7 @@ def _is_agent(node):
 
 
 class History:
-    """The daemon database, read-only: activity events, stops and runtime switches."""
+    """The daemon database, read-only: activity, stops, switches and wake timers."""
 
     def __init__(self, connection):
         self.connection = connection
@@ -170,20 +216,32 @@ class History:
         ).fetchone()
         return _parse_time(created)
 
-    def last_stop_reason(self, node_id):
+    def last_stop(self, node_id):
+        """The newest stop's reason and time, each None when absent or unreadable."""
         row = self.connection.execute(
-            "SELECT payload FROM events WHERE node_id = ? AND type = 'session.stopped' "
+            "SELECT payload, created_at FROM events "
+            "WHERE node_id = ? AND type = 'session.stopped' "
             "ORDER BY seq DESC LIMIT 1",
             (node_id,),
         ).fetchone()
         if row is None:
-            return None
+            return None, None
+        payload_text, created = row
         try:
-            payload = json.loads(row[0])
+            payload = json.loads(payload_text)
         except ValueError:
-            return None
+            payload = None
         reason = payload.get("reason") if isinstance(payload, dict) else None
-        return reason if isinstance(reason, str) else None
+        return (reason if isinstance(reason, str) else None), _parse_time(created)
+
+    def owed_timers(self, canonical_session):
+        """Parked rows whose timer failed to deliver, as (qitem, failed at)."""
+        return [
+            (qitem, _parse_time(evaluated))
+            for qitem, evaluated in self.connection.execute(
+                OWED_TIMERS_QUERY, (canonical_session,)
+            )
+        ]
 
     def switching(self, canonical_session):
         row = self.connection.execute(
@@ -207,6 +265,22 @@ def idle_since(node, history):
     return max(moments) if moments else None
 
 
+def _count_of(node, key):
+    value = node.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def active_count(node):
+    """Pending plus in-progress rows, or None when either count is unreadable."""
+    pending = _count_of(node, "pendingWorkCount")
+    in_progress = _count_of(node, "inProgressWorkCount")
+    if pending is None or in_progress is None:
+        return None
+    return pending + in_progress
+
+
 def why_not_stop(node, history, options, now):
     """Return (reason the seat is not stopped or None, its idle start)."""
     seat = node["canonicalSessionName"]
@@ -223,11 +297,20 @@ def why_not_stop(node, history, options, now):
         return "needs input", None
     if activity.get("backgroundWork"):
         return "background work", None
-    count = node.get("assignedWorkCount")
-    if count != 0:
-        if isinstance(count, int):
-            return f"holds {count} rows", None
+    active = active_count(node)
+    if active is None:
         return "work count unknown", None
+    if active > 0:
+        return f"holds {active} active rows", None
+    if node.get("runtime") == "pi":
+        parked = _count_of(node, "blockedWorkCount")
+        if parked is None:
+            return "work count unknown", None
+        if parked > 0:
+            return f"pi seat holds {parked} parked rows", None
+    owed = history.owed_timers(seat)
+    if owed:
+        return f"owes a wake timer for {owed[0][0]}", None
     if not node.get("resumeToken") or node.get("restorePolicy") != "resume_if_possible":
         return "cannot resume", None
     if history.switching(seat):
@@ -245,14 +328,26 @@ def _minutes(since, now):
     return int((now - since).total_seconds() // 60)
 
 
-def should_wake(node, history):
-    count = node.get("assignedWorkCount")
+def wake_cause(node, history):
+    """Why to start a seat idle-stop stopped.
+
+    ("active", n) for active rows, ("timer", qitem) for a wake timer that failed
+    after the stop, or None.
+    """
     if node.get("intentionallyStopped") is not True:
-        return False
-    if not isinstance(count, int) or count <= 0:
-        return False
-    reason = history.last_stop_reason(node["nodeId"])
-    return reason is not None and reason.startswith(REASON_PREFIX)
+        return None
+    reason, stopped_at = history.last_stop(node["nodeId"])
+    if reason is None or not reason.startswith(REASON_PREFIX):
+        return None
+    active = active_count(node)
+    if active is not None and active > 0:
+        return "active", active
+    if stopped_at is None:
+        return None
+    for qitem, failed_at in history.owed_timers(node["canonicalSessionName"]):
+        if failed_at is not None and failed_at > stopped_at:
+            return "timer", qitem
+    return None
 
 
 def read_rigs(api, names):
@@ -270,8 +365,9 @@ def plan(rigs, history, options, now):
     stops = []
     for rig_id, rig_name, nodes in rigs:
         for node in nodes:
-            if should_wake(node, history):
-                wakes.append((rig_name, node))
+            cause = wake_cause(node, history)
+            if cause is not None:
+                wakes.append((rig_name, node, cause))
                 continue
             reason, since = why_not_stop(node, history, options, now)
             if reason is None:
@@ -315,14 +411,18 @@ def stop_one(api, history, options, now, rig_id, node):
     return True
 
 
-def wake_one(rig_name, node):
+def wake_one(rig_name, node, cause):
     seat = node["canonicalSessionName"]
     launch = ["launch", rig_name, node["logicalId"], "--json"]
-    for command in (launch, ["send", "--verify", seat, WAKE_MESSAGE]):
+    kind, detail = cause
+    message = (
+        TIMER_WAKE_MESSAGE.format(qitem=detail) if kind == "timer" else WAKE_MESSAGE
+    )
+    for command in (launch, ["send", "--verify", seat, message]):
         result = rig(*command)
         if result.returncode != 0:
             print(f"wake failed {seat}: {_one_line(result)}")
-            raise_row(seat, ["rig", *command], ["rig", *launch], result)
+            raise_row(seat, ["rig", *command], ["rig", *launch], result, cause)
             return
     print(f"woke {seat}")
 
@@ -350,17 +450,31 @@ def _open_row_exists(seat):
     )
 
 
-def raise_row(seat, command, launch, result):
+def raise_row(seat, command, launch, result, cause):
     """Tell Operator a wake failed, once while an earlier row about it is open."""
     if _open_row_exists(seat):
         return
+    kind, detail = cause
+    if kind == "timer":
+        advice = (
+            f"The wake was for the wake timer of {detail}, which fired while the seat "
+            "was stopped, and OpenRig still owes the seat its reminder. If the seat is "
+            "still stopped, Operator can start it by hand with "
+            f"`{shlex.join(launch)}`. OpenRig then delivers the reminder within 5 "
+            "minutes.\n"
+        )
+    else:
+        advice = (
+            "The seat holds queue rows. If it is still stopped, Operator can start it "
+            f"by hand with `{shlex.join(launch)}`. Either way, tell it to check its "
+            "queue.\n"
+        )
     body = (
         f"idle-stop could not wake {seat}.\n\n"
         f"The command was:\n\n    {shlex.join(command)}\n\n"
         f"It failed with exit code {result.returncode}. Its error output:\n\n"
         f"{(result.stderr or result.stdout or '').strip()}\n\n"
-        "The seat holds queue rows. If it is still stopped, Operator can start it by "
-        f"hand with `{shlex.join(launch)}`. Either way, tell it to check its queue.\n"
+        f"{advice}"
     )
     with tempfile.TemporaryDirectory(prefix="idle-stop-") as folder:
         path = Path(folder) / "body.md"
@@ -406,19 +520,21 @@ def run(options, now):
 def act(api, rigs, history, options, now):
     wakes, stops = plan(rigs, history, options, now)
     if options.action == "status":
-        for _, node in wakes:
-            print(
-                f"would wake {node['canonicalSessionName']} "
-                f"({node['assignedWorkCount']} rows)"
+        for _, node, (kind, detail) in wakes:
+            what = (
+                f"wake timer for {detail}"
+                if kind == "timer"
+                else f"{detail} active rows"
             )
+            print(f"would wake {node['canonicalSessionName']} ({what})")
         for since, _, node in stops[: options.max_stops]:
             print(
                 f"would stop {node['canonicalSessionName']} "
                 f"(idle {_minutes(since, now)} min)"
             )
         return
-    for rig_name, node in wakes:
-        wake_one(rig_name, node)
+    for rig_name, node, cause in wakes:
+        wake_one(rig_name, node, cause)
     stopped = 0
     for _, rig_id, node in stops:
         if stopped >= options.max_stops:

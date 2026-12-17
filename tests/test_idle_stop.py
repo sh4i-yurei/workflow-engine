@@ -1,8 +1,10 @@
-"""Behaviour of the idle-stop pass (idle-stop slice 01, cases 1-19).
+"""Behaviour of the idle-stop pass (idle-stop slice 01, cases 1-19, and slice 02).
 
 The daemon API, every ``rig`` call and the clock are faked. The activity
-history is a temporary SQLite database built with the daemon's real ``events``
-and ``seat_runtime_switches`` columns.
+history is a temporary SQLite database built with the daemon's real columns of
+the six tables the tool reads: ``events``, ``seat_runtime_switches``,
+``queue_items``, ``queue_transition_wakes``, ``watchdog_jobs`` and
+``watchdog_history``.
 """
 
 import codecs
@@ -65,6 +67,57 @@ SWITCHES_TABLE = """CREATE TABLE "seat_runtime_switches" (
       CHECK ((phase IN ('committed', 'finished')) = (committed_at IS NOT NULL))
     )"""
 
+# The next four are the daemon's own CREATE TABLE statements, read from the live
+# database's sqlite_master.
+QUEUE_TABLE = """CREATE TABLE queue_items (qitem_id TEXT PRIMARY KEY,
+    ts_created TEXT NOT NULL, ts_updated TEXT NOT NULL,
+    source_session TEXT NOT NULL, destination_session TEXT NOT NULL,
+    state TEXT NOT NULL, priority TEXT NOT NULL DEFAULT 'routine', tier TEXT,
+    tags TEXT, blocked_on TEXT, handed_off_to TEXT, handed_off_from TEXT,
+    expires_at TEXT, chain_of_record TEXT, body TEXT NOT NULL,
+    closure_reason TEXT, closure_target TEXT, closure_required_at TEXT,
+    claimed_at TEXT, last_nudge_attempt TEXT, last_nudge_result TEXT,
+    last_heartbeat TEXT, resolution TEXT, target_repo TEXT, summary TEXT,
+    evidence_ref TEXT, minting_generation_uuid TEXT,
+    claimed_by_generation_uuid TEXT,
+    human_intent TEXT CHECK (human_intent IN ('decision', 'update')),
+    human_detail TEXT, reply_to TEXT, human_questions TEXT, human_answers TEXT,
+    last_nudge_input_box TEXT, delegated_decision TEXT, content_erased_at TEXT,
+    return_route TEXT, return_route_basis TEXT, relayed_answers TEXT,
+    evidence_ref_roots TEXT)"""
+
+WAKES_TABLE = """CREATE TABLE queue_transition_wakes (
+    transition_id INTEGER PRIMARY KEY, qitem_id TEXT NOT NULL,
+    phase TEXT NOT NULL CHECK (phase IN ('armed', 'fired')),
+    wake_kind TEXT NOT NULL CHECK (wake_kind IN ('watchdog', 'timer', 'blocker')),
+    wake_ref TEXT NOT NULL, delivery_status TEXT)"""
+
+JOBS_TABLE = """CREATE TABLE watchdog_jobs (job_id TEXT PRIMARY KEY,
+    policy TEXT NOT NULL, spec_yaml TEXT NOT NULL, target_session TEXT NOT NULL,
+    interval_seconds INTEGER NOT NULL, active_wake_interval_seconds INTEGER,
+    scan_interval_seconds INTEGER, last_evaluation_at TEXT, last_fire_at TEXT,
+    actionable INTEGER NOT NULL DEFAULT 0, last_actionable_at TEXT,
+    state TEXT NOT NULL DEFAULT 'active', registered_by_session TEXT NOT NULL,
+    registered_at TEXT NOT NULL, terminal_reason TEXT,
+    registered_by_generation_uuid TEXT, target_generation_uuid TEXT,
+    watched_file_path TEXT, threshold_bytes INTEGER, requires_job_id TEXT,
+    last_fired_generation_uuid TEXT, watched_file_generation_uuid TEXT,
+    last_fired_condition TEXT, threshold_tokens INTEGER, threshold_percent REAL,
+    threshold_compactions INTEGER, threshold_floor_tokens INTEGER)"""
+
+HISTORY_TABLE = """CREATE TABLE watchdog_history (history_id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL REFERENCES watchdog_jobs(job_id),
+    evaluated_at TEXT NOT NULL, outcome TEXT NOT NULL, skip_reason TEXT,
+    delivery_target_session TEXT, delivery_status TEXT, delivery_message TEXT,
+    evaluation_notes TEXT)"""
+
+
+def timer_text(qitem):
+    return (
+        f"idle-stop started you again: the wake timer for {qitem} fired while you "
+        "were stopped, and OpenRig will deliver it within 5 minutes."
+    )
+
 
 def ago(minutes):
     """The daemon database's created_at form, minutes before NOW."""
@@ -97,9 +150,17 @@ class World:
         self.node_error = None
         self.database = tmp_path / "openrig.sqlite"
         with closing(sqlite3.connect(self.database)) as connection:
-            connection.execute(EVENTS_TABLE)
-            connection.execute(SWITCHES_TABLE)
+            for table in (
+                EVENTS_TABLE,
+                SWITCHES_TABLE,
+                QUEUE_TABLE,
+                WAKES_TABLE,
+                JOBS_TABLE,
+                HISTORY_TABLE,
+            ):
+                connection.execute(table)
             connection.commit()
+        self.history_rows = 0
         monkeypatch.setattr(idle_stop.subprocess, "run", self.run)
         monkeypatch.setattr(idle_stop.urllib.request, "urlopen", self.urlopen)
 
@@ -151,14 +212,94 @@ class World:
         self.stopped(entry, reason, 20)
         return entry
 
-    def event(self, node, kind, payload, minutes):
+    def event(self, node, kind, payload, minutes, created_at=None):
         with closing(sqlite3.connect(self.database)) as connection:
             connection.execute(
                 "INSERT INTO events (rig_id, node_id, type, payload, created_at) "
                 "VALUES (?, ?, ?, ?, ?)",
-                (node["rigId"], node["nodeId"], kind, payload, ago(minutes)),
+                (
+                    node["rigId"],
+                    node["nodeId"],
+                    kind,
+                    payload,
+                    created_at or ago(minutes),
+                ),
             )
             connection.commit()
+
+    def sql(self, statement, values):
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(statement, values)
+            connection.commit()
+
+    def queue_row(self, node, qitem, state="blocked"):
+        """A queue row for the seat, with the columns `rig queue create` fills."""
+        self.sql(
+            "INSERT INTO queue_items (qitem_id, ts_created, ts_updated, "
+            "source_session, destination_session, state, tags, blocked_on, body) "
+            "VALUES (?, ?, ?, 'idle-stop-gate', ?, ?, 'project:openrig-team', "
+            "'external:idle-stop-gate', 'Close this row with the word.')",
+            (qitem, iso(60), iso(60), node["canonicalSessionName"], state),
+        )
+
+    def set_state(self, qitem, state):
+        self.sql("UPDATE queue_items SET state = ? WHERE qitem_id = ?", (state, qitem))
+
+    def wake_entry(self, qitem, phase, kind, ref):
+        """One queue_transition_wakes entry, as the daemon appends them."""
+        self.sql(
+            "INSERT INTO queue_transition_wakes (qitem_id, phase, wake_kind, "
+            "wake_ref, delivery_status) VALUES (?, ?, ?, ?, ?)",
+            (qitem, phase, kind, ref, "ok" if phase == "fired" else None),
+        )
+
+    def job(self, job_id, node, state="active"):
+        """The periodic-reminder job `rig queue block --wake-after` registers."""
+        self.sql(
+            "INSERT INTO watchdog_jobs (job_id, policy, spec_yaml, target_session, "
+            "interval_seconds, state, registered_by_session, registered_at, "
+            "terminal_reason) VALUES (?, 'periodic-reminder', 'policy: x', ?, 240, "
+            "?, 'queue', ?, ?)",
+            (
+                job_id,
+                node["canonicalSessionName"],
+                state,
+                iso(60),
+                "park_timer_fired_once" if state == "terminal" else None,
+            ),
+        )
+
+    def history(self, job_id, outcome, evaluated_at, history_id=None):
+        """One evaluation of the job: `failed` when the seat was not found."""
+        self.history_rows += 1
+        failed = outcome == "failed"
+        self.sql(
+            "INSERT INTO watchdog_history (history_id, job_id, evaluated_at, outcome, "
+            "delivery_status, evaluation_notes) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                history_id or f"history-{self.history_rows:03}",
+                job_id,
+                evaluated_at,
+                outcome,
+                "failed" if failed else "ok",
+                json.dumps(
+                    {"deliveryReason": "Session x not found", "retryAt": evaluated_at}
+                    if failed
+                    else {}
+                ),
+            ),
+        )
+
+    def park(self, node, qitem, history=(), job_state="active"):
+        """A row blocked on an outside gate with a wake timer, and the timer's
+        evaluations as (outcome, minutes before NOW) pairs. Returns the job id."""
+        job_id = f"job-{qitem}"
+        self.queue_row(node, qitem)
+        self.wake_entry(qitem, "armed", "timer", job_id)
+        self.job(job_id, node, job_state)
+        for outcome, minutes in history:
+            self.history(job_id, outcome, iso(minutes))
+        return job_id
 
     def activity(self, node, minutes, state="idle"):
         payload = {
@@ -489,8 +630,6 @@ IDLE = {"activity": "idle-at-prompt", "display": "idle", "needsInput": {"count":
         {"arbitratedNeedsInput": True},
         {"activityState": {**IDLE, "backgroundWork": [{"kind": "shell"}]}},
         {"activityState": {**IDLE, "backgroundWork": {"shells": 1}}},
-        {"blockedWorkCount": 1, "assignedWorkCount": 1},
-        {"assignedWorkCount": None},
         {"resumeToken": None},
         {"resumeToken": ""},
         {"restorePolicy": "checkpoint_only"},
@@ -506,8 +645,6 @@ IDLE = {"activity": "idle-at-prompt", "display": "idle", "needsInput": {"count":
         "arbitrated",
         "background-list",
         "background-map",
-        "blocked-row",
-        "unknown-work-count",
         "no-token",
         "empty-token",
         "checkpoint-only",
@@ -746,7 +883,7 @@ def lose_the_idle_clock(world, seat):
             ),
             "background work",
         ),
-        (lambda world, seat: seat.update(assignedWorkCount=None), "work count unknown"),
+        (lambda world, seat: seat.update(pendingWorkCount=None), "work count unknown"),
         (lambda world, seat: seat.update(resumeToken=None), "cannot resume"),
         (
             lambda world, seat: world.switch(seat, "preparing"),
@@ -791,7 +928,7 @@ def test_09_recheck_finds_a_row(world, capsys):
     world.on_reread["a"] = lambda: seat.update(assignedWorkCount=1, pendingWorkCount=1)
     assert world.main("pass") == 0
     assert world.stops() == []
-    assert capsys.readouterr().out == "left x@a: holds 1 rows\n"
+    assert capsys.readouterr().out == "left x@a: holds 1 active rows\n"
 
 
 def test_09_recheck_reads_the_idle_clock_again(world, capsys):
@@ -846,10 +983,8 @@ def test_10_waking_has_no_cap(world):
     assert len(world.sends()) == 7
 
 
-@pytest.mark.parametrize(
-    "field", ["pendingWorkCount", "inProgressWorkCount", "blockedWorkCount"]
-)
-def test_10_any_assigned_row_wakes(world, field):
+@pytest.mark.parametrize("field", ["pendingWorkCount", "inProgressWorkCount"])
+def test_10_any_active_row_wakes(world, field):
     world.add_stopped(
         "a", "x", "idle-stop: idle 31 min", rows=0, **{field: 1, "assignedWorkCount": 1}
     )
@@ -896,7 +1031,12 @@ def test_11_seat_not_stopped_on_purpose_is_not_woken(world):
 
 def test_11_seat_with_no_stop_event_is_not_woken(world):
     world.add(
-        "a", "x", sessionStatus="exited", intentionallyStopped=True, assignedWorkCount=1
+        "a",
+        "x",
+        sessionStatus="exited",
+        intentionallyStopped=True,
+        pendingWorkCount=1,
+        assignedWorkCount=1,
     )
     assert world.main("pass") == 0
     assert world.actions() == []
@@ -907,7 +1047,12 @@ def test_11_seat_with_no_stop_event_is_not_woken(world):
 )
 def test_11_unreadable_stop_payload_is_not_woken(world, payload):
     seat = world.add(
-        "a", "x", sessionStatus="exited", intentionallyStopped=True, assignedWorkCount=1
+        "a",
+        "x",
+        sessionStatus="exited",
+        intentionallyStopped=True,
+        pendingWorkCount=1,
+        assignedWorkCount=1,
     )
     world.event(seat, "session.stopped", payload, 5)
     assert world.main("pass") == 0
@@ -1276,6 +1421,31 @@ def drop(world, statement):
             ),
             "seat_runtime_switches lacks phase",
         ),
+        (
+            lambda w: drop(w, "DROP TABLE queue_items;"),
+            "queue_items lacks destination_session, qitem_id, state",
+        ),
+        (
+            lambda w: drop(w, "DROP TABLE queue_transition_wakes;"),
+            (
+                "queue_transition_wakes lacks phase, qitem_id, transition_id, "
+                "wake_kind, wake_ref"
+            ),
+        ),
+        (
+            lambda w: drop(
+                w, "ALTER TABLE queue_transition_wakes DROP COLUMN wake_ref;"
+            ),
+            "queue_transition_wakes lacks wake_ref",
+        ),
+        (
+            lambda w: drop(w, "DROP TABLE watchdog_jobs;"),
+            "watchdog_jobs lacks job_id, state",
+        ),
+        (
+            lambda w: drop(w, "DROP TABLE watchdog_history;"),
+            "watchdog_history lacks evaluated_at, history_id, job_id, outcome",
+        ),
         (lambda w: w.database.unlink(), "{db}: unable to open database file"),
     ],
     ids=[
@@ -1287,6 +1457,11 @@ def drop(world, statement):
         "no-payload-or-node-id",
         "no-switches",
         "no-phase",
+        "no-queue-items",
+        "no-wakes",
+        "no-wake-ref",
+        "no-jobs",
+        "no-watchdog-history",
         "no-file",
     ],
 )
@@ -1345,7 +1520,7 @@ def test_18_status_prints_and_changes_nothing(world, capsys):
     world.add_stopped("a", "y", "idle-stop: idle 31 min", rows=2)
     assert world.main("status", "--protect-rig", "hq", "--protect-rig", "kernel") == 0
     assert capsys.readouterr().out == (
-        "would wake y@a (2 rows)\n"
+        "would wake y@a (2 active rows)\n"
         "would stop x@a (idle 41 min)\n"
         "protected rig hq\n"
         "protected rig kernel\n"
@@ -1482,8 +1657,7 @@ def test_19_main_without_a_clock_reads_the_real_one(world, capsys):
     lowest = int((before - start).total_seconds() // 60)
     highest = int((after - start).total_seconds() // 60)
     allowed = [
-        f"would stop x@a (idle {minutes} min)"
-        for minutes in range(lowest, highest + 1)
+        f"would stop x@a (idle {minutes} min)" for minutes in range(lowest, highest + 1)
     ]
     out = capsys.readouterr().out.splitlines()
     assert out[0] in allowed
@@ -1536,3 +1710,520 @@ def test_cli_without_an_action_is_refused(world, capsys, plain_help):
     assert capsys.readouterr().err.endswith(
         "idle-stop: error: the following arguments are required: action\n"
     )
+
+
+# Slice 02, parked rows: cases P1-P16 of its SPEC. A parked row is a `blocked`
+# queue row. It is owed a wake when its timer fired at the stopped seat and the
+# daemon could not deliver the reminder: its newest wake entry is an armed
+# timer, the timer's job is active and the job's newest evaluation failed.
+
+
+def parked_seat(world, name="x", **changes):
+    """A running, otherwise stoppable seat whose only row is parked."""
+    fields = {"blockedWorkCount": 1, "assignedWorkCount": 1}
+    fields.update(changes)
+    seat = world.add("a", name, **fields)
+    world.activity(seat, 40)
+    return seat
+
+
+def stopped_parked_seat(world, name="x", reason="idle-stop: idle 31 min", **changes):
+    """A seat stopped 20 minutes ago whose only row is parked."""
+    fields = {"blockedWorkCount": 1, "assignedWorkCount": 1}
+    fields.update(changes)
+    return world.add_stopped("a", name, reason, rows=0, **fields)
+
+
+def wake_calls(seat, logical, text):
+    return [["launch", "a", logical, "--json"], ["send", "--verify", seat, text]]
+
+
+# P1: a parked row with nothing owed does not keep a seat running.
+
+
+def test_p01_parked_row_with_an_armed_timer_is_stopped(world, capsys):
+    seat = parked_seat(world)
+    world.park(seat, "q1")
+    assert world.main("pass") == 0
+    assert world.stops() == [stop_call("x@a", 40)]
+    assert capsys.readouterr().out == "stopped x@a (idle 40 min)\n"
+
+
+# P2: active rows keep a seat running, under their own reason.
+
+
+@pytest.mark.parametrize(
+    ("field", "state"), [("pendingWorkCount", "pending"), ("inProgressWorkCount", "in-progress")]
+)
+def test_p02_recheck_finds_an_active_row(world, capsys, field, state):
+    seat = world.add("a", "x")
+
+    def arrive():
+        world.queue_row(seat, "q1", state)
+        seat.update({field: 1, "assignedWorkCount": 1})
+
+    world.on_reread["a"] = arrive
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert capsys.readouterr().out == "left x@a: holds 1 active rows\n"
+
+
+@pytest.mark.parametrize("field", ["pendingWorkCount", "inProgressWorkCount"])
+def test_p02_active_row_prevents_the_stop(world, capsys, field):
+    seat = parked_seat(world, **{field: 1, "blockedWorkCount": 0})
+    world.queue_row(seat, "q1", "pending")
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert world.main("status") == 0
+    assert "would stop" not in capsys.readouterr().out
+
+
+# P3: an owed timer keeps a seat running.
+
+
+def test_p03_recheck_finds_an_owed_timer(world, capsys):
+    seat = world.add("a", "x")
+
+    def park_and_fail():
+        world.park(seat, "q1", history=[("failed", 5)])
+        seat.update(blockedWorkCount=1, assignedWorkCount=1)
+
+    world.on_reread["a"] = park_and_fail
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert capsys.readouterr().out == "left x@a: owes a wake timer for q1\n"
+
+
+def test_p03_owed_timer_prevents_the_stop(world, capsys):
+    seat = parked_seat(world)
+    world.park(seat, "q1", history=[("failed", 5)])
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert world.main("status") == 0
+    assert "would stop" not in capsys.readouterr().out
+
+
+def test_p03_reason_names_the_lowest_owed_row(world, capsys):
+    seat = world.add("a", "x")
+
+    def park_two():
+        world.park(seat, "q2", history=[("failed", 5)])
+        world.park(seat, "q1", history=[("failed", 5)])
+        seat.update(blockedWorkCount=2, assignedWorkCount=2)
+
+    world.on_reread["a"] = park_two
+    assert world.main("pass") == 0
+    assert capsys.readouterr().out == "left x@a: owes a wake timer for q1\n"
+
+
+# P4: a timer that is delivered, finished, fired or replaced is not owed.
+
+
+def sent_after_failed(world, seat):
+    world.park(seat, "q1", history=[("failed", 10), ("sent", 5)])
+
+
+def job_terminal(world, seat):
+    world.park(seat, "q1", history=[("failed", 5)], job_state="terminal")
+
+
+def timer_fired(world, seat):
+    world.park(seat, "q1", history=[("failed", 5)])
+    world.wake_entry("q1", "fired", "timer", "job-q1")
+
+
+def blocker_wake_newest(world, seat):
+    world.park(seat, "q1", history=[("failed", 5)])
+    world.wake_entry("q1", "armed", "blocker", "q-blocker")
+
+
+def sent_at_the_same_moment_with_a_higher_id(world, seat):
+    job = world.park(seat, "q1")
+    world.history(job, "failed", iso(5), "history-1")
+    world.history(job, "sent", iso(5), "history-2")
+
+
+def sent_later_with_a_lower_id(world, seat):
+    job = world.park(seat, "q1")
+    world.history(job, "sent", iso(5), "history-1")
+    world.history(job, "failed", iso(10), "history-2")
+
+
+def row_closed(world, seat):
+    world.park(seat, "q1", history=[("failed", 5)])
+    world.set_state("q1", "done")
+
+
+def another_seats_row(world, seat):
+    other = world.add("a", "y", sessionStatus="exited", intentionallyStopped=False)
+    world.park(other, "q1", history=[("failed", 5)])
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        sent_after_failed,
+        job_terminal,
+        timer_fired,
+        blocker_wake_newest,
+        sent_at_the_same_moment_with_a_higher_id,
+        sent_later_with_a_lower_id,
+        row_closed,
+        another_seats_row,
+    ],
+)
+def test_p04_timer_not_owed_does_not_prevent_the_stop(world, capsys, setup):
+    seat = parked_seat(world)
+    setup(world, seat)
+    assert world.main("pass") == 0
+    assert world.stops() == [stop_call("x@a", 40)]
+    assert capsys.readouterr().out == "stopped x@a (idle 40 min)\n"
+
+
+# P5: an unreadable active count prevents the stop.
+
+
+def no_pending_count(seat):
+    del seat["pendingWorkCount"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        no_pending_count,
+        lambda seat: seat.update(pendingWorkCount=None),
+        lambda seat: seat.update(inProgressWorkCount="1"),
+        lambda seat: seat.update(inProgressWorkCount=True),
+    ],
+    ids=["no-pending", "pending-none", "in-progress-text", "in-progress-bool"],
+)
+def test_p05_unknown_active_count_prevents_the_stop(world, capsys, change):
+    seat = world.add("a", "x")
+    world.activity(seat, 40)
+    change(seat)
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert world.main("status") == 0
+    assert "would stop" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        no_pending_count,
+        lambda seat: seat.update(pendingWorkCount=None),
+        lambda seat: seat.update(inProgressWorkCount="1"),
+        lambda seat: seat.update(inProgressWorkCount=True),
+    ],
+    ids=["no-pending", "pending-none", "in-progress-text", "in-progress-bool"],
+)
+def test_p05_recheck_says_the_work_count_is_unknown(world, capsys, change):
+    seat = world.add("a", "x")
+    world.on_reread["a"] = lambda: change(seat)
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert capsys.readouterr().out == "left x@a: work count unknown\n"
+
+
+@pytest.mark.parametrize("value", [None, "1", 3])
+def test_p05_blocked_and_assigned_counts_do_not_matter_off_pi(world, value):
+    parked_seat(world, blockedWorkCount=value, assignedWorkCount=value)
+    assert world.main("pass") == 0
+    assert world.stops() == [stop_call("x@a", 40)]
+
+
+# P6: a Pi seat keeps slice 01's rule for parked rows.
+
+
+def test_p06_recheck_finds_a_pi_seat_with_a_parked_row(world, capsys):
+    seat = world.add("a", "x", runtime="pi")
+
+    def park():
+        world.park(seat, "q1")
+        seat.update(blockedWorkCount=1, assignedWorkCount=1)
+
+    world.on_reread["a"] = park
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert capsys.readouterr().out == "left x@a: pi seat holds 1 parked rows\n"
+
+
+def test_p06_pi_seat_with_a_parked_row_is_not_stopped(world, capsys):
+    seat = parked_seat(world, runtime="pi")
+    world.park(seat, "q1")
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert world.main("status") == 0
+    assert "would stop" not in capsys.readouterr().out
+
+
+def test_p06_pi_seat_without_parked_rows_is_stopped(world):
+    parked_seat(world, runtime="pi", blockedWorkCount=0, assignedWorkCount=0)
+    assert world.main("pass") == 0
+    assert world.stops() == [stop_call("x@a", 40)]
+
+
+@pytest.mark.parametrize("value", [None, "1", True])
+def test_p06_recheck_finds_a_pi_seat_parked_count_unknown(world, capsys, value):
+    seat = world.add("a", "x", runtime="pi")
+    world.on_reread["a"] = lambda: seat.update(blockedWorkCount=value)
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert capsys.readouterr().out == "left x@a: work count unknown\n"
+
+
+# P7: a stopped seat with only parked rows and nothing owed stays stopped.
+
+
+def test_p07_parked_rows_alone_never_wake_a_stopped_seat(world, capsys):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1")
+    for minute in range(3):
+        later = NOW + timedelta(minutes=minute)
+        assert idle_stop.main(["pass"], now=later) == 0
+    assert world.actions() == []
+    assert capsys.readouterr().out == ""
+
+
+# P8: a timer that failed after the stop wakes the seat, naming the row.
+
+
+def test_p08_timer_failed_after_the_stop_wakes_the_seat(world, capsys):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1", history=[("failed", 10)])
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q1"))
+    assert capsys.readouterr().out == "woke x@a\n"
+
+
+def test_p08_newest_wake_entry_decides_over_an_older_one(world):
+    seat = stopped_parked_seat(world)
+    world.wake_entry("q1", "fired", "blocker", "q-blocker")
+    world.park(seat, "q1", history=[("failed", 10)])
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q1"))
+
+
+def test_p08_failure_at_the_same_moment_with_a_higher_id_is_newest(world):
+    seat = stopped_parked_seat(world)
+    job = world.park(seat, "q1")
+    world.history(job, "sent", iso(10), "history-1")
+    world.history(job, "failed", iso(10), "history-2")
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q1"))
+
+
+def test_p08_later_failure_with_a_lower_id_is_newest(world):
+    seat = stopped_parked_seat(world)
+    job = world.park(seat, "q1")
+    world.history(job, "failed", iso(5), "history-1")
+    world.history(job, "sent", iso(10), "history-2")
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q1"))
+
+
+def test_p08_unknown_active_count_still_wakes_for_an_owed_timer(world):
+    seat = stopped_parked_seat(world, pendingWorkCount=None)
+    world.park(seat, "q1", history=[("failed", 10)])
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q1"))
+
+
+def test_p08_unknown_active_count_and_nothing_owed_is_not_woken(world):
+    seat = stopped_parked_seat(world, pendingWorkCount=None)
+    world.park(seat, "q1")
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
+# P9: a failure from before the stop never wakes the seat.
+
+
+@pytest.mark.parametrize("minutes", [30, 20], ids=["before", "same-moment"])
+def test_p09_failure_not_after_the_stop_does_not_wake(world, minutes):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1", history=[("failed", minutes)])
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
+def test_p09_unreadable_failure_time_does_not_wake(world):
+    seat = stopped_parked_seat(world)
+    job = world.park(seat, "q1")
+    world.history(job, "failed", "garbage")
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
+def stopped_with_an_unreadable_stop_time(world, **changes):
+    fields = {
+        "sessionStatus": "exited",
+        "intentionallyStopped": True,
+        "activityState": None,
+        "blockedWorkCount": 1,
+        "assignedWorkCount": 1,
+    }
+    fields.update(changes)
+    seat = world.add("a", "x", **fields)
+    payload = json.dumps({"type": "session.stopped", "reason": "idle-stop: idle 31 min"})
+    world.event(seat, "session.stopped", payload, 0, created_at="garbage")
+    world.park(seat, "q1", history=[("failed", 10)])
+    return seat
+
+
+def test_p09_unreadable_stop_time_does_not_wake_for_a_timer(world):
+    stopped_with_an_unreadable_stop_time(world)
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
+def test_p09_unreadable_stop_time_still_wakes_for_an_active_row(world):
+    stopped_with_an_unreadable_stop_time(world, pendingWorkCount=1, assignedWorkCount=2)
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", WAKE_TEXT)
+
+
+def test_p09_only_owed_rows_failed_after_the_stop_are_named(world):
+    seat = stopped_parked_seat(world, blockedWorkCount=2, assignedWorkCount=2)
+    world.park(seat, "q1", history=[("failed", 30)])
+    world.park(seat, "q2", history=[("failed", 10)])
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q2"))
+
+
+# P10: a parked row that unparks, or a new row, wakes the seat.
+
+
+def unpark(world, seat):
+    world.set_state("q1", "in-progress")
+    world.wake_entry("q1", "fired", "blocker", "q-blocker")
+    seat.update(inProgressWorkCount=1, blockedWorkCount=0)
+
+
+def new_row(world, seat):
+    world.queue_row(seat, "q2", "pending")
+    seat.update(pendingWorkCount=1, assignedWorkCount=2)
+
+
+@pytest.mark.parametrize("arrival", [unpark, new_row])
+def test_p10_row_needing_the_seat_wakes_it_on_the_next_pass(world, capsys, arrival):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1")
+    assert world.main("pass") == 0
+    assert world.actions() == []
+    arrival(world, seat)
+    assert idle_stop.main(["pass"], now=NOW + timedelta(minutes=1)) == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", WAKE_TEXT)
+    assert capsys.readouterr().out == "woke x@a\n"
+
+
+def test_p10_active_rows_win_over_an_owed_timer(world, capsys):
+    seat = stopped_parked_seat(world, pendingWorkCount=1, assignedWorkCount=2)
+    world.park(seat, "q1", history=[("failed", 10)])
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", WAKE_TEXT)
+    assert world.main("status") == 0
+    assert "would wake x@a (1 active rows)\n" in capsys.readouterr().out
+
+
+# P11: several owed timers make one wake, naming the lowest row.
+
+
+def test_p11_two_owed_timers_make_one_wake_naming_the_lower_row(world):
+    seat = stopped_parked_seat(world, blockedWorkCount=2, assignedWorkCount=2)
+    world.park(seat, "q2", history=[("failed", 10)])
+    world.park(seat, "q1", history=[("failed", 10)])
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q1"))
+
+
+# P12: an owed timer never wakes a seat another tool stopped.
+
+
+def test_p12_owed_timer_wakes_only_a_seat_idle_stop_stopped(world):
+    other = stopped_parked_seat(world, "x", reason="manual test")
+    world.park(other, "q1", history=[("failed", 10)])
+    ours = stopped_parked_seat(world, "y")
+    world.park(ours, "q2", history=[("failed", 10)])
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("y@a", "pod.y", timer_text("q2"))
+
+
+# P13: status names each cause and changes nothing.
+
+
+def test_p13_status_names_the_cause_of_each_wake(world, capsys):
+    running = parked_seat(world)
+    world.park(running, "q1")
+    owed = stopped_parked_seat(world, "w")
+    world.park(owed, "q2", history=[("failed", 10)])
+    world.add_stopped("a", "p", "idle-stop: idle 31 min")
+    assert world.main("status") == 0
+    assert capsys.readouterr().out == (
+        "would wake w@a (wake timer for q2)\n"
+        "would wake p@a (1 active rows)\n"
+        "would stop x@a (idle 40 min)\n"
+        "protected rig hq\n"
+        "protected rig kernel\n"
+    )
+    assert world.actions() == []
+
+
+# P14 is in case 16's breakages above: no-queue-items to no-watchdog-history.
+
+
+# P15: a failed timer wake tells Operator what the wake was for.
+
+
+def test_p15_failed_launch_on_a_timer_wake_names_the_timer(world, capsys):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1", history=[("failed", 10)])
+    world.fail("launch", stderr="launch broke")
+    assert world.main("pass") == 0
+    assert capsys.readouterr().out == "wake failed x@a: launch broke\n"
+    assert world.sends() == []
+    assert world.bodies == [
+        (
+            "idle-stop could not wake x@a.\n"
+            "\n"
+            "The command was:\n"
+            "\n"
+            "    rig launch a pod.x --json\n"
+            "\n"
+            "It failed with exit code 1. Its error output:\n"
+            "\n"
+            "launch broke\n"
+            "\n"
+            "The wake was for the wake timer of q1, which fired while the seat was "
+            "stopped, and OpenRig still owes the seat its reminder. If the seat is "
+            "still stopped, Operator can start it by hand with "
+            "`rig launch a pod.x --json`. "
+            "OpenRig then delivers the reminder within 5 minutes.\n"
+        )
+    ]
+
+
+def test_p15_failed_send_on_a_timer_wake_names_the_send(world, capsys):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1", history=[("failed", 10)])
+    world.fail("send", stderr="unconfirmed")
+    assert world.main("pass") == 0
+    assert capsys.readouterr().out == "wake failed x@a: unconfirmed\n"
+    assert len(world.bodies) == 1
+    assert (
+        shlex.join(["rig", "send", "--verify", "x@a", timer_text("q1")])
+        in world.bodies[0]
+    )
+    assert "The wake was for the wake timer of q1" in world.bodies[0]
+
+
+# P16: the re-check before a stop sees a timer that has just failed.
+
+
+def test_p16_recheck_finds_the_parked_row_now_owed(world, capsys):
+    seat = parked_seat(world)
+    job = world.park(seat, "q1")
+    world.on_reread["a"] = lambda: world.history(job, "failed", iso(1))
+    assert world.main("pass") == 0
+    assert world.stops() == []
+    assert capsys.readouterr().out == "left x@a: owes a wake timer for q1\n"
