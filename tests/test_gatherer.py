@@ -895,7 +895,12 @@ def test_tuning_p1_offset_and_limit_keep_pis_notice(rig, tmp_path):
     (tmp_path / "g.txt").write_text(FIVE + "l6\n")
     notice = "\n\n[1 more lines in file. Use offset=6 to continue.]"
     out = read_out(
-        rig, "l4\nl5" + notice, cwd=tmp_path, path="g.txt", start=3, extra=("--limit", "2")
+        rig,
+        "l4\nl5" + notice,
+        cwd=tmp_path,
+        path="g.txt",
+        start=3,
+        extra=("--limit", "2"),
     )
     assert out == "4: l4\n5: l5" + notice
     assert read_out(rig, "l4\nl5\n", cwd=tmp_path, start=3) == "4: l4\n5: l5\n"
@@ -1358,6 +1363,7 @@ def test_tuning_p9_an_unreadable_file_is_refused(rig, twenty):
         ({"answer": "   "}, "answer must be a non-empty string"),
         ({"answer": 5}, "answer must be a non-empty string"),
         ({"citations": "f.txt:1", "answer": "ok"}, "citations must be a list"),
+        ({"citations": None, "answer": "NOT FOUND: x"}, "citations must be a list"),
         (
             {"citations": [5], "answer": "ok"},
             "citation 1 must be an object with path, line and contains",
@@ -1450,6 +1456,57 @@ def test_tuning_p10_the_resolution_is_at_most_6000_bytes(rig, twenty):
     assert accepted(rig, value, twenty) == block + answer
     value["answer"] += "a"
     assert "6001 bytes" in refused(rig, value, twenty)
+
+
+def test_tuning_p5b_a_grep_match_keeps_the_spaces_around_its_text(rig, tmp_path):
+    # Pi strips only the line terminator, so indentation and trailing spaces are
+    # part of the shown text and must match the file's line as they are.
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub/c.py").write_text("def f():\n    return 1\nx = 2  \n")
+    text = "c.py:2:     return 1\nc.py-3- x = 2  "
+    assert search_out(rig, text, cwd=tmp_path) == (
+        "sub/c.py:2:     return 1\nsub/c.py-3- x = 2  "
+    )
+
+
+def test_tuning_p8_whitespace_runs_in_the_cited_lines_collapse(rig, tmp_path):
+    (tmp_path / "w.py").write_text("xx =    111\n")
+    value = cite("xx = 111", path="w.py", line=1, last_line=None)
+    assert (
+        accepted(rig, value, tmp_path) == f"{tmp_path}/w.py:1\nxx =    111\n\nIt runs."
+    )
+
+
+def test_tuning_p8_contains_needs_six_characters_that_are_not_spaces(rig, tmp_path):
+    (tmp_path / "g.txt").write_text("abcdefg\n")
+    value = cite("abcde", path="g.txt", line=1, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        "answer refused: citation 1 g.txt:1: "
+        "contains needs at least 6 characters that are not spaces\n1: abcdefg\n"
+    )
+    value = cite("abcdef", path="g.txt", line=1, last_line=None)
+    assert accepted(rig, value, tmp_path) == f"{tmp_path}/g.txt:1\nabcdefg\n\nIt runs."
+
+
+def test_tuning_p8_a_number_prefix_without_its_space_is_not_stripped(
+    rig, tmp_path, source
+):
+    assert refused(rig, cite("3:def run(x)"), tmp_path) == (
+        "answer refused: citation 1 src/a.py:3-4: contains is not in these lines"
+        + WINDOW_LINES
+    )
+
+
+def test_tuning_p10_the_answer_is_stripped_before_the_not_found_test(rig, twenty):
+    assert accepted(rig, {"answer": "  NOT FOUND: x"}, twenty) == "NOT FOUND: x"
+
+
+def test_tuning_p10_only_not_found_with_its_colon_goes_first(rig, twenty):
+    value = cite("row number 3", path="f.txt", line=3, last_line=None)
+    value["answer"] = "NOT FOUND x"
+    assert (
+        accepted(rig, value, twenty) == f"{twenty}/f.txt:3\nrow number 3\n\nNOT FOUND x"
+    )
 
 
 def test_tuning_p11_a_path_like_an_option_stays_inside_one_token(rig, tmp_path):
