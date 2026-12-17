@@ -26,12 +26,18 @@ ROOT = Path(__file__).resolve().parents[1]
 PI = ROOT / "node_modules/.bin/pi"
 AGENT = ROOT / "agents/gatherer/pi"
 NO_ROOM = (
-    "[no room left for more reading: call answer_row now with what you have, "
-    "or start with NOT FOUND:]"
+    "[no room left for more reading: call answer_row now with what you found, "
+    "or with no citations and an answer starting NOT FOUND:]"
 )
 REMINDER = (
-    "You have not called answer_row. Call it now with what you found, "
-    "or start with NOT FOUND:"
+    'You have not called answer_row. Call it now, for example {"citations":'
+    '[{"path":"...","line":16,"contains":"..."}],"answer":"..."}, or with no '
+    "citations and an answer starting NOT FOUND:"
+)
+WORKED = (
+    '{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":16,'
+    '"last_line":17,"contains":"WINDOW = 16384"}],"answer":"The window is '
+    '16,384 tokens and 2,048 are kept for the reply."}'
 )
 NOTE = re.compile(
     r"\[cut at line (\d+) of this result; read again with offset (\d+) to continue\]\n?$"
@@ -356,10 +362,10 @@ def row(name, body="Find the line", state="pending", tags=()):
 def task_prompt(row_id, body):
     return (
         f"Row {row_id}. Question from caller@rig-x:\n{body}\n"
-        "Answer it with answer_row. Give each fact as a block: a line with path:line or path:first-last,\n"
-        "then the exact lines from the file (at most 12), then a blank line. After the blocks, two or three\n"
-        "sentences that answer the question. If the files do not hold the answer, start with NOT FOUND:\n"
-        "and say where you looked."
+        "Answer with the answer_row tool. Results show line numbers and paths: cite them as shown, never\n"
+        'count lines. For example:\n{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":16,"last_line":17,"contains":"WINDOW = 16384"}],"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}\n'
+        "If the files do not hold the answer, call answer_row with no citations and an answer that starts\n"
+        "NOT FOUND: and says where you looked."
     )
 
 
@@ -368,7 +374,18 @@ def wake(row_id):
 
 
 def answer(text="NOT FOUND: searched the named folder"):
-    return {"tool": "answer_row", "args": {"answer": text}}
+    if text.startswith("NOT FOUND:"):
+        return {"tool": "answer_row", "args": {"citations": [], "answer": text}}
+    reference, quote, prose = text.split("\n", 2)
+    path, number = reference.rsplit(":", 1)
+    contains = quote if len(quote.strip()) >= 6 else quote + " placeholder"
+    return {
+        "tool": "answer_row",
+        "args": {
+            "citations": [{"path": path, "line": int(number), "contains": contains}],
+            "answer": prose.strip(),
+        },
+    }
 
 
 def read(path, tokens=4400):
@@ -484,13 +501,15 @@ def test_x4_reading_budget_is_cumulative_across_turns(run_pi):
     h.send(wake("A"))
     h.wait_settled()
     assert len(h.requests) == 4
-    assert tool_texts(h.requests[1])[-1].rstrip("\n") == first.rstrip("\n")
+    assert tool_texts(h.requests[1])[-1].startswith("1: " + first.splitlines()[0])
     cut = tool_texts(h.requests[2])[-1]
     note = NOTE.search(cut)
     assert note, cut[-200:]
     kept = cut[: note.start()]
     assert len(kept.encode()) <= 5520
-    assert kept and second.startswith(kept) and kept.endswith("\n")
+    assert (
+        kept and kept.startswith("1: " + second.splitlines()[0]) and kept.endswith("\n")
+    )
     assert int(note.group(2)) == kept.count("\n") + 1
     assert tool_texts(h.requests[3])[-1].rstrip("\n") == NO_ROOM
 
@@ -520,21 +539,26 @@ def test_x5_answer_in_the_same_turn_as_a_read_closes_once(run_pi):
 
 
 def test_x6_refused_answer_names_the_reference_and_the_run_continues(run_pi):
-    good = "a.txt:1\nalpha\n\nThe file starts with alpha."
-    h = run_pi([answer("a.txt:5\nalpha\n\nWrong line."), answer(good)], [row("A")])
-    (h.root / "a.txt").write_text("alpha\n")
+    good = "a.txt:1\nalpha value\n\nThe file starts with alpha."
+    h = run_pi(
+        [answer("a.txt:5\nalpha value\n\nWrong line."), answer(good)], [row("A")]
+    )
+    (h.root / "a.txt").write_text("alpha value\n")
     h.send(wake("A"))
     h.wait_settled()
     assert len(h.requests) == 2
     refusal = tool_texts(h.requests[1])[-1]
     assert "a.txt:5" in refusal
     assert len(h.rig("update", "A")) == 1
-    assert h.rows()["A"]["resolution"] == good
+    assert (
+        h.rows()["A"]["resolution"]
+        == f"{h.root / 'a.txt'}:1\nalpha value\n\nThe file starts with alpha."
+    )
 
 
 def test_x6_four_refused_answers_fail_the_row(run_pi):
-    h = run_pi([answer("a.txt:5\nalpha\n\nWrong line.")] * 4, [row("A")])
-    (h.root / "a.txt").write_text("alpha\n")
+    h = run_pi([answer("a.txt:5\nalpha value\n\nWrong line.")] * 4, [row("A")])
+    (h.root / "a.txt").write_text("alpha value\n")
     h.send(wake("A"))
     h.wait_settled()
     assert len(h.requests) == 4
@@ -549,8 +573,8 @@ def test_x7_two_plain_endings_get_one_reminder_then_fail(run_pi):
     h.send(wake("A"))
     h.wait_settled()
     assert len(h.requests) == 2
-    assert REMINDER not in body(h.requests[0])
-    assert body(h.requests[1]).count(REMINDER) == 1
+    assert all(REMINDER not in text_of(m) for m in h.requests[0]["messages"])
+    assert sum(REMINDER in text_of(m) for m in h.requests[1]["messages"]) == 1
     updates = h.rig("update", "A")
     assert len(updates) == 1
     assert h.rows()["A"]["resolution"] == "NOT ANSWERED: answer_row not called"
@@ -661,11 +685,13 @@ def test_x12_reads_in_one_turn_share_the_budget(run_pi):
     assert len(results) == 2
     kept = [NOTE.sub("", text) for text in results]
     assert sum(len(text.encode()) for text in kept) <= 17520
-    assert sum(1 for text in results if NOTE.search(text)) == 1
-    assert {kept[0].rstrip("\n"), kept[1].rstrip("\n")} & {
-        first.rstrip("\n"),
-        second.rstrip("\n"),
-    }
+    assert sum(1 for text in results if NOTE.search(text)) == 2
+    assert kept[0].startswith("1: " + first.splitlines()[0]) or kept[0].startswith(
+        "1: " + second.splitlines()[0]
+    )
+    assert kept[1].startswith("1: " + first.splitlines()[0]) or kept[1].startswith(
+        "1: " + second.splitlines()[0]
+    )
 
 
 def test_x13_context_overflow_fails_the_row(run_pi):
@@ -702,3 +728,170 @@ def test_x13_service_failure_leaves_the_row_and_resumes_it_once(run_pi, status):
     assert len(h.rig("show", "A")) == 2
     assert h.rig("update") == []
     assert h.rows()["A"]["state"] == "in-progress"
+
+
+def test_tuning_x1_real_pi_read_has_citable_line_numbers(run_pi):
+    h = run_pi(
+        [
+            read("f.txt"),
+            {"tool": "read", "args": {"path": "f.txt", "offset": 2, "limit": 2}},
+            {"tool": "read", "args": {"path": "f.txt", "limit": 0}},
+            answer(),
+        ],
+        [row("A")],
+    )
+    (h.root / "f.txt").write_text("l1\nl2\nl3\nl4\nl5\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    whole = tool_texts(h.requests[1])[-1]
+    assert whole.rstrip("\n") == "1: l1\n2: l2\n3: l3\n4: l4\n5: l5"
+    assert "6: " not in whole
+    ranged = tool_texts(h.requests[2])[-1]
+    assert ranged.startswith("2: l2\n3: l3\n\n[")
+    assert re.fullmatch(
+        r"2: l2\n3: l3\n\n\[\d+ more lines in file\. Use offset=4 to continue\.\]\n?",
+        ranged,
+    ), ranged
+    unnumbered = tool_texts(h.requests[3])[-1]
+    assert not re.search(r"(?m)^\d+: ", unnumbered), unnumbered
+
+
+def test_tuning_x2_large_read_numbers_every_shown_line_exactly(run_pi):
+    h = run_pi([read("a.txt"), answer()], [row("A")])
+    (h.root / "a.txt").write_text("".join(f"l{n}\n" for n in range(1, 2101)))
+    h.send(wake("A"))
+    h.wait_settled()
+    result = tool_texts(h.requests[1])[-1]
+    cut = NOTE.search(result)
+    assert cut, result[-200:]
+    kept = result[: cut.start()].split("\n")
+    assert kept[-1] == ""
+    kept = kept[:-1]
+    assert kept == [f"{n}: l{n}" for n in range(1, len(kept) + 1)]
+    assert int(cut.group(1)) == len(kept) + 1 == int(cut.group(2))
+    assert "2001: " not in result
+
+
+def test_tuning_x3_real_pi_grep_paths_are_citable(run_pi):
+    h = run_pi(
+        [
+            {"tool": "grep", "args": {"pattern": "needle", "path": "sub"}},
+            {"tool": "grep", "args": {"pattern": "needle", "path": "sub/deep/b.txt"}},
+            answer(),
+        ],
+        [row("A")],
+    )
+    (h.root / "sub/deep").mkdir(parents=True)
+    (h.root / "sub/a.txt").write_text("needle one\n")
+    (h.root / "sub/deep/b.txt").write_text("hay\nneedle two\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    folder = tool_texts(h.requests[1])[-1]
+    assert "sub/a.txt:1: needle one" in folder
+    assert "sub/deep/b.txt:2: needle two" in folder
+    assert tool_texts(h.requests[2])[-1].startswith("sub/deep/b.txt:2: needle two")
+
+
+def structured_answer(
+    path="a.txt",
+    line=1,
+    contains="first line",
+    answer_text="The first line is present.",
+):
+    return {
+        "tool": "answer_row",
+        "args": {
+            "citations": [{"path": path, "line": line, "contains": contains}],
+            "answer": answer_text,
+        },
+    }
+
+
+def test_tuning_x4_valid_structured_answer_closes_with_no_further_request(run_pi):
+    h = run_pi([structured_answer()], [row("A")])
+    (h.root / "a.txt").write_text("first line\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    time.sleep(1)
+    assert len(h.requests) == 1
+    assert len(h.rig("update", "A")) == 1
+    assert (
+        h.rows()["A"]["resolution"]
+        == f"{h.root / 'a.txt'}:1\nfirst line\n\nThe first line is present."
+    )
+
+
+def test_tuning_x4_wrong_line_is_refused_with_numbered_lines_then_closes(run_pi):
+    h = run_pi(
+        [structured_answer(line=2, contains="first line"), structured_answer()],
+        [row("A")],
+    )
+    (h.root / "a.txt").write_text("first line\nsecond line\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 2
+    refusal = tool_texts(h.requests[1])[-1]
+    assert "citation 1" in refusal and "a.txt:2" in refusal
+    assert "1: first line" in refusal and "2: second line" in refusal
+    assert len(h.rig("update", "A")) == 1
+    assert (
+        h.rows()["A"]["resolution"]
+        == f"{h.root / 'a.txt'}:1\nfirst line\n\nThe first line is present."
+    )
+
+
+def test_tuning_x4_string_citations_reach_answer_and_four_fail_the_row(run_pi):
+    bad = {
+        "tool": "answer_row",
+        "args": {"citations": "a.txt:1 first line", "answer": "It is there."},
+    }
+    h = run_pi([bad] * 4, [row("A")])
+    (h.root / "a.txt").write_text("first line\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 4
+    for request in h.requests[1:]:
+        assert WORKED in tool_texts(request)[-1]
+    assert len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"].startswith("NOT ANSWERED: answer refused: ")
+
+
+def test_tuning_x5_plain_not_found_closes_without_reminder(run_pi):
+    h = run_pi([{"content": "NOT FOUND: looked in tools/"}], [row("A")])
+    h.send(wake("A"))
+    h.wait_settled()
+    time.sleep(1)
+    assert len(h.requests) == 1
+    assert REMINDER not in body(h.requests[0])
+    assert len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"] == "NOT FOUND: looked in tools/"
+
+
+def test_tuning_x5_reminder_has_the_new_wording(run_pi):
+    h = run_pi([{"content": "I found it"}, {"content": "Still no call"}], [row("A")])
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 2
+    reminders = [
+        text_of(m) for m in h.requests[1]["messages"] if REMINDER in text_of(m)
+    ]
+    assert reminders == [REMINDER]
+    assert "start with NOT FOUND" not in body(h.requests[1])
+    assert h.rows()["A"]["resolution"] == "NOT ANSWERED: answer_row not called"
+
+
+def test_tuning_x6_prompt_description_and_schema_show_the_worked_call(run_pi):
+    h = run_pi([answer()], [row("A", "Where is the window set?")])
+    h.send(wake("A"))
+    h.wait_settled()
+    request = h.requests[0]
+    assert user_texts(request)[-1] == task_prompt("A", "Where is the window set?")
+    assert WORKED in user_texts(request)[-1]
+    tool = next(t for t in request["tools"] if t["function"]["name"] == "answer_row")
+    assert WORKED in tool["function"]["description"]
+    properties = tool["function"]["parameters"]["properties"]
+    assert sorted(properties) == ["answer", "citations"]
+    shape = properties["citations"]["description"]
+    for field in ("path", "line", "last_line", "contains"):
+        assert re.search(rf"\b{field}\b", shape), shape
+    assert "start with NOT FOUND" not in body(request)

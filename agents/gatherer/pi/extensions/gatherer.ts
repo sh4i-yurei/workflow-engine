@@ -7,6 +7,8 @@ import { Type } from "typebox";
 type CommandResult = { code: number; stdout: string; stderr: string };
 type Task = { action: "task"; id: string; source: string; body: string };
 type TakeResult = Task | { action: "idle" | "error"; message?: string };
+const WORKED = '{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":16,"last_line":17,"contains":"WINDOW = 16384"}],"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}';
+const REMINDER = 'You have not called answer_row. Call it now, for example {"citations":[{"path":"...","line":16,"contains":"..."}],"answer":"..."}, or with no citations and an answer starting NOT FOUND:';
 
 function reply(text: string, extra: { isError?: boolean; terminate?: boolean } = {}) {
   return { content: [{ type: "text" as const, text }], details: {}, ...extra };
@@ -69,10 +71,10 @@ export default function gatherer(pi: ExtensionAPI) {
 
   function prompt(task: Task): string {
     return `Row ${task.id}. Question from ${task.source}:\n${task.body}\n` +
-      "Answer it with answer_row. Give each fact as a block: a line with path:line or path:first-last,\n" +
-      "then the exact lines from the file (at most 12), then a blank line. After the blocks, two or three\n" +
-      "sentences that answer the question. If the files do not hold the answer, start with NOT FOUND:\n" +
-      "and say where you looked.";
+      "Answer with the answer_row tool. Results show line numbers and paths: cite them as shown, never\n" +
+      `count lines. For example:\n${WORKED}\n` +
+      "If the files do not hold the answer, call answer_row with no citations and an answer that starts\n" +
+      "NOT FOUND: and says where you looked.";
   }
 
   function activate(task: Task): void {
@@ -150,7 +152,7 @@ export default function gatherer(pi: ExtensionAPI) {
         if (result.code === 0) finished = true;
         ctx.abort();
       }
-      return { block: true, reason: "tool limit reached: call answer_row now, or start with NOT FOUND:" };
+      return { block: true, reason: "tool limit reached: call answer_row now with what you found, or with no citations and an answer starting NOT FOUND:" };
     }
     calls++;
   });
@@ -175,6 +177,24 @@ export default function gatherer(pi: ExtensionAPI) {
     const offset = event.toolName === "read" ? event.input.offset : undefined;
     const start = typeof offset === "number" && offset > 0 ? Math.floor(offset) - 1 : 0;
     const args = ["cap", "--used-tokens", String(used), "--start", String(start)];
+    // Only a text result that is not an error can be numbered or have its paths made citable;
+    // every result is still capped, so it counts against the row's budget.
+    const citable = !event.isError && event.content.some(part => part.type === "text");
+    if (citable && event.toolName === "read" && typeof event.input.path === "string") {
+      const limit = event.input.limit;
+      // Any other offset or limit takes Pi's whole-file path, whose slicing has its own meaning.
+      const numberable = (offset === undefined || (Number.isInteger(offset) && (offset as number) >= 1)) &&
+        (limit === undefined || (Number.isInteger(limit) && (limit as number) >= 1));
+      if (numberable) {
+        args.push("--tool", "read", "--path", event.input.path);
+        if (limit !== undefined) args.push("--limit", String(limit));
+        const truncation = (event.details as { truncation?: { firstLineExceedsLimit?: boolean; outputLines?: number } } | undefined)?.truncation;
+        if (truncation?.firstLineExceedsLimit) args.push("--shown", "0");
+        else if (typeof truncation?.outputLines === "number") args.push("--shown", String(truncation.outputLines));
+      }
+    } else if (citable && (event.toolName === "grep" || event.toolName === "find")) {
+      args.push("--tool", event.toolName, "--path", typeof event.input.path === "string" ? event.input.path : ctx.cwd);
+    }
     const result = await run(ctx.cwd, args, content, ctx.signal);
     if (result.code !== 0) return { content: [{ type: "text" as const, text: result.stderr || "cap failed" }], isError: true };
     resultBytes += Buffer.byteLength(result.stdout);
@@ -184,11 +204,14 @@ export default function gatherer(pi: ExtensionAPI) {
   pi.registerTool({
     name: "answer_row",
     label: "Answer row",
-    description: "Submit checked path:line excerpts and close the active gathering row.",
-    parameters: Type.Object({ answer: Type.String() }),
+    description: `Close the active row. citations: the lines that support your answer, each with path and line as results show them, last_line for a range of up to 12 lines, and contains, a few words copied from those lines. The tool quotes the lines itself. answer: two or three sentences. Example: ${WORKED}. With no citations, the answer must start NOT FOUND:.`,
+    parameters: Type.Object({
+      citations: Type.Optional(Type.Unknown({ description: "list of {path, line, last_line?, contains}" })),
+      answer: Type.Optional(Type.Unknown({ description: "two or three sentences, or NOT FOUND: what was searched" })),
+    }),
     async execute(_id, params, signal, _update, ctx) {
       if (!active || finished) return reply("no active row", { isError: true });
-      const result = await run(ctx.cwd, ["answer", active], params.answer, signal);
+      const result = await run(ctx.cwd, ["answer", active], JSON.stringify(params), signal);
       if (result.code === 0) {
         finished = true;
         return reply("answer accepted", { terminate: true });
@@ -224,6 +247,11 @@ export default function gatherer(pi: ExtensionAPI) {
     }
     // Any other provider error is the service failing: the row stays in progress.
     if (lastReply?.stopReason === "error") return;
+    const plain = lastReply?.content.filter(part => part.type === "text").map(part => part.text).join("").trim() ?? "";
+    if (plain.startsWith("NOT FOUND:")) {
+      const result = await run(ctx.cwd, ["answer", active], JSON.stringify({ citations: [], answer: plain }), ctx.signal);
+      if (result.code === 0 || result.code === 3) { finished = true; return; }
+    }
     if (blockedCalls >= 5) {
       const result = await run(ctx.cwd, ["fail", active, "tool limit"], "", ctx.signal);
       if (result.code === 0) finished = true;
@@ -231,7 +259,7 @@ export default function gatherer(pi: ExtensionAPI) {
     }
     if (plainEnds++ === 0) {
       return {
-        entries: [...event.entries, { type: "custom_message" as const, customType: "gatherer-reminder", content: "You have not called answer_row. Call it now with what you found, or start with NOT FOUND:", display: false }],
+        entries: [...event.entries, { type: "custom_message" as const, customType: "gatherer-reminder", content: REMINDER, display: false }],
         continue: true,
       };
     }

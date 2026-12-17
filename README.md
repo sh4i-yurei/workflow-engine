@@ -175,9 +175,13 @@ install -D -m 0755 tools/job_pane.py ~/.local/bin/job-pane
 
 Most of what Claude and Codex spend on a task is reading files. The gatherer is a seat that does
 that reading on the local model service instead. A caller puts a question on a queue row addressed
-to it; the gatherer reads with read-only tools and closes the row with `path:line` excerpts and a
-short answer. Before the row closes, `tools/gatherer.py answer` checks that every excerpt is really
-on the line it names, so a made-up citation never reaches the caller. A row it can't answer within
+to it; the gatherer reads with read-only tools and answers with structured citations, each a path,
+a line or range of up to 12 lines, and a few words copied from those lines. Before the row closes,
+`tools/gatherer.py answer` checks that those words are really in the cited lines and then quotes the
+lines from the file itself, so every line the caller reads is the file's own. The quoted lines are
+the evidence; the answer sentence, and any `NOT FOUND:`, is the gatherer's claim. Read results reach
+the model with their lines numbered, and grep and find results name files by a path it can cite as
+it stands, so the model never counts lines. A row it can't answer within
 its limits closes as `NOT ANSWERED: <reason>`, and the caller reads the files itself.
 
 The seat runs Pi 1.9.1 with the files in `agents/gatherer/pi/`: `models.json` and `settings.json`
