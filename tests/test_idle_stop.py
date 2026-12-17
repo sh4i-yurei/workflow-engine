@@ -5,8 +5,10 @@ history is a temporary SQLite database built with the daemon's real ``events``
 and ``seat_runtime_switches`` columns.
 """
 
+import codecs
 import io
 import json
+import locale
 import shlex
 import sqlite3
 import sys
@@ -89,6 +91,7 @@ class World:
         self.queue_list_rc = 0
         self.queue_list_stdout = None
         self.config_rc = {}
+        self.config_stdout = {}
         self.api_error = None
         self.api_raw = None
         self.node_error = None
@@ -204,8 +207,8 @@ class World:
             )
             connection.commit()
 
-    def fail(self, *prefix, rc=1, stderr="refused"):
-        self.failures[prefix] = (rc, stderr)
+    def fail(self, *prefix, rc=1, stderr="refused", stdout=""):
+        self.failures[prefix] = (rc, stderr, stdout)
 
     # The fakes.
 
@@ -251,7 +254,7 @@ class World:
             }
             return SimpleNamespace(
                 returncode=rc,
-                stdout="" if rc else values[key],
+                stdout=self.config_stdout.get(key, "" if rc else values[key]),
                 stderr="config unreadable" if rc else "",
             )
         if args[:2] == ["queue", "list"]:
@@ -268,9 +271,9 @@ class World:
         if args[:2] == ["queue", "create"]:
             body = args[args.index("--body-file") + 1]
             self.bodies.append(Path(body).read_text(encoding="utf-8"))
-        for prefix, (rc, stderr) in self.failures.items():
+        for prefix, (rc, stderr, stdout) in self.failures.items():
             if tuple(args[: len(prefix)]) == prefix:
-                return SimpleNamespace(returncode=rc, stdout="", stderr=stderr)
+                return SimpleNamespace(returncode=rc, stdout=stdout, stderr=stderr)
         return SimpleNamespace(returncode=0, stdout="{}", stderr="")
 
     # Reading the result.
@@ -386,13 +389,19 @@ def test_02_idle_minutes_zero_stops_a_seat_idle_under_a_minute(world):
     assert world.stops() == [stop_call("x@a", 0)]
 
 
-@pytest.mark.parametrize("value", ["-1", "ten"])
+@pytest.mark.parametrize(
+    ("value", "complaint"), [("-1", "negative: -1"), ("ten", "not a whole number: ten")]
+)
 @pytest.mark.parametrize("option", ["--idle-minutes", "--max-stops"])
-def test_02_numbers_must_be_whole_and_not_negative(world, capsys, option, value):
+def test_02_numbers_must_be_whole_and_not_negative(
+    world, capsys, option, value, complaint
+):
     with pytest.raises(SystemExit) as result:
         world.main("pass", option, value)
     assert result.value.code == 2
-    assert option in capsys.readouterr().err
+    assert capsys.readouterr().err.endswith(
+        f"idle-stop pass: error: argument {option}: {complaint}\n"
+    )
     assert world.calls == []
 
 
@@ -437,12 +446,22 @@ def test_03_another_nodes_events_do_not_count(world):
     assert world.stops() == [stop_call("x@a", 31)]
 
 
-@pytest.mark.parametrize("bad", [None, "", "not a time"])
+@pytest.mark.parametrize("bad", [None, "", "not a time", 1734400000])
 def test_03_no_readable_clock_means_no_stop(world, capsys, bad):
     world.add("a", "x", startupCompletedAt=bad, sessionStartedAt=bad)
     assert world.main("pass") == 0
     assert world.stops() == []
     assert world.main("status") == 0
+    assert "would stop" not in capsys.readouterr().out
+
+
+def test_03_idle_start_in_the_future_is_not_idle(world, capsys):
+    # A start 30 seconds after now, as a clock running ahead gives it, has
+    # not been idle for any whole minute, so even --idle-minutes 0 leaves it.
+    world.add("a", "x", startupCompletedAt="2026-12-17T12:00:30.000Z")
+    assert world.main("pass", "--idle-minutes", "0") == 0
+    assert world.stops() == []
+    assert world.main("status", "--idle-minutes", "0") == 0
     assert "would stop" not in capsys.readouterr().out
 
 
@@ -965,6 +984,53 @@ def test_13_failed_send_raises_a_row_naming_the_send(world, capsys):
     assert shlex.join(["rig", "send", "--verify", "x@a", WAKE_TEXT]) in world.bodies[0]
 
 
+def test_13_row_body_in_full_when_the_output_is_on_stdout(world, capsys):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail("send", rc=1, stderr="", stdout="  not\nconfirmed  \n")
+    assert world.main("pass") == 0
+    assert capsys.readouterr().out == "wake failed x@a: not confirmed\n"
+    assert world.bodies == [
+        "idle-stop could not wake x@a.\n"
+        "\n"
+        "The command was:\n"
+        "\n"
+        "    rig send --verify x@a 'idle-stop started you again: check your queue.'\n"
+        "\n"
+        "It failed with exit code 1. Its error output:\n"
+        "\n"
+        "not\nconfirmed\n"
+        "\n"
+        "The seat holds queue rows. If it is still stopped, Operator can start it by "
+        "hand with `rig launch a pod.x --json`. Either way, tell it to check its "
+        "queue.\n"
+    ]
+
+
+@pytest.fixture
+def ascii_locale():
+    """The C locale's ASCII text encoding, for the length of one test."""
+    if sys.flags.utf8_mode:
+        pytest.skip("Python's UTF-8 mode ignores the locale's text encoding")
+    saved = locale.setlocale(locale.LC_CTYPE)
+    locale.setlocale(locale.LC_CTYPE, "C")
+    try:
+        assert codecs.lookup(locale.getencoding()).name == "ascii"
+        yield
+    finally:
+        locale.setlocale(locale.LC_CTYPE, saved)
+
+
+def test_13_row_body_is_utf8_under_an_ascii_locale(world, capsys, ascii_locale):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail("launch", stderr="can\u2019t start \u00e9t\u00e9")
+    assert world.main("pass") == 0
+    assert (
+        capsys.readouterr().out == "wake failed x@a: can\u2019t start \u00e9t\u00e9\n"
+    )
+    assert len(world.bodies) == 1
+    assert "\n\ncan\u2019t start \u00e9t\u00e9\n\n" in world.bodies[0]
+
+
 @pytest.mark.parametrize("state", ["pending", "in-progress", "blocked"])
 def test_13_open_row_for_the_seat_means_no_new_row(world, state):
     world.add_stopped("a", "x", "idle-stop: idle 31 min")
@@ -1021,6 +1087,21 @@ def test_13_failure_with_no_output_names_the_exit_code(world, capsys):
     assert world.main("pass") == 0
     assert "wake failed x@a: exit code 4\n" in capsys.readouterr().out
     assert "exit code 4" in world.bodies[0]
+    assert world.bodies[0] == (
+        "idle-stop could not wake x@a.\n"
+        "\n"
+        "The command was:\n"
+        "\n"
+        "    rig launch a pod.x --json\n"
+        "\n"
+        "It failed with exit code 4. Its error output:\n"
+        "\n"
+        "\n"
+        "\n"
+        "The seat holds queue rows. If it is still stopped, Operator can start it by "
+        "hand with `rig launch a pod.x --json`. Either way, tell it to check its "
+        "queue.\n"
+    )
 
 
 # Case 14: a failed stop does not end the pass.
@@ -1048,17 +1129,49 @@ def test_14_failed_stop_does_not_use_the_cap(world):
 # Case 15: an unreadable API means no action and exit 1.
 
 
+RIGS_URL = "http://127.0.0.1:7433/api/rigs"
+
+
 @pytest.mark.parametrize(
-    "setup",
+    ("setup", "message"),
     [
-        lambda w: setattr(w, "api_error", urllib.error.URLError("refused")),
-        lambda w: setattr(w, "api_error", ConnectionResetError("reset")),
-        lambda w: setattr(w, "api_raw", b"<html>not json</html>"),
-        lambda w: setattr(w, "api_raw", b'{"rigs": []}'),
-        lambda w: setattr(w, "api_raw", b"[5]"),
-        lambda w: setattr(w, "api_raw", b'[{"id": "id-a"}]'),
-        lambda w: w.config_rc.update({"daemon.host": 1}),
-        lambda w: w.config_rc.update({"daemon.port": 1}),
+        (
+            lambda w: setattr(w, "api_error", urllib.error.URLError("refused")),
+            f"{RIGS_URL}: <urlopen error refused>",
+        ),
+        (
+            lambda w: setattr(w, "api_error", ConnectionResetError("reset")),
+            f"{RIGS_URL}: reset",
+        ),
+        (
+            lambda w: setattr(w, "api_raw", b"<html>not json</html>"),
+            f"{RIGS_URL}: Expecting value: line 1 column 1 (char 0)",
+        ),
+        (
+            lambda w: setattr(w, "api_raw", b'{"rigs": []}'),
+            "/api/rigs: unexpected answer",
+        ),
+        (lambda w: setattr(w, "api_raw", b"[5]"), "/api/rigs: unexpected answer"),
+        (
+            lambda w: setattr(w, "api_raw", b'[{"id": "id-a"}]'),
+            "/api/rigs: unexpected answer",
+        ),
+        (
+            lambda w: w.config_rc.update({"daemon.host": 1}),
+            "cannot read daemon.host: config unreadable",
+        ),
+        (
+            lambda w: w.config_rc.update({"daemon.port": 1}),
+            "cannot read daemon.port: config unreadable",
+        ),
+        (
+            lambda w: w.config_stdout.update({"daemon.host": " \n"}),
+            "cannot read daemon.host: exit code 0",
+        ),
+        (
+            lambda w: w.config_stdout.update({"daemon.port": "\n"}),
+            "cannot read daemon.port: exit code 0",
+        ),
     ],
     ids=[
         "unreachable",
@@ -1069,34 +1182,39 @@ def test_14_failed_stop_does_not_use_the_cap(world):
         "no-name",
         "no-host",
         "no-port",
+        "empty-host",
+        "empty-port",
     ],
 )
-def test_15_unreadable_api_exits_1_without_acting(world, capsys, setup):
+def test_15_unreadable_api_exits_1_without_acting(world, capsys, setup, message):
     world.activity(world.add("a", "x"), 40)
     world.add_stopped("a", "y", "idle-stop: idle 31 min")
     setup(world)
     assert world.main("pass") == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert len(captured.err.strip().splitlines()) == 1
+    assert captured.err == f"daemon API unreadable: {message}\n"
     assert world.actions() == []
 
 
 @pytest.mark.parametrize(
-    "nodes",
+    ("nodes", "message"),
     [
-        {"nodes": []},
-        [5],
-        [{"nodeKind": "agent", "runtime": "codex", "nodeId": "n"}],
+        ({"nodes": []}, "unexpected answer"),
+        ([5], "unexpected answer"),
+        (
+            [{"nodeKind": "agent", "runtime": "codex", "nodeId": "n"}],
+            "agent node without its names",
+        ),
     ],
     ids=["not-a-list", "not-objects", "no-session-name"],
 )
-def test_15_unexpected_nodes_exit_1_without_acting(world, capsys, nodes):
+def test_15_unexpected_nodes_exit_1_without_acting(world, capsys, nodes, message):
     world.add_stopped("a", "y", "idle-stop: idle 31 min")
     world.rigs["b"] = nodes
     assert world.main("pass") == 1
     captured = capsys.readouterr()
-    assert len(captured.err.strip().splitlines()) == 1
+    assert captured.err == (f"daemon API unreadable: /api/rigs/id-b/nodes: {message}\n")
     assert world.actions() == []
 
 
@@ -1116,40 +1234,73 @@ def drop(world, statement):
 
 
 @pytest.mark.parametrize(
-    "breakage",
+    ("breakage", "message"),
     [
-        lambda w: w.config_rc.update({"db.path": 1}),
-        lambda w: drop(w, "DROP TABLE events;"),
-        lambda w: drop(w, "ALTER TABLE events DROP COLUMN payload;"),
-        lambda w: drop(w, "ALTER TABLE events DROP COLUMN node_id;"),
-        lambda w: drop(w, "DROP TABLE seat_runtime_switches;"),
-        lambda w: drop(
-            w,
-            "DROP TABLE seat_runtime_switches; "
-            "CREATE TABLE seat_runtime_switches (id TEXT, canonical_session TEXT);",
+        (
+            lambda w: w.config_rc.update({"db.path": 1}),
+            "cannot read db.path: config unreadable",
         ),
-        lambda w: w.database.unlink(),
+        (
+            lambda w: w.config_stdout.update({"db.path": "  \n"}),
+            "cannot read db.path: exit code 0",
+        ),
+        (
+            lambda w: drop(w, "DROP TABLE events;"),
+            "events lacks created_at, node_id, payload, seq, type",
+        ),
+        (
+            lambda w: drop(w, "ALTER TABLE events DROP COLUMN payload;"),
+            "events lacks payload",
+        ),
+        (
+            lambda w: drop(w, "ALTER TABLE events DROP COLUMN node_id;"),
+            "events lacks node_id",
+        ),
+        (
+            lambda w: drop(
+                w,
+                "ALTER TABLE events DROP COLUMN payload; "
+                "ALTER TABLE events DROP COLUMN node_id;",
+            ),
+            "events lacks node_id, payload",
+        ),
+        (
+            lambda w: drop(w, "DROP TABLE seat_runtime_switches;"),
+            "seat_runtime_switches lacks canonical_session, phase",
+        ),
+        (
+            lambda w: drop(
+                w,
+                "DROP TABLE seat_runtime_switches; "
+                "CREATE TABLE seat_runtime_switches (id TEXT, canonical_session TEXT);",
+            ),
+            "seat_runtime_switches lacks phase",
+        ),
+        (lambda w: w.database.unlink(), "{db}: unable to open database file"),
     ],
     ids=[
         "no-path",
+        "empty-path",
         "no-events",
         "no-payload",
         "no-node-id",
+        "no-payload-or-node-id",
         "no-switches",
         "no-phase",
         "no-file",
     ],
 )
-def test_16_unavailable_history_stops_and_wakes_nothing(world, capsys, breakage):
+def test_16_unavailable_history_stops_and_wakes_nothing(
+    world, capsys, breakage, message
+):
     world.activity(world.add("a", "x"), 40)
     world.add_stopped("a", "y", "idle-stop: idle 31 min")
     breakage(world)
     assert world.main("pass") == 0
     captured = capsys.readouterr()
     assert captured.out == ""
-    lines = captured.err.strip().splitlines()
-    assert len(lines) == 1
-    assert lines[0].startswith("activity history unavailable: ")
+    expected = message.format(db=world.database)
+    assert captured.err == f"activity history unavailable: {expected}\n"
     assert world.actions() == []
 
 
@@ -1314,3 +1465,74 @@ def test_19_module_entry_runs_status_with_the_real_clock(world, monkeypatch, cap
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("would stop x@a (idle ")
     assert out[1] == "protected rig hq"
+
+
+def test_19_main_without_a_clock_reads_the_real_one(world, capsys):
+    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    world.add(
+        "a",
+        "x",
+        sessionStartedAt="2000-01-01T00:00:00.000Z",
+        startupCompletedAt="2000-01-01T00:00:00.000Z",
+        lastActivityAt="2000-01-01T00:00:00.000Z",
+    )
+    before = datetime.now(timezone.utc)
+    assert idle_stop.main(["status", "--protect-rig", "hq"]) == 0
+    after = datetime.now(timezone.utc)
+    lowest = int((before - start).total_seconds() // 60)
+    highest = int((after - start).total_seconds() // 60)
+    allowed = [
+        f"would stop x@a (idle {minutes} min)"
+        for minutes in range(lowest, highest + 1)
+    ]
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] in allowed
+    assert out[1:] == ["protected rig hq"]
+
+
+# The command line.
+
+
+@pytest.fixture
+def plain_help(monkeypatch):
+    """Help text as one wide, colourless block, the same on every Python."""
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+
+
+def help_text(world, capsys, *args):
+    with pytest.raises(SystemExit) as result:
+        world.main(*args)
+    assert result.value.code == 0
+    assert world.calls == []
+    return " ".join(capsys.readouterr().out.split())
+
+
+def test_cli_help_names_the_tool_and_its_actions(world, capsys, plain_help):
+    text = help_text(world, capsys, "--help")
+    assert text.startswith("usage: idle-stop [-h] {status,pass} ... ")
+    assert " Stop idle OpenRig seats and wake them for work. " in text
+    assert " status say what a pass would do " in text
+    assert " pass stop idle seats and wake stopped ones" in text
+
+
+@pytest.mark.parametrize("action", ["status", "pass"])
+def test_cli_action_help_names_each_option_value(world, capsys, plain_help, action):
+    text = help_text(world, capsys, action, "--help")
+    assert text.startswith(
+        f"usage: idle-stop {action} [-h] [--rig NAME] [--protect-rig NAME] "
+        "[--protect-seat SEAT] [--idle-minutes IDLE_MINUTES] "
+        "[--max-stops MAX_STOPS] "
+    )
+
+
+def test_cli_without_an_action_is_refused(world, capsys, plain_help):
+    world.activity(world.add("a", "x"), 40)
+    with pytest.raises(SystemExit) as result:
+        world.main()
+    assert result.value.code == 2
+    assert world.calls == []
+    assert capsys.readouterr().err.endswith(
+        "idle-stop: error: the following arguments are required: action\n"
+    )
