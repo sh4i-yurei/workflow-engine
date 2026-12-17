@@ -1618,6 +1618,9 @@ def test_global_p1_discovers_only_direct_owner_repositories(
         "lk2": "https://evil.example/github.com/sh4i-yurei/x",
         "seg": "https://github.com/sh4i-yurei/x/../../y",
         "tok": "https://tok@github.com/sh4i-yurei/x",
+        # "." and ".." name no repository, only the owner or the folder above it.
+        "dot": "https://github.com/sh4i-yurei/.",
+        "dotdot": "https://github.com/sh4i-yurei/..",
     }
     for name, url in bad_urls.items():
         global_project(docs, name, url)
@@ -1630,6 +1633,9 @@ def test_global_p1_discovers_only_direct_owner_repositories(
         "twourl": f'[remote "origin"]\nurl = {good_url}\nurl = {good_url}\n',
         "rw": f'[remote "origin"]\nurl = {good_url}\n[url "other"]\ninsteadOf = x\n',
         "inc": f'[remote "origin"]\nurl = {good_url}\n[include]\npath = x\n',
+        "incif": (
+            f'[remote "origin"]\nurl = {good_url}\n[includeIf "gitdir:~/"]\npath = x\n'
+        ),
         "iota": "[core]\nrepositoryformatversion = 0\n",
         # git joins a continued line, so this url is part of the fetch value.
         "cont": (
@@ -1658,6 +1664,9 @@ def test_global_p1_discovers_only_direct_owner_repositories(
     (docs / "lnkhead/.git").mkdir(parents=True)
     (docs / "lnkhead/.git/HEAD").symlink_to(alpha / ".git/HEAD")
     (docs / "lnkhead/.git/config").write_text((alpha / ".git/config").read_text())
+    (docs / "lnkconfig/.git").mkdir(parents=True)
+    (docs / "lnkconfig/.git/HEAD").write_text("ref: refs/heads/main\n")
+    (docs / "lnkconfig/.git/config").symlink_to(alpha / ".git/config")
     (docs / "zeta").mkdir()
     (docs / "eta").symlink_to(alpha, target_is_directory=True)
     assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
@@ -1690,6 +1699,33 @@ def test_global_p2_denied_project_cannot_return_as_an_extra(
     [(_, argv)] = sandbox.execs
     assert set(document_binds(argv, case.documents)) == {case.documents / "beta"}
     assert f"denied {case.documents / 'alpha'}" in capsys.readouterr().err.splitlines()
+
+
+def test_global_p2_deny_holds_when_the_root_is_reached_through_a_link(
+    sandbox, monkeypatch, capsys
+):
+    # Deny is compared by real path, so a root named through a link still
+    # keeps its denied child out when an extra names that child directly.
+    case = global_case(
+        sandbox,
+        monkeypatch,
+        global_reads(
+            roots=("~/doclink",),
+            deny=("lockbox", "alpha"),
+            extras=("~/Documents/alpha",),
+        ),
+    )
+    (case.home / "doclink").symlink_to(case.documents, target_is_directory=True)
+    alpha = global_project(case.documents, "alpha")
+    global_project(case.documents, "beta")
+    assert launch_in(sandbox, monkeypatch, case.repo, cwd=str(case.work)) == 0
+    [(_, argv)] = sandbox.execs
+    bound = {
+        Path(os.path.realpath(path)) for path in binds(argv) if path != "/dev/null"
+    }
+    assert alpha not in bound
+    assert case.documents / "beta" in bound
+    assert f"denied extra {alpha}" in capsys.readouterr().err.splitlines()
 
 
 @pytest.mark.parametrize("extra", ["~/Documents", "~", "/"])
@@ -1888,6 +1924,10 @@ def test_global_p7_home_is_bound_but_documents_itself_is_not(sandbox, monkeypatc
         (None, "reads.toml"),
         ("owner = [", "TOML"),
         (global_reads() + 'unknown = "x"\n', "unknown"),
+        (
+            global_reads().replace('owner = "sh4i-yurei"\n', ""),
+            "missing or unknown keys",
+        ),
         (global_reads().replace("sh4i-yurei", "a/b"), "owner"),
         (global_reads(roots=()), "roots"),
         (global_reads(deny=("a/b",)), "deny"),
@@ -2101,6 +2141,34 @@ def test_global_p6_secret_check_follows_link_name(sandbox, monkeypatch):
     assert result.returncode == 1
     assert "may hold a secret" in result.stderr
     assert not secret_check_in_process(sandbox, monkeypatch, case, "notes.txt")
+
+
+def test_global_p6_secret_check_refuses_a_link_named_like_a_secret(
+    sandbox, monkeypatch
+):
+    # The given name counts as well as the real one: a link named .env is
+    # refused even though the file it points at has an ordinary name.
+    case = global_case(sandbox, monkeypatch)
+    (case.work / "notes.txt").write_text("plain")
+    (case.work / ".env").symlink_to(case.work / "notes.txt")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(case.repo / "tools/gatherer.py"),
+            "secret-check",
+            "--path",
+            ".env",
+        ],
+        cwd=case.work,
+        env=os.environ.copy(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stderr.strip() == "that file may hold a secret and is not read"
+    assert not secret_check_in_process(sandbox, monkeypatch, case, ".env")
+    assert secret_check_in_process(sandbox, monkeypatch, case, "notes.txt")
 
 
 @pytest.mark.parametrize("pwd", [True, False])
