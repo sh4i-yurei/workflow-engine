@@ -114,7 +114,7 @@ def room(used_tokens):
     return {"tokens": tokens, "bytes": max(0, tokens * BYTES_PER_TOKEN)}
 
 
-def cap(data, used_tokens, start=0):
+def cap(data, used_tokens, start):
     """Fit one tool result into the row's shared budget.
 
     ``start`` is the number of file lines before the result's first line, so the
@@ -364,13 +364,13 @@ def main(argv):
     return 0
 
 
-def run(argv=None):
-    """Run the command line and return its exit status.
+def run():
+    """Run the command line in ``sys.argv`` and return its exit status.
 
     A refusal is reported where its caller reads it: as a JSON action for
     ``take``, which the extension parses, and on stderr for the rest.
     """
-    arguments = list(sys.argv[1:] if argv is None else argv)
+    arguments = sys.argv[1:]
     try:
         return main(arguments)
     except GathererError as error:

@@ -9,6 +9,7 @@ import io
 import json
 import os
 import runpy
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -55,7 +56,7 @@ def run_cli(args, *, stdin="", getcwd=None, as_script=False):
         if as_script:
             runpy.run_module("tools.gatherer", run_name="__main__")
         else:
-            sys.exit(importlib.import_module("tools.gatherer").run(args))
+            sys.exit(importlib.import_module("tools.gatherer").run())
         code = 0
     except SystemExit as exit_:
         code = exit_.code if isinstance(exit_.code, int) else 1
@@ -154,6 +155,17 @@ def test_p2_sweep_rows_are_ignored(rig):
     assert len(calls) == 1
 
 
+def test_p2_a_row_without_tags_is_still_taken(rig):
+    # rig sends tags on every row; a row without the field is no sweep finding.
+    untagged = row("A")
+    del untagged["tags"]
+    result, calls = rig(
+        ["take"], [reply([untagged]), reply(untagged), reply(untagged)]
+    )
+    task(result, "A")
+    assert [c[1] for c in calls] == ["list", "claim", "show"]
+
+
 def idle(result):
     assert result.returncode == 0, result.stderr
     assert result.stdout == '{"action": "idle"}\n'
@@ -170,6 +182,14 @@ def test_p3_empty_and_attempted_recovery(rig):
     result, calls = rig(["take"], [reply([recovered]), reply(recovered)])
     task(result, "X")
     assert all(call[1] != "claim" for call in calls)
+
+
+def test_p3_take_without_attempted_resumes_any_in_progress_row(rig):
+    # With no --attempted list no row counts as attempted, whatever its id.
+    current = row("XXXX", state="in-progress")
+    result, calls = rig(["take"], [reply([current]), reply(current)])
+    task(result, "XXXX")
+    assert [c[1] for c in calls] == ["list", "show"]
 
 
 def test_p4_in_progress_precedes_pending(rig):
@@ -205,6 +225,14 @@ def test_p5_claim_refusals_continue_and_list_error(rig):
         "action": "error",
         "message": "list unavailable",
     }
+    # The extension always passes --attempted; its refusals are JSON too.
+    result, _ = rig(["take", "--attempted", "W"], [reply("", 1, "list unavailable")])
+    assert result.returncode == 1
+    assert json.loads(result.stdout) == {
+        "action": "error",
+        "message": "list unavailable",
+    }
+    assert result.stderr == ""
     result, _ = rig(["take"], [reply("not json")])
     assert result.returncode == 1
     assert "invalid JSON" in json.loads(result.stdout)["message"]
@@ -259,6 +287,14 @@ def test_p6_cap_never_keeps_more_than_the_limit(rig):
     result, _ = rig(["cap", "--used-tokens", "0"], stdin=data)
     assert result.stdout == full * 119 + note(120, 120)
     assert len(result.stdout.removesuffix(note(120, 120)).encode()) <= 12000
+
+
+def test_p6_cap_keeps_a_first_line_that_is_only_a_newline(rig):
+    # The only newline inside the 12,000-byte limit is the first byte, so the
+    # kept part is that one empty line and the read continues at line 2.
+    result, _ = rig(["cap", "--used-tokens", "0"], stdin="\n" + "a" * 13000 + "\n")
+    assert result.returncode == 0
+    assert result.stdout == "\n" + note(2, 2)
 
 
 def test_p7_cap_keeps_utf8_lines_whole(rig):
@@ -351,6 +387,32 @@ def test_p10_not_found_is_valid(rig):
     assert calls[0][-1] == f"--resolution={text}"
 
 
+@pytest.mark.parametrize(
+    "invalid,message",
+    [
+        ("z" * 6001, "answer exceeds 6000 bytes"),
+        ("plain text", "answer needs a citation block or NOT FOUND:"),
+        (
+            "NOT FOUND searched tools/ and rigs/",
+            "answer needs a citation block or NOT FOUND:",
+        ),
+    ],
+)
+def test_p10_whole_answer_refusals_say_what_to_fix(rig, invalid, message):
+    result, calls = rig(["answer", "row-a"], stdin=invalid)
+    assert result.returncode == 1
+    assert result.stderr == message + "\n"
+    assert calls == []
+
+
+def test_p10_an_answer_of_exactly_6000_bytes_is_allowed(rig):
+    text = "NOT FOUND: " + "z" * 5989
+    assert len(text.encode()) == 6000
+    result, calls = rig(["answer", "row-a"], [reply({})], stdin=text)
+    assert result.returncode == 0, result.stderr
+    assert calls[0][-1] == f"--resolution={text}"
+
+
 LONG = [f"line {number}" for number in range(1, 21)]
 
 
@@ -423,6 +485,10 @@ def test_p10_each_rule_refuses_on_its_own(rig, tmp_path, invalid, rule):
         ("\n", block("src/f.py:1", [""])),
         # A last line with no newline still counts.
         ("one\ntwo", block("src/f.py:2", ["two"])),
+        # A block may end the answer with its newline and no prose after it.
+        ("one\ntwo\n", "src/f.py:1-2\none\ntwo\n"),
+        # A second block starts after the first block's blank line.
+        ("A\nB\nC\nD\nE\n", "src/f.py:1-2\nA\nB\n\nsrc/f.py:5\nE\n\nThe lines."),
     ],
 )
 def test_p10_lines_are_counted_as_pi_counts_them(rig, tmp_path, content, answer):
@@ -514,6 +580,10 @@ def test_p12_fail_closes_honestly(rig):
             "--resolution=NOT ANSWERED: tool limit",
         ]
     ]
+    # Each word after the row id is part of the reason.
+    result, calls = rig(["fail", "row-a", "tool", "limit"], [reply({})])
+    assert result.returncode == 0
+    assert calls[0][-1] == "--resolution=NOT ANSWERED: tool limit"
 
 
 def test_p16_config_is_bounded_and_read_only():
@@ -551,6 +621,14 @@ def test_p17_room_arithmetic(rig):
     assert json.loads(result.stdout) == {"tokens": 5840, "bytes": 17520}
     result, _ = rig(["cap", "--used-tokens", "10300", "--room"])
     assert json.loads(result.stdout) == {"tokens": -60, "bytes": 0}
+
+
+def test_p17_cap_requires_used_tokens(rig):
+    result, calls = rig(["cap"], stdin="data\n")
+    assert result.returncode == 2
+    assert "the following arguments are required: --used-tokens" in result.stderr
+    assert result.stdout == ""
+    assert calls == []
 
 
 def committed_helper(tmp_path, *, omit=None):
@@ -801,6 +879,19 @@ def test_p13_session_dir_is_passed_only_when_set(sandbox, monkeypatch):
     assert argv[-2] == "--new-session"
 
 
+def test_p13_launch_creates_a_missing_agent_folder(sandbox, monkeypatch):
+    # On a fresh machine the agent folder and its parents do not exist yet.
+    agent = sandbox.tmp / "fresh/pi/s/agent"
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent))
+    repo = committed_helper(sandbox.tmp)
+    assert launch_in(sandbox, monkeypatch, repo) == 0
+    for name in PI_FILES:
+        committed = (repo / "agents/gatherer/pi" / name).read_bytes()
+        assert (agent / name).read_bytes() == committed
+    [(_, argv)] = sandbox.execs
+    assert argv[argv.index("--bind") + 1] == str(agent.parent)
+
+
 def test_p14_no_secret_or_parent_binds(sandbox, monkeypatch):
     repo = committed_helper(sandbox.tmp)
     assert launch_in(sandbox, monkeypatch, repo, acceptance=True) == 0
@@ -837,7 +928,10 @@ def test_p14_no_secret_or_parent_binds(sandbox, monkeypatch):
     [
         ("unset", "PI_CODING_AGENT_DIR is missing"),
         ("nobwrap", "bwrap is missing from PATH"),
-        ("lockbox", f"working folder {DOCUMENTS}/lockbox is outside"),
+        (
+            "lockbox",
+            f"working folder {DOCUMENTS}/lockbox is outside the sandbox allowlist",
+        ),
     ],
 )
 def test_p15_launch_fails_closed(sandbox, monkeypatch, missing, expected):
@@ -852,7 +946,7 @@ def test_p15_launch_fails_closed(sandbox, monkeypatch, missing, expected):
         cwd = f"{DOCUMENTS}/lockbox"
     result = run_cli(["launch", "--", "/path/pi", "--mode", "rpc"], getcwd=cwd)
     assert result.returncode == 1
-    assert expected in result.stderr
+    assert result.stderr == expected + "\n"
     assert sandbox.execs == []
     assert list(sandbox.agent.iterdir()) == []
 
@@ -903,6 +997,29 @@ def test_p13b_launch_outside_a_repository_fails_closed(sandbox, monkeypatch):
     (loose / "tools").mkdir(parents=True)
     with pytest.raises(gatherer.GathererError, match="cannot identify repository"):
         launch_in(sandbox, monkeypatch, loose)
+    assert sandbox.execs == []
+
+
+def test_p13b_git_errors_that_are_not_utf8_still_fail_closed(sandbox, monkeypatch):
+    from tools import gatherer
+
+    repo = committed_helper(sandbox.tmp)
+    real_git = shutil.which("git")
+    fake = sandbox.bin / "git"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os,sys\n"
+        "if 'show' in sys.argv:\n"
+        "    sys.stderr.buffer.write(b'fatal: bad path \\xff\\n')\n"
+        "    sys.exit(128)\n"
+        f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n"
+    )
+    fake.chmod(0o755)
+    with pytest.raises(gatherer.GathererError) as raised:
+        launch_in(sandbox, monkeypatch, repo)
+    assert str(raised.value) == (
+        "HEAD lacks agents/gatherer/pi/settings.json: fatal: bad path \ufffd"
+    )
     assert sandbox.execs == []
 
 
