@@ -693,7 +693,9 @@ pods:
   # and extension from agents/gatherer/pi/ at this checkout's HEAD. There is no
   # PI_CODING_AGENT_DIR under env: OpenRig gives every Pi seat its own agent directory, and
   # declaring one would select an account home that must hold an auth.json. The model
-  # service's dummy key is in models.json, so the seat needs no login.
+  # service's dummy key is in models.json, so the seat needs no login. Its working folder is its
+  # own empty home, named after the rig and pod (slice 03 of local helpers); the launcher works
+  # out what it may read from the machine at each launch, so it does not sit in ~/Documents.
   - id: local-helpers
     label: Local helpers
     members:
@@ -705,7 +707,7 @@ pods:
         effort: "off"
         profile: default
         launch_wrapper: ["/usr/bin/python3", "/var/home/sh4i_yurei/Documents/workflow-engine/tools/gatherer.py", "launch", "--"]
-        cwd: "/var/home/sh4i_yurei/Documents"
+        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/local-helpers"
 
 # A gathering row the gatherer can't clear reaches the workstation model service's owner, which
 # asked for the seat, after OpenRig's 30-minute overdue check.
