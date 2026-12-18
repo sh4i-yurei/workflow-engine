@@ -650,26 +650,46 @@
   reason: >-
     Leaving out check gives subprocess.run its default of False, the value the
     code passes, so a failing rig call still returns its result.
-- mutant: tools.gatherer.x_committed_pi_files__mutmut_7
+- mutant: tools.gatherer.x_committed_pi_files__mutmut_6
   reason: >-
-    subprocess.run treats check only for truth, and None is false like False,
-    so a failing git ls-tree still returns its result for the code to report.
-- mutant: tools.gatherer.x_committed_pi_files__mutmut_11
+    subprocess.run tests check for truth. None and False both leave the git
+    process result available for committed_pi_files to inspect.
+- mutant: tools.gatherer.x_committed_pi_files__mutmut_9
   reason: >-
-    Leaving out check gives subprocess.run its default of False, the value the
-    code passes, so a failing git ls-tree still returns its result.
-- mutant: tools.gatherer.x_committed_pi_files__mutmut_30
-  reason: >-
-    subprocess.run treats check only for truth, and None is false like False,
-    so a failing git show still returns its result for the code to report.
-- mutant: tools.gatherer.x_committed_pi_files__mutmut_33
-  reason: >-
-    Leaving out check gives subprocess.run its default of False, the value the
-    code passes, so a failing git show still returns its result.
+    Omitting check uses subprocess.run's default False, the value the function
+    already passes, so failure still returns a result for the function to inspect.
 - mutant: tools.gatherer.x_cap__mutmut_45
   reason: >-
     bytes.rfind reads a start of None as the start of the data, the same as 0,
     so the last newline before the limit is found at the same place.
+- mutant: tools.gatherer.x_committed_head__mutmut_6
+  reason: >-
+    subprocess.run treats check only for truth, and None is false like False,
+    so a failing git call still returns its result for committed_head to inspect.
+- mutant: tools.gatherer.x_committed_head__mutmut_9
+  reason: >-
+    Leaving check out gives subprocess.run its default of False, which the code
+    already passes, so a failing git call still returns its result.
+- mutant: tools.gatherer.x_load_reads__mutmut_4
+  reason: >-
+    subprocess.run treats check only for truth, and None is false like False,
+    so a missing reads.toml at HEAD still returns its result for load_reads to inspect.
+- mutant: tools.gatherer.x_load_reads__mutmut_7
+  reason: >-
+    Leaving check out gives subprocess.run its default of False, which the code
+    already passes, so a missing reads.toml at HEAD still returns its result.
+- mutant: tools.gatherer.x_hidden_files__mutmut_6
+  reason: >-
+    os.walk follows a link only when followlinks is true, and None is false like
+    False, so the walk still lists links without entering them.
+- mutant: tools.gatherer.x_hidden_files__mutmut_8
+  reason: >-
+    Leaving followlinks out gives os.walk its default of False, which the code
+    already passes, so the walk still lists links without entering them.
+- mutant: tools.gatherer.x_launch__mutmut_1
+  reason: >-
+    The only caller, main, always passes dry_run explicitly, so the parameter's
+    default never takes effect and no command line can reach it.
 - mutant: tools.idle_stop.x_why_not_stop__mutmut_12
   reason: >-
     The "protected" reason is never printed. The plan only asks whether a reason

@@ -251,6 +251,14 @@ extension starts with `node:child_process` and its text on standard input.
 committed at HEAD of the repository that holds the running script into the seat's agent folder, then
 starts Pi under `bwrap` with a clean environment and read-only binds of an allowlist of code and work
 folders. The lockbox, personal and school folders, SSH keys and tokens are absent inside it.
+The committed `agents/gatherer/reads.toml` selects owner repositories in `~/Documents`, named
+exceptions and the vault's readable children. The launcher masks secret-named files in those reads.
+It never walks `~/.npm-global`, which is bound only so Pi can run: Pi's dependencies include code
+files named `credentials.*`, and hiding them stops Pi loading its model provider.
+`launch --dry-run` lists its binds and masks without starting Pi. The seat's home is
+`~/.openrig/workspace/workflow-engine/local-helpers`; it holds nothing because Pi state lives in
+`~/.openrig/state/pi/<session>/`. After this change merges, the OpenRig owner creates that folder
+and changes the seat's `cwd` in `rigs/workflow-engine.yaml`.
 
 Three test files cover it. `tests/test_gatherer.py` runs in the ordinary Python job. The extension
 cases run real Pi against a fake model endpoint and a fake `rig`, and need Pi from the lock file:

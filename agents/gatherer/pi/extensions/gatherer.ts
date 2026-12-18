@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { join } from "node:path";
 import { isContextOverflow, type AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent, ToolResultEventResult } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -29,7 +28,9 @@ export default function gatherer(pi: ExtensionAPI) {
   const resumed = new Set<string>();
 
   function script(cwd: string): string {
-    return join(cwd, "workflow-engine", "tools", "gatherer.py");
+    const path = process.env.GATHERER_SCRIPT;
+    if (!path) throw new Error("GATHERER_SCRIPT is missing");
+    return path;
   }
 
   function run(cwd: string, args: string[], input = "", signal?: AbortSignal): Promise<CommandResult> {
@@ -142,6 +143,10 @@ export default function gatherer(pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     if (!active || event.toolName === "answer_row") return;
+    if (["read", "grep", "find", "ls"].includes(event.toolName) && typeof event.input.path === "string") {
+      const checked = await run(ctx.cwd, ["secret-check", "--path", event.input.path], "", ctx.signal);
+      if (checked.code !== 0) return { block: true, reason: "that file may hold a secret and is not read" };
+    }
     // An accepted answer in a batch with another call still gets one more model turn (G11);
     // nothing in that turn may run, and blocking with terminate ends the run.
     if (finished) return { block: true, reason: "row already answered", terminate: true };

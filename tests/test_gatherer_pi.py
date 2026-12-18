@@ -174,6 +174,7 @@ class Harness:
         env = dict(os.environ)
         env.update(
             PATH=f"{bin_dir}:{env['PATH']}",
+            HOME=str(root),
             FAKE_RIG_ROOT=str(root),
             FAKE_RIG_DELAY=str(list_delay),
             FAKE_CLOCK_FILE=str(root / "clock-offset"),
@@ -182,6 +183,7 @@ class Harness:
             PI_CODING_AGENT_DIR=str(agent),
             PI_OFFLINE="1",
             PI_SKIP_VERSION_CHECK="1",
+            GATHERER_SCRIPT=str(ROOT / "tools/gatherer.py"),
         )
         self.process = subprocess.Popen(
             [
@@ -895,3 +897,24 @@ def test_tuning_x6_prompt_description_and_schema_show_the_worked_call(run_pi):
     for field in ("path", "line", "last_line", "contains"):
         assert re.search(rf"\b{field}\b", shape), shape
     assert "start with NOT FOUND" not in body(request)
+
+
+def test_global_x1_secret_named_file_created_after_start_is_blocked(run_pi):
+    h = run_pi(
+        [
+            read("~/Documents/alpha/.env"),
+            {"tool": "grep", "args": {"pattern": "private", "path": "~/Documents/alpha/.env"}},
+            read("~/Documents/alpha/a.py"),
+            answer(),
+        ],
+        [row("A")],
+    )
+    alpha = h.root / "Documents/alpha"
+    alpha.mkdir(parents=True)
+    (alpha / "a.py").write_text("def run(x):\n")
+    (alpha / ".env").write_text("private\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    assert "that file may hold a secret and is not read" in tool_texts(h.requests[1])[-1]
+    assert "that file may hold a secret and is not read" in tool_texts(h.requests[2])[-1]
+    assert "def run(x):" in tool_texts(h.requests[3])[-1]
