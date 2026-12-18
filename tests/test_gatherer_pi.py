@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -69,10 +70,18 @@ Date.now = () => real() + offset;
 """
 RIG = """\
 #!/usr/bin/env python3
-import json, os, sys, time
+import json, os, sys, tempfile, time
 from pathlib import Path
 root = Path(os.environ["FAKE_RIG_ROOT"])
 args = sys.argv[1:]
+
+
+def save(rows):
+    with tempfile.NamedTemporaryFile("w", dir=root, delete=False) as new:
+        new.write(json.dumps(rows))
+    os.replace(new.name, root / "rows.json")
+
+
 with (root / "calls.jsonl").open("a") as calls:
     calls.write(json.dumps(args) + "\\n")
 rows = json.loads((root / "rows.json").read_text())
@@ -82,6 +91,7 @@ if args[1] == "list":
 elif args[1] == "claim":
     r = next(x for x in rows if x["qitemId"] == args[2])
     r["state"] = "in-progress"
+    save(rows)
     out = r
 elif args[1] == "show":
     out = next(x for x in rows if x["qitemId"] == args[2])
@@ -89,10 +99,10 @@ elif args[1] == "update":
     r = next(x for x in rows if x["qitemId"] == args[2])
     r["state"] = "done"
     r["resolution"] = next(x[13:] for x in args if x.startswith("--resolution="))
+    save(rows)
     out = r
 else:
     sys.exit(2)
-(root / "rows.json").write_text(json.dumps(rows))
 print(json.dumps(out))
 """
 
@@ -918,3 +928,111 @@ def test_global_x1_secret_named_file_created_after_start_is_blocked(run_pi):
     assert "that file may hold a secret and is not read" in tool_texts(h.requests[1])[-1]
     assert "that file may hold a secret and is not read" in tool_texts(h.requests[2])[-1]
     assert "def run(x):" in tool_texts(h.requests[3])[-1]
+
+
+# Slice 05: the fake rig writes rows.json only when a call changes a row, and then in
+# one step, so a test that polls the file never reads it empty or half written.
+
+
+def fake_rig_root(tmp_path, rows):
+    tmp_path.joinpath("rig").write_text(RIG)
+    root = tmp_path / "root"
+    root.mkdir()
+    root.joinpath("rows.json").write_text(json.dumps(rows))
+    root.joinpath("calls.jsonl").write_text("")
+    return root
+
+
+def fake_rig(root, *args, delay=0):
+    """One call of the fake rig, as keyword arguments for subprocess.run or Popen."""
+    return dict(
+        args=[sys.executable, str(root.parent / "rig"), "queue", *args],
+        env={**os.environ, "FAKE_RIG_ROOT": str(root), "FAKE_RIG_DELAY": str(delay)},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+def calls_and_rows(root):
+    lines = root.joinpath("calls.jsonl").read_text().splitlines()
+    calls = [json.loads(line) for line in lines]
+    return calls, json.loads(root.joinpath("rows.json").read_text())
+
+
+def test_fake_rig_r1_list_and_show_leave_rows_json_untouched(tmp_path):
+    rows = [row("A"), row("B", state="in-progress"), row("C", state="done")]
+    root = fake_rig_root(tmp_path, rows)
+    path = root / "rows.json"
+    os.utime(path, ns=(10**9, 10**9))
+    before = path.stat()
+    listed = subprocess.run(**fake_rig(root, "list"), timeout=10)
+    shown = subprocess.run(**fake_rig(root, "show", "A"), timeout=10)
+    assert (listed.returncode, json.loads(listed.stdout)) == (0, rows[:2])
+    assert (shown.returncode, json.loads(shown.stdout)) == (0, rows[0])
+    after = path.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+    assert calls_and_rows(root) == ([["queue", "list"], ["queue", "show", "A"]], rows)
+
+
+def test_fake_rig_r1_list_and_show_work_on_a_read_only_rows_file(tmp_path):
+    rows = [row("A"), row("B", state="done")]
+    root = fake_rig_root(tmp_path, rows)
+    root.joinpath("rows.json").chmod(0o444)
+    listed = subprocess.run(**fake_rig(root, "list"), timeout=10)
+    shown = subprocess.run(**fake_rig(root, "show", "B"), timeout=10)
+    assert (listed.returncode, listed.stderr) == (0, "")
+    assert (shown.returncode, shown.stderr) == (0, "")
+    assert (json.loads(listed.stdout), json.loads(shown.stdout)) == ([rows[0]], rows[1])
+
+
+def test_fake_rig_r1b_a_claim_during_a_slow_list_is_kept(tmp_path):
+    rows = [row("A"), row("B")]
+    root = fake_rig_root(tmp_path, rows)
+    listing = subprocess.Popen(**fake_rig(root, "list", delay=1))
+    deadline = time.monotonic() + 10
+    while "list" not in root.joinpath("calls.jsonl").read_text():
+        assert time.monotonic() < deadline, "the list call never started"
+        time.sleep(0.01)
+    time.sleep(0.3)
+    claimed = subprocess.run(**fake_rig(root, "claim", "B"), timeout=10)
+    listed, _ = listing.communicate(timeout=10)
+    assert (claimed.returncode, listing.returncode) == (0, 0)
+    assert json.loads(listed) == rows
+    assert calls_and_rows(root)[1] == [rows[0], {**rows[1], "state": "in-progress"}]
+
+
+@pytest.mark.parametrize(
+    ("args", "changed"),
+    [
+        (["claim", "A"], {"state": "in-progress"}),
+        (["update", "A", "--resolution=x"], {"state": "done", "resolution": "x"}),
+    ],
+    ids=["claim", "update"],
+)
+def test_fake_rig_r2_a_change_replaces_rows_json_in_one_step(tmp_path, args, changed):
+    rows = [row("A"), row("B")]
+    root = fake_rig_root(tmp_path, rows)
+    old = root.joinpath("rows.json").read_bytes()
+    with root.joinpath("rows.json").open("rb") as reader:
+        result = subprocess.run(**fake_rig(root, *args), timeout=10)
+        assert reader.read() == old
+    assert (result.returncode, result.stderr) == (0, "")
+    assert json.loads(result.stdout) == {**rows[0], **changed}
+    assert calls_and_rows(root) == (
+        [["queue", *args]],
+        [{**rows[0], **changed}, rows[1]],
+    )
+    assert sorted(p.name for p in root.iterdir()) == ["calls.jsonl", "rows.json"]
+
+
+@pytest.mark.parametrize(
+    "args", [["claim", "Z"], ["merge", "A"]], ids=["unknown-id", "unknown-verb"]
+)
+def test_fake_rig_r2_a_failed_call_leaves_rows_json_alone(tmp_path, args):
+    root = fake_rig_root(tmp_path, [row("A")])
+    old = root.joinpath("rows.json").read_bytes()
+    result = subprocess.run(**fake_rig(root, *args), timeout=10)
+    assert result.returncode != 0
+    assert root.joinpath("rows.json").read_bytes() == old
+    assert sorted(p.name for p in root.iterdir()) == ["calls.jsonl", "rows.json"]
