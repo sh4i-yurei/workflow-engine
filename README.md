@@ -63,6 +63,8 @@ To restore a chosen copy, stop the daemon with `rig daemon stop`. Decompress the
 
 Type `rigs-up` in a Ghostty window on the host or in dev. It brings every OpenRig team back and then opens herdr. If herdr is already running, rigs-up leaves it as it is. Unlocking the vault with `vu` is a separate step. The vault reference note `openrig-restart` has the manual fallback.
 
+On the host, rigs-up starts the dev container only through `dev-container.service`, tries the unit once more if it fails, and stops with a message instead of entering the container if it fails twice. The autostart window stays open after rigs-up ends, so press a key to close it.
+
 After the change has been merged, install a copy from the merged checkout:
 
 ```bash
