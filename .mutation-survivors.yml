@@ -196,40 +196,40 @@
   reason: >-
     The code returned beside a good seat list is never read: every caller
     checks the list for None first and uses the code only when it is None.
-- mutant: tools.rigs_up.x_main__mutmut_43
+- mutant: tools.rigs_up.x_start_container_unit__mutmut_4
   reason: >-
     subprocess.run only tests check for truth, so check=None behaves as
-    check=False and a failed start still returns its exit code to be printed.
-- mutant: tools.rigs_up.x_main__mutmut_47
+    check=False and a failed start still returns its exit code to main.
+- mutant: tools.rigs_up.x_start_container_unit__mutmut_8
   reason: >-
     subprocess.run already uses check=False by default, so dropping the
     argument leaves the call unchanged and a failed start still returns its
-    exit code to be printed.
-- mutant: tools.rigs_up.x_main__mutmut_107
+    exit code to main.
+- mutant: tools.rigs_up.x_main__mutmut_105
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "XXotherXX" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_108
+- mutant: tools.rigs_up.x_main__mutmut_106
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_126
+- mutant: tools.rigs_up.x_main__mutmut_124
   reason: >-
     An empty string and None both fail the list check on the next line, which
     prints the same "printed no seat list" line and sets the list to empty.
-- mutant: tools.rigs_up.x_main__mutmut_163
+- mutant: tools.rigs_up.x_main__mutmut_161
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "XXotherXX" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_164
+- mutant: tools.rigs_up.x_main__mutmut_162
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_326
+- mutant: tools.rigs_up.x_main__mutmut_324
   reason: >-
     False and None are both false in the only test of waiting_announced, and it
     is set to True right after the waiting line prints.
-- mutant: tools.rigs_up.x_main__mutmut_376
+- mutant: tools.rigs_up.x_main__mutmut_374
   reason: >-
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
     nanosecond. The run reads the real clock, so no input through the command
