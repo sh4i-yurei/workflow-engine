@@ -22,10 +22,12 @@ NO_ROOM = "[no room left for more reading: call answer_row now with what you fou
 STATE_CHANGED = 3
 RESOLUTION_LIMIT = 6000
 REFUSAL_LIMIT = 2000
+# The same sentence as NEUTRAL_EXAMPLE in the gatherer extension: prose, never a JSON call,
+# because the model copies a JSON example as text instead of calling the tool.
 ANSWER_EXAMPLE = (
-    '{"citations":[{"path":"workflow-engine/tools/gatherer.py",'
-    '"line":16,"last_line":17,"contains":"WINDOW = 16384"}],'
-    '"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}'
+    "For example, if the question were what port the proxy listens on, a call to "
+    "answer_row would set citations to one entry with path proxy/config.yaml, line 3 "
+    "and contains listen: 8080, and answer to The proxy listens on port 8080."
 )
 GREP_SPLIT = re.compile(r":(\d+): |-(\d+)- ")
 PI_FILES = (
@@ -506,10 +508,8 @@ def file_lines(path):
 
 
 def shape_error(rule):
-    """The refusal for arguments of the wrong shape, with a call that works."""
-    return Refused(
-        f"answer refused: {rule}. Call answer_row like this: {ANSWER_EXAMPLE}"
-    )
+    """The refusal for arguments of the wrong shape, with an example in prose."""
+    return Refused(f"answer refused: {rule}. Call answer_row again. {ANSWER_EXAMPLE}")
 
 
 def whole_number(value, name):
