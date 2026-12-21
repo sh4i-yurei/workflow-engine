@@ -1,7 +1,12 @@
 """Boot container unit dependencies."""
 
 from configparser import ConfigParser
+import os
 from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,16 +23,58 @@ def unit(name):
     return config
 
 
-def test_dev_container_unit_starts_and_owns_the_container():
+def test_dev_container_unit_runs_while_the_container_runs():
     config = unit("dev-container.service")
     assert dict(config["Service"]) == {
-        "type": "oneshot",
-        "remainafterexit": "yes",
+        "type": "simple",
         "timeoutstartsec": "20min",
-        "execstart": "/usr/bin/distrobox enter dev -- true",
+        "execstartpre": "/usr/bin/distrobox enter dev -- true",
+        "execstart": "/usr/bin/podman wait dev",
         "execstop": "/usr/bin/podman stop dev",
     }
     assert config["Install"]["WantedBy"] == "default.target"
+
+
+def test_dev_container_unit_neither_lingers_nor_restarts():
+    service = unit("dev-container.service")["Service"]
+    assert "RemainAfterExit" not in service, service.get("RemainAfterExit")
+    assert "Restart" not in service, service.get("Restart")
+
+
+@pytest.mark.skipif(
+    shutil.which("systemd-analyze") is None, reason="systemd-analyze is not on the PATH"
+)
+def test_dev_container_unit_passes_systemd_verify(tmp_path):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    text = (ROOT / "systemd" / "dev-container.service").read_text()
+    for name in ("distrobox", "podman"):
+        stand_in = tools / name
+        stand_in.write_text("#!/bin/sh\n")
+        stand_in.chmod(0o755)
+        text = text.replace(f"/usr/bin/{name} ", f"{stand_in} ")
+    assert "/usr/bin/" not in text
+    copy = tmp_path / "dev-container.service"
+    copy.write_text(text)
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key != "DBUS_SESSION_BUS_ADDRESS"
+    }
+    env["XDG_RUNTIME_DIR"] = str(runtime)
+    result = subprocess.run(
+        ["systemd-analyze", "--user", "verify", str(copy)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    report = result.stdout + result.stderr
+    assert result.returncode == 0, report
+    assert [line for line in report.splitlines() if copy.name in line] == []
 
 
 def test_host_entrants_require_the_container_unit():
