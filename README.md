@@ -252,9 +252,11 @@ The seat runs Pi 1.9.1 with the files in `agents/gatherer/pi/`: `models.json` an
 point it at the `gen` model with thinking and compaction off, `APPEND_SYSTEM.md` is its
 instructions, and `extensions/gatherer.ts` keeps it on one row at a time. The extension pulls rows
 from the queue itself and treats every wake as a trigger only, drops earlier rows from each request,
-caps tool results against one shared token budget, and limits tool calls and refused answers. Every
-decision with a rule in it is a `gatherer.py` subcommand (`take`, `cap`, `answer`, `fail`), which the
-extension starts with `node:child_process` and its text on standard input.
+caps tool results against one shared token budget, and limits tool calls and refused answers.
+`gatherer.py answer` refuses any answer, `NOT FOUND:` included, until the row has made at least one
+`ls`, `find`, `grep` or `read` call. Every decision with a rule in it is a `gatherer.py`
+subcommand (`take`, `cap`, `answer`, `fail`), which the extension starts with
+`node:child_process` and its text on standard input.
 
 `gatherer.py launch -- <pi command>` is the seat's launch wrapper. It copies the four Pi files as
 committed at HEAD of the repository that holds the running script into the seat's agent folder, then

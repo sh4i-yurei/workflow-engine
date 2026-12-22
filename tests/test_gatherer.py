@@ -799,7 +799,84 @@ def search_out(rig, text, *, cwd, tool="grep", path="sub", extra_env=None):
 
 def answer_call(rig, value, *, cwd, responses=((0, "{}", ""),)):
     stdin = value if isinstance(value, str) else json.dumps(value)
-    return rig(["answer", "row-a"], [list(r) for r in responses], stdin=stdin, cwd=cwd)
+    return rig(
+        ["answer", "row-a", "--looked", "1"],
+        [list(r) for r in responses],
+        stdin=stdin,
+        cwd=cwd,
+    )
+
+
+LOOK_REFUSAL = (
+    "answer refused: nothing has been looked at for this row yet. "
+    "Use ls or find in the folder the question names, read the file that holds "
+    "the answer, then call answer_row.\n"
+)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {
+            "citations": [{"path": "f.txt", "line": 1, "contains": "answer here"}],
+            "answer": "Here it is.",
+        },
+        {"citations": [], "answer": "NOT FOUND: looked in src/"},
+        "not JSON",
+    ],
+    ids=["cited-answer", "not-found", "malformed-input"],
+)
+@pytest.mark.parametrize("count", ["0", "00"])
+def test_look_p1_p2_p3_zero_refuses_before_input_or_rig(rig, tmp_path, value, count):
+    (tmp_path / "f.txt").write_text("answer here\n")
+    stdin = value if isinstance(value, str) else json.dumps(value)
+    result, calls = rig(
+        ["answer", "row-a", "--looked", count], stdin=stdin, cwd=tmp_path
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == LOOK_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["row-a"],
+        *[
+            ["row-a", "--looked", value]
+            for value in ("x", "-1", "+1", "1.0", "1_0", " 1", "", "٣")
+        ],
+        ["--looked", "1", "row-a"],
+        ["row-a", "--lookd", "1"],
+        ["row-a", "--looked", "1", "extra"],
+    ],
+)
+def test_look_p4_invalid_answer_arguments_do_not_close(rig, tmp_path, arguments):
+    result, calls = rig(
+        ["answer", *arguments],
+        [(0, "{}", "")],
+        stdin=json.dumps({"citations": [], "answer": "NOT FOUND: looked in src/"}),
+        cwd=tmp_path,
+    )
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr and result.stderr != LOOK_REFUSAL
+    assert calls == []
+
+
+@pytest.mark.parametrize("count", ["1", "2", "25"])
+def test_look_p5_positive_count_keeps_not_found_answer(rig, tmp_path, count):
+    value = {"citations": [], "answer": "NOT FOUND: looked in src/"}
+    result, calls = rig(
+        ["answer", "row-a", "--looked", count],
+        [(0, "{}", "")],
+        stdin=json.dumps(value),
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == result.stderr == ""
+    assert len(calls) == 1 and calls[0][-1] == "--resolution=NOT FOUND: looked in src/"
 
 
 def refused(rig, value, cwd):
@@ -2420,7 +2497,7 @@ def test_global_p9_tilde_citation_and_copied_grep_line(rig, tmp_path):
         "answer": "It runs.",
     }
     result, calls = rig(
-        ["answer", "row-a"],
+        ["answer", "row-a", "--looked", "1"],
         [(0, "{}", "")],
         stdin=json.dumps(value),
         cwd=work,

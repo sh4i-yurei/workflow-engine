@@ -900,6 +900,18 @@ def main(argv):
                 )
             )
     elif command == "answer":
+        if (
+            len(arguments) != 3
+            or arguments[1] != "--looked"
+            or re.fullmatch(r"[0-9]+", arguments[2]) is None
+        ):
+            raise GathererError("expected answer <row> --looked <ASCII digit count>")
+        if not arguments[2].strip("0"):
+            raise Refused(
+                "answer refused: nothing has been looked at for this row yet. "
+                "Use ls or find in the folder the question names, read the file "
+                "that holds the answer, then call answer_row."
+            )
         resolution = build_answer(sys.stdin.read())
         return close_row(arguments[0], resolution)
     elif command == "fail":
