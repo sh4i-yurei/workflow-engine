@@ -235,7 +235,7 @@ export default function gatherer(pi: ExtensionAPI) {
     }),
     async execute(_id, params, signal, _update, ctx) {
       if (!active || finished) return reply("no active row", { isError: true });
-      const result = await run(ctx.cwd, ["answer", active], JSON.stringify(params), signal);
+      const result = await run(ctx.cwd, ["answer", active, "--looked", String(calls)], JSON.stringify(params), signal);
       if (result.code === 0) {
         finished = true;
         return reply("answer accepted", { terminate: true });
@@ -280,9 +280,11 @@ export default function gatherer(pi: ExtensionAPI) {
     // Any other provider error is the service failing: the row stays in progress.
     if (lastReply?.stopReason === "error") return;
     const plain = lastReply?.content.filter(part => part.type === "text").map(part => part.text).join("").trim() ?? "";
+    let refusal = "";
     if (plain.startsWith("NOT FOUND:")) {
-      const result = await run(ctx.cwd, ["answer", active], JSON.stringify({ citations: [], answer: plain }), ctx.signal);
+      const result = await run(ctx.cwd, ["answer", active, "--looked", String(calls)], JSON.stringify({ citations: [], answer: plain }), ctx.signal);
       if (result.code === 0 || result.code === 3) { finished = true; return; }
+      if (result.code === 1 && result.stderr.trim().startsWith("answer refused:")) refusal = result.stderr.trim();
     }
     if (blockedCalls >= 5) {
       const result = await run(ctx.cwd, ["fail", active, "tool limit"], "", ctx.signal);
@@ -291,7 +293,7 @@ export default function gatherer(pi: ExtensionAPI) {
     }
     if (plainEnds++ === 0) {
       return {
-        entries: [...event.entries, { type: "custom_message" as const, customType: "gatherer-reminder", content: REMINDER, display: false }],
+        entries: [...event.entries, { type: "custom_message" as const, customType: "gatherer-reminder", content: refusal ? `${refusal} ${REMINDER}` : REMINDER, display: false }],
         continue: true,
       };
     }

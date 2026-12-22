@@ -34,6 +34,11 @@ REMINDER = (
     "You have not called answer_row. Call it now, with the lines you found as "
     "citations, or with an empty citations list and an answer starting NOT FOUND:"
 )
+LOOK_REFUSAL = (
+    "answer refused: nothing has been looked at for this row yet. "
+    "Use ls or find in the folder the question names, read the file that holds "
+    "the answer, then call answer_row."
+)
 NEUTRAL_EXAMPLE = (
     "For example, if the question were what port the proxy listens on, a call to "
     "answer_row would set citations to one entry with path proxy/config.yaml, line 3 "
@@ -51,6 +56,14 @@ from pathlib import Path
 if sys.argv[1:2] == ["secret-check"]:
     Path(os.environ["FAKE_RIG_ROOT"], "secret-check-started").write_text("")
     time.sleep(30)
+sys.argv[0] = os.environ["REAL_GATHERER_SCRIPT"]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+NON_REFUSAL_ANSWER_ERROR = """\
+import os, runpy, sys
+if sys.argv[1:2] == ["answer"]:
+    print("Traceback: simulated answer failure", file=sys.stderr)
+    sys.exit(1)
 sys.argv[0] = os.environ["REAL_GATHERER_SCRIPT"]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
@@ -178,6 +191,7 @@ class Harness:
         settings=None,
         extension=True,
         slow_secret_check=False,
+        answer_failure=False,
     ):
         self.root = root
         self.steps = list(steps)
@@ -216,6 +230,10 @@ class Harness:
             root.joinpath("slow-check.py").write_text(SLOW_CHECK)
             env["REAL_GATHERER_SCRIPT"] = env["GATHERER_SCRIPT"]
             env["GATHERER_SCRIPT"] = str(root / "slow-check.py")
+        if answer_failure:
+            root.joinpath("answer-failure.py").write_text(NON_REFUSAL_ANSWER_ERROR)
+            env["REAL_GATHERER_SCRIPT"] = env["GATHERER_SCRIPT"]
+            env["GATHERER_SCRIPT"] = str(root / "answer-failure.py")
         self.process = subprocess.Popen(
             [
                 str(PI),
@@ -431,6 +449,10 @@ def read(path, tokens=4400):
     return {"tool": "read", "args": {"path": path}, "tokens": tokens}
 
 
+def ls(path="."):
+    return {"tool": "ls", "args": {"path": path}}
+
+
 def text_of(message):
     content = message.get("content")
     if isinstance(content, list):
@@ -477,7 +499,7 @@ def run_pi(tmp_path):
 
 
 def test_x1_wake_text_is_replaced_by_the_queue_task(run_pi):
-    h = run_pi([answer()], [row("A", "Where is the route?")])
+    h = run_pi([ls(), answer()], [row("A", "Where is the route?")])
     h.send("any wake text at all")
     h.wait_settled()
     first = h.requests[0]
@@ -503,6 +525,7 @@ def test_x3_wakes_while_busy_do_not_mix_rows(run_pi):
     steps = [
         {**read("a.txt"), "delay": 3},
         answer(),
+        ls(),
         answer(),
     ]
     h = run_pi(steps, [row("A", "Body of question A"), row("B", "Body of question B")])
@@ -554,11 +577,11 @@ def test_x4_reading_budget_is_cumulative_across_turns(run_pi):
 
 
 def test_x5_valid_answer_closes_the_row_with_no_further_request(run_pi):
-    h = run_pi([answer()], [row("A")])
+    h = run_pi([ls(), answer()], [row("A")])
     h.send(wake("A"))
     h.wait_settled()
     time.sleep(1)
-    assert len(h.requests) == 1
+    assert len(h.requests) == 2
     assert len(h.rig("update", "A")) == 1
     assert h.rows()["A"]["resolution"] == "NOT FOUND: searched the named folder"
 
@@ -577,16 +600,106 @@ def test_x5_answer_in_the_same_turn_as_a_read_closes_once(run_pi):
     assert h.rows()["A"]["resolution"] == "NOT FOUND: searched the named folder"
 
 
+def test_look_p6_first_answer_refused_then_look_allows_answer(run_pi):
+    h = run_pi([answer(), ls(), answer()], [row("A")])
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 3
+    assert tool_texts(h.requests[1])[-1] == LOOK_REFUSAL + "\n"
+    assert h.rig("update", "A") and len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"] == "NOT FOUND: searched the named folder"
+
+
+def test_look_p7_four_no_look_answers_fail_the_row(run_pi):
+    h = run_pi([answer()] * 4, [row("A")])
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 4
+    assert len(h.rig("update", "A")) == 1
+    resolution = h.rows()["A"]["resolution"]
+    assert resolution.startswith("NOT ANSWERED: answer refused: answer refused: ")
+    assert "nothing has been looked at for this row yet." in resolution
+
+
+def test_look_p8_plain_not_found_refusal_is_in_exact_reminder(run_pi):
+    h = run_pi([{"content": "NOT FOUND: nothing here"}] * 2, [row("A")])
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 2
+    reminders = [
+        text_of(m) for m in h.requests[1]["messages"] if REMINDER in text_of(m)
+    ]
+    assert reminders == [LOOK_REFUSAL + " " + REMINDER]
+    assert len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"] == "NOT ANSWERED: answer_row not called"
+
+
+def test_look_p8b_plain_not_found_closes_after_look(run_pi):
+    h = run_pi(
+        [
+            {"content": "NOT FOUND: nothing here"},
+            ls(),
+            {"content": "NOT FOUND: nothing here"},
+        ],
+        [row("A")],
+    )
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 3
+    assert len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"] == "NOT FOUND: nothing here"
+
+
+def test_look_p8d_non_refusal_stderr_stays_out_of_reminder(run_pi):
+    h = run_pi(
+        [{"content": "NOT FOUND: nothing here"}, {"content": "Still here"}],
+        [row("A")],
+        answer_failure=True,
+    )
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 2
+    reminders = [
+        text_of(m) for m in h.requests[1]["messages"] if REMINDER in text_of(m)
+    ]
+    assert reminders == [REMINDER]
+    assert "Traceback" not in body(h.requests[1])
+
+
+def test_look_p9_blocked_secret_read_does_not_count(run_pi):
+    h = run_pi([read("~/Documents/alpha/.env"), answer()], [row("A")])
+    alpha = h.root / "Documents/alpha"
+    alpha.mkdir(parents=True)
+    (alpha / ".env").write_text("private\n")
+    h.send(wake("A"))
+    h.until(lambda: len(h.requests) >= 3)
+    assert "that file may hold a secret" in tool_texts(h.requests[1])[-1]
+    assert tool_texts(h.requests[2])[-1] == LOOK_REFUSAL + "\n"
+    assert h.rig("update", "A") == []
+
+
+def test_look_p10_count_resets_for_next_row(run_pi):
+    h = run_pi([ls(), answer(), answer()], [row("A"), row("B")])
+    h.send(wake("A"))
+    h.until(lambda: len(h.requests) >= 3)
+    assert h.rows()["A"]["resolution"] == "NOT FOUND: searched the named folder"
+    assert tool_texts(h.requests[2]) == []
+    h.until(lambda: len(h.requests) >= 4)
+    assert tool_texts(h.requests[3])[-1] == LOOK_REFUSAL + "\n"
+    assert h.rig("update", "B") == []
+
+
 def test_x6_refused_answer_names_the_reference_and_the_run_continues(run_pi):
     good = "a.txt:1\nalpha value\n\nThe file starts with alpha."
     h = run_pi(
-        [answer("a.txt:5\nalpha value\n\nWrong line."), answer(good)], [row("A")]
+        [ls(), answer("a.txt:5\nalpha value\n\nWrong line."), answer(good)],
+        [row("A")],
     )
     (h.root / "a.txt").write_text("alpha value\n")
     h.send(wake("A"))
     h.wait_settled()
-    assert len(h.requests) == 2
-    refusal = tool_texts(h.requests[1])[-1]
+    assert len(h.requests) == 3
+    refusal = tool_texts(h.requests[2])[-1]
     assert "a.txt:5" in refusal
     assert len(h.rig("update", "A")) == 1
     assert (
@@ -596,11 +709,15 @@ def test_x6_refused_answer_names_the_reference_and_the_run_continues(run_pi):
 
 
 def test_x6_four_refused_answers_fail_the_row(run_pi):
-    h = run_pi([answer("a.txt:5\nalpha value\n\nWrong line.")] * 4, [row("A")])
+    h = run_pi(
+        [ls(), answer("a.txt:5\nalpha value\n\nWrong line.")]
+        + [answer("a.txt:5\nalpha value\n\nWrong line.")] * 3,
+        [row("A")],
+    )
     (h.root / "a.txt").write_text("alpha value\n")
     h.send(wake("A"))
     h.wait_settled()
-    assert len(h.requests) == 4
+    assert len(h.requests) == 5
     assert len(h.rig("update", "A")) == 1
     resolution = h.rows()["A"]["resolution"]
     assert resolution.startswith("NOT ANSWERED: answer refused")
@@ -621,11 +738,12 @@ def test_x7_two_plain_endings_get_one_reminder_then_fail(run_pi):
 
 def test_x7_plain_ending_then_answer_closes_with_the_answer(run_pi):
     h = run_pi(
-        [{"content": "I found it"}, answer("NOT FOUND: looked in src/")], [row("A")]
+        [{"content": "I found it"}, ls(), answer("NOT FOUND: looked in src/")],
+        [row("A")],
     )
     h.send(wake("A"))
     h.wait_settled()
-    assert len(h.requests) == 2
+    assert len(h.requests) == 3
     assert len(h.rig("update", "A")) == 1
     assert h.rows()["A"]["resolution"] == "NOT FOUND: looked in src/"
 
@@ -686,7 +804,7 @@ def test_x10_slash_commands_pass_through_untouched(run_pi, command):
 
 def test_x11_settle_time_take_is_single_flight(run_pi):
     h = run_pi(
-        [answer(), answer(), answer()],
+        [ls(), answer(), ls(), answer(), ls(), answer()],
         [row("A"), row("B"), row("C")],
         list_delay=1,
     )
@@ -847,12 +965,12 @@ def structured_answer(
 
 
 def test_tuning_x4_valid_structured_answer_closes_with_no_further_request(run_pi):
-    h = run_pi([structured_answer()], [row("A")])
+    h = run_pi([ls(), structured_answer()], [row("A")])
     (h.root / "a.txt").write_text("first line\n")
     h.send(wake("A"))
     h.wait_settled()
     time.sleep(1)
-    assert len(h.requests) == 1
+    assert len(h.requests) == 2
     assert len(h.rig("update", "A")) == 1
     assert (
         h.rows()["A"]["resolution"]
@@ -862,14 +980,18 @@ def test_tuning_x4_valid_structured_answer_closes_with_no_further_request(run_pi
 
 def test_tuning_x4_wrong_line_is_refused_with_numbered_lines_then_closes(run_pi):
     h = run_pi(
-        [structured_answer(line=2, contains="third line"), structured_answer()],
+        [
+            ls(),
+            structured_answer(line=2, contains="third line"),
+            structured_answer(),
+        ],
         [row("A")],
     )
     (h.root / "a.txt").write_text("first line\nsecond line\n")
     h.send(wake("A"))
     h.wait_settled()
-    assert len(h.requests) == 2
-    refusal = tool_texts(h.requests[1])[-1]
+    assert len(h.requests) == 3
+    refusal = tool_texts(h.requests[2])[-1]
     assert "citation 1" in refusal and "a.txt:2" in refusal
     assert "1: first line" in refusal and "2: second line" in refusal
     assert len(h.rig("update", "A")) == 1
@@ -880,12 +1002,12 @@ def test_tuning_x4_wrong_line_is_refused_with_numbered_lines_then_closes(run_pi)
 
 
 def test_citation_match_p13_a_wrong_line_moves_to_its_one_place_and_closes(run_pi):
-    h = run_pi([structured_answer(line=2, contains="first line")], [row("A")])
+    h = run_pi([ls(), structured_answer(line=2, contains="first line")], [row("A")])
     (h.root / "a.txt").write_text("first line\nsecond line\n")
     h.send(wake("A"))
     h.wait_settled()
     time.sleep(1)
-    assert len(h.requests) == 1
+    assert len(h.requests) == 2
     assert len(h.rig("update", "A")) == 1
     assert (
         h.rows()["A"]["resolution"]
@@ -936,11 +1058,11 @@ def test_answer_call_x3_pi_and_gatherer_refusals_share_one_count(run_pi):
 
 
 def test_answer_call_x4_a_pi_refusal_then_a_good_call_closes_the_row(run_pi):
-    h = run_pi([STRING_CITATIONS, structured_answer()], [row("A")])
+    h = run_pi([STRING_CITATIONS, ls(), structured_answer()], [row("A")])
     (h.root / "a.txt").write_text("first line\n")
     h.send(wake("A"))
     h.wait_settled()
-    assert len(h.requests) == 2
+    assert len(h.requests) == 3
     assert PI_REFUSED in tool_texts(h.requests[1])[-1]
     assert len(h.rig("update", "A")) == 1
     assert h.rows()["A"]["resolution"] == first_line_closed(h)
@@ -960,12 +1082,12 @@ def test_answer_call_x5_pi_coercion_closes_the_row_on_line_1(run_pi, citations):
         "tool": "answer_row",
         "args": {"citations": citations, "answer": "The first line is present."},
     }
-    h = run_pi([call], [row("A")])
+    h = run_pi([ls(), call], [row("A")])
     (h.root / "a.txt").write_text("first line\n")
     h.send(wake("A"))
     h.wait_settled()
     time.sleep(1)
-    assert len(h.requests) == 1
+    assert len(h.requests) == 2
     assert len(h.rig("update", "A")) == 1
     assert h.rows()["A"]["resolution"] == first_line_closed(h)
 
@@ -1027,11 +1149,11 @@ def test_answer_call_x9_an_aborted_answer_call_is_not_counted(run_pi):
 
 
 def test_tuning_x5_plain_not_found_closes_without_reminder(run_pi):
-    h = run_pi([{"content": "NOT FOUND: looked in tools/"}], [row("A")])
+    h = run_pi([ls(), {"content": "NOT FOUND: looked in tools/"}], [row("A")])
     h.send(wake("A"))
     h.wait_settled()
     time.sleep(1)
-    assert len(h.requests) == 1
+    assert len(h.requests) == 2
     assert REMINDER not in body(h.requests[0])
     assert len(h.rig("update", "A")) == 1
     assert h.rows()["A"]["resolution"] == "NOT FOUND: looked in tools/"
@@ -1052,7 +1174,7 @@ def test_tuning_x5_reminder_has_the_new_wording(run_pi):
 
 
 def test_answer_call_x1_prompt_description_and_schema_carry_no_json_call(run_pi):
-    h = run_pi([answer()], [row("A", "Where is the window set?")])
+    h = run_pi([ls(), answer()], [row("A", "Where is the window set?")])
     h.send(wake("A"))
     h.wait_settled()
     request = h.requests[0]

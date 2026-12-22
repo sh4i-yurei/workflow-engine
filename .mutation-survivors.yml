@@ -697,6 +697,31 @@
     empty run: run_matches skips an empty text, and a form's tokens hold a word
     of at least 3 characters, which two spaces cannot hold. So the first end
     that matches, and every place found, are the same; only work is added.
+- mutant: tools.gatherer.x_main__mutmut_127
+  reason: >-
+    The invalid-argument path still exits 1, writes a nonempty message to standard
+    error, and makes no rig call. Requirement 1 does not specify the message text;
+    changing it to None changes only that unspecified wording.
+- mutant: tools.gatherer.x_main__mutmut_128
+  reason: >-
+    Adding XX around the invalid-argument message changes only wording that
+    requirement 1 leaves unspecified. The exit status, nonempty standard error,
+    and absence of a rig call are unchanged.
+- mutant: tools.gatherer.x_main__mutmut_129
+  reason: >-
+    Lowercasing ASCII in the invalid-argument message changes only wording that
+    requirement 1 leaves unspecified. The exit status, nonempty standard error,
+    and absence of a rig call are unchanged.
+- mutant: tools.gatherer.x_main__mutmut_130
+  reason: >-
+    Uppercasing ASCII in the invalid-argument message changes only wording that
+    requirement 1 leaves unspecified. The exit status, nonempty standard error,
+    and absence of a rig call are unchanged.
+- mutant: tools.gatherer.x_main__mutmut_134
+  reason: >-
+    Changing strip("0") to strip("XX0XX") still strips zero. The preceding
+    ASCII-digit check excludes X from every valid count, so both expressions
+    classify every accepted count identically.
 - mutant: tools.idle_stop.x_why_not_stop__mutmut_12
   reason: >-
     The "protected" reason is never printed. The plan only asks whether a reason
