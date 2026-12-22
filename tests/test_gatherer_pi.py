@@ -144,6 +144,20 @@ def completion(step, number):
         "model": "gen",
         "choices": [{"index": 0, "delta": {}, "finish_reason": None}],
     }
+    parts = []
+    if "reasoning" in step:
+        parts.append(
+            {
+                **chunk,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": {"reasoning_content": step["reasoning"]},
+                        "finish_reason": None,
+                    }
+                ],
+            }
+        )
     tools = step.get("tools") or ([step] if "tool" in step else [])
     if tools:
         chunk["choices"][0]["delta"] = {
@@ -163,9 +177,14 @@ def completion(step, number):
             ]
         }
         finish = "tool_calls"
-    else:
+    elif "content" in step or "reasoning" not in step:
         chunk["choices"][0]["delta"] = {"content": step.get("content", "")}
         finish = "stop"
+    else:
+        finish = "stop"
+    if tools or "content" in step or "reasoning" not in step:
+        parts.append(chunk)
+    finish = step.get("finish", finish)
     end = {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}
     tokens = step.get("tokens", 4400)
     usage = {
@@ -177,7 +196,7 @@ def completion(step, number):
             "total_tokens": tokens + 25,
         },
     }
-    return [chunk, end, usage]
+    return [*parts, end, usage]
 
 
 class Harness:
@@ -749,14 +768,45 @@ def test_x7_plain_ending_then_answer_closes_with_the_answer(run_pi):
     assert h.rows()["A"]["resolution"] == "NOT FOUND: looked in src/"
 
 
-def test_x8_thinking_off_read_tools_only_and_no_summarising(run_pi):
+def test_p4_reasoning_is_replayed_before_answer(run_pi):
+    h = run_pi(
+        [{"reasoning": "R1", **ls()}, answer("NOT FOUND: looked in src/")], [row("A")]
+    )
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 2
+    assistants = [m for m in h.requests[1]["messages"] if m.get("role") == "assistant"]
+    assert [m.get("reasoning_content") for m in assistants] == ["R1"]
+    assert len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"] == "NOT FOUND: looked in src/"
+
+
+def test_p5_two_cut_reasoning_replies_get_one_reminder_then_fail(run_pi):
+    h = run_pi(
+        [
+            {"reasoning": "R1", "finish": "length"},
+            {"reasoning": "R2", "finish": "length"},
+        ],
+        [row("A")],
+    )
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 2
+    assert all(REMINDER not in text_of(m) for m in h.requests[0]["messages"])
+    assert sum(REMINDER in text_of(m) for m in h.requests[1]["messages"]) == 1
+    assert len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"] == "NOT ANSWERED: answer_row not called"
+
+
+def test_x8_thinking_on_read_tools_only_and_no_summarising(run_pi):
     h = run_pi([read("a.txt")] * 5 + [answer()], [row("A")])
     (h.root / "a.txt").write_text("alpha\n")
     h.send(wake("A"))
     h.wait_settled()
     assert len(h.requests) == 6
     for request in h.requests:
-        assert request["chat_template_kwargs"]["enable_thinking"] is False
+        assert request["chat_template_kwargs"]["enable_thinking"] is True
+        assert request["chat_template_kwargs"]["preserve_thinking"] is True
         assert sorted(tool["function"]["name"] for tool in request["tools"]) == [
             "answer_row",
             "find",
