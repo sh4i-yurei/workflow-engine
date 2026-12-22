@@ -808,10 +808,30 @@ def answer_call(rig, value, *, cwd, responses=((0, "{}", ""),)):
 
 
 LOOK_REFUSAL = (
-    "answer refused: nothing has been looked at for this row yet. "
-    "Use ls or find in the folder the question names, read the file that holds "
-    "the answer, then call answer_row.\n"
+    "answer refused: nothing has been looked at for this row yet. If the question "
+    "names a file, read it; otherwise grep the folder the question names for one "
+    "distinctive word or name from the question, read around the matches with offset "
+    "and limit, then call answer_row.\n"
 )
+
+INSTRUCTIONS = (
+    "Read only what the question needs. Projects are folders in ~/Documents; ls "
+    "~/Documents lists those available to read. Start from a folder or file named in "
+    "the question, or one project folder; never search ~/Documents as a whole. If the "
+    "question names a file, read it first, with offset and limit when it names lines "
+    "or a section. Otherwise grep the named folder for one distinctive word or name "
+    "from the question, never a phrase or a guessed name, then read around the matches"
+    " with offset and limit. Find matches file names; grep matches file contents. When"
+    " a read is cut before the answer, read on from the offset it gives. Results show "
+    "paths and line numbers: cite them as shown, never count lines. Cite only lines "
+    "that answer the question. Always finish with answer_row. If files do not hold the"
+    " answer, call answer_row with no citations and an answer starting NOT FOUND:.\n"
+)
+
+
+def test_grep_first_p2_the_system_file_is_exactly_the_instructions():
+    path = ROOT / "agents/gatherer/pi/APPEND_SYSTEM.md"
+    assert path.read_bytes() == INSTRUCTIONS.encode()
 
 
 @pytest.mark.parametrize(
