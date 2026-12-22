@@ -225,11 +225,11 @@
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_324
+- mutant: tools.rigs_up.x_main__mutmut_322
   reason: >-
     False and None are both false in the only test of waiting_announced, and it
     is set to True right after the waiting line prints.
-- mutant: tools.rigs_up.x_main__mutmut_374
+- mutant: tools.rigs_up.x_main__mutmut_372
   reason: >-
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
     nanosecond. The run reads the real clock, so no input through the command
@@ -816,21 +816,20 @@
     SQLite reads keywords, function names, table names and column names without
     regard to case, and no quoted string or parameter changes, so the query
     returns the same rows.
-- mutant: tools.idle_stop.xǁHistoryǁlast_stop_reason__mutmut_7
+- mutant: tools.idle_stop.xǁHistoryǁdeciding_stop_reason__mutmut_7
   reason: >-
-    SQLite reads keywords, function names, table names and column names without
-    regard to case, and no quoted string or parameter changes, so the query
-    returns the same rows.
-- mutant: tools.idle_stop.xǁHistoryǁlast_stop_reason__mutmut_10
+    The mutant lowercases SELECT, FROM and WHERE. SQLite reads these keywords
+    without regard to case; the quoted event type and parameter are unchanged,
+    so the same stop payloads are returned.
+- mutant: tools.idle_stop.xǁHistoryǁdeciding_stop_reason__mutmut_10
   reason: >-
-    SQLite reads keywords, function names, table names and column names without
-    regard to case, and no quoted string or parameter changes, so the query
-    returns the same rows.
-- mutant: tools.idle_stop.xǁHistoryǁlast_stop_reason__mutmut_11
+    The mutant lowercases ORDER BY. SQLite reads these keywords without regard
+    to case, so the same stop payloads are returned in the same sequence.
+- mutant: tools.idle_stop.xǁHistoryǁdeciding_stop_reason__mutmut_11
   reason: >-
-    SQLite reads keywords, function names, table names and column names without
-    regard to case, and no quoted string or parameter changes, so the query
-    returns the same rows.
+    The mutant uppercases the unquoted seq column name. SQLite matches column
+    names without regard to case, so the same stop payloads are returned in
+    the same sequence.
 - mutant: tools.idle_stop.xǁHistoryǁswitching__mutmut_7
   reason: >-
     SQLite reads keywords, function names, table names and column names without

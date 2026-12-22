@@ -183,9 +183,11 @@ It follows two rules.
   The stop is recorded with a reason starting `idle-stop:`.
 - **Wake.** A seat that this tool stopped, and that now holds queue rows, is started again
   with `rig launch`, which resumes its own conversation, and is told to check its queue.
-  A seat stopped by anyone else, or for any other reason, is never woken. When a wake fails,
-  the tool raises one row for Operator naming the seat and the failed command, and tries
-  again next pass.
+  A seat stopped by anyone else, or for any other reason, is never woken. A seat this tool
+  stopped is still woken after a reboot. `rigs-up` stops such a seat again when it restores
+  the rigs, so the tool looks past the stops `rigs-up` records there to the stop before
+  them. A seat stopped by hand stays down. When a wake fails, the tool raises one row for
+  Operator naming the seat and the failed command, and tries again next pass.
 
 The rigs `hq` and `kernel` are protected: their seats are never stopped. `--protect-rig`
 and `--protect-seat` set the protected set, and the service passes it explicitly. Waking
