@@ -1,7 +1,7 @@
 {
   "defaultProvider": "llamaswap",
   "defaultModel": "gen",
-  "defaultThinkingLevel": "off",
+  "defaultThinkingLevel": "low",
   "defaultTools": ["read", "grep", "find", "ls"],
   "compaction": {"enabled": false},
   "retry": {

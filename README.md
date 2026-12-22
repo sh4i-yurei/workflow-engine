@@ -251,7 +251,7 @@ it stands, so the model never counts lines. A row it can't answer within
 its limits closes as `NOT ANSWERED: <reason>`, and the caller reads the files itself.
 
 The seat runs Pi 1.9.1 with the files in `agents/gatherer/pi/`: `models.json` and `settings.json`
-point it at the `gen` model with thinking and compaction off, `APPEND_SYSTEM.md` is its
+point it at the `gen` model with thinking on at `low` and compaction off, `APPEND_SYSTEM.md` is its
 instructions, and `extensions/gatherer.ts` keeps it on one row at a time. The extension pulls rows
 from the queue itself and treats every wake as a trigger only, drops earlier rows from each request,
 caps tool results against one shared token budget, and limits tool calls and refused answers.

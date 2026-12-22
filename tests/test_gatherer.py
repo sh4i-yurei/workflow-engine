@@ -348,7 +348,7 @@ def test_p16_config_is_bounded_and_read_only():
     assert model["reasoning"] is True
     assert model["compat"]["thinkingFormat"] == "qwen-chat-template"
     assert settings["defaultTools"] == ["read", "grep", "find", "ls"]
-    assert settings["defaultThinkingLevel"] == "off"
+    assert settings["defaultThinkingLevel"] == "low"
     assert settings["compaction"]["enabled"] is False
     assert settings["retry"]["provider"]["maxRetries"] >= 100000
 
