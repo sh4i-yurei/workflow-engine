@@ -31,15 +31,29 @@ NO_ROOM = (
     "or with no citations and an answer starting NOT FOUND:]"
 )
 REMINDER = (
-    'You have not called answer_row. Call it now, for example {"citations":'
-    '[{"path":"...","line":16,"contains":"..."}],"answer":"..."}, or with no '
-    "citations and an answer starting NOT FOUND:"
+    "You have not called answer_row. Call it now, with the lines you found as "
+    "citations, or with an empty citations list and an answer starting NOT FOUND:"
 )
-WORKED = (
-    '{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":16,'
-    '"last_line":17,"contains":"WINDOW = 16384"}],"answer":"The window is '
-    '16,384 tokens and 2,048 are kept for the reply."}'
+NEUTRAL_EXAMPLE = (
+    "For example, if the question were what port the proxy listens on, a call to "
+    "answer_row would set citations to one entry with path proxy/config.yaml, line 3 "
+    "and contains listen: 8080, and answer to The proxy listens on port 8080."
 )
+DESCRIPTION = (
+    "Close the active row. citations: the lines that support your answer, each with "
+    "path and line as results show them, last_line for a range of up to 12 lines, and "
+    "contains, a few words copied from those lines. The tool quotes the lines itself. "
+    "answer: two or three sentences. With no citations, the answer must start NOT FOUND:."
+)
+SLOW_CHECK = """\
+import os, runpy, sys, time
+from pathlib import Path
+if sys.argv[1:2] == ["secret-check"]:
+    Path(os.environ["FAKE_RIG_ROOT"], "secret-check-started").write_text("")
+    time.sleep(30)
+sys.argv[0] = os.environ["REAL_GATHERER_SCRIPT"]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
 NOTE = re.compile(
     r"\[cut at line (\d+) of this result; read again with offset (\d+) to continue\]\n?$"
 )
@@ -126,7 +140,9 @@ def completion(step, number):
                     "type": "function",
                     "function": {
                         "name": tool["tool"],
-                        "arguments": json.dumps(tool.get("args", {})),
+                        "arguments": tool["raw"]
+                        if "raw" in tool
+                        else json.dumps(tool.get("args", {})),
                     },
                 }
                 for index, tool in enumerate(tools)
@@ -161,6 +177,7 @@ class Harness:
         default_step=None,
         settings=None,
         extension=True,
+        slow_secret_check=False,
     ):
         self.root = root
         self.steps = list(steps)
@@ -195,6 +212,10 @@ class Harness:
             PI_SKIP_VERSION_CHECK="1",
             GATHERER_SCRIPT=str(ROOT / "tools/gatherer.py"),
         )
+        if slow_secret_check:
+            root.joinpath("slow-check.py").write_text(SLOW_CHECK)
+            env["REAL_GATHERER_SCRIPT"] = env["GATHERER_SCRIPT"]
+            env["GATHERER_SCRIPT"] = str(root / "slow-check.py")
         self.process = subprocess.Popen(
             [
                 str(PI),
@@ -293,6 +314,12 @@ class Harness:
         self.process.stdin.flush()
         return message["id"]
 
+    def abort(self):
+        message = {"id": f"abort-{time.monotonic_ns()}", "type": "abort"}
+        self.process.stdin.write(json.dumps(message) + "\n")
+        self.process.stdin.flush()
+        return message["id"]
+
     def until(self, condition, seconds=60, step=0.05):
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
@@ -375,7 +402,7 @@ def task_prompt(row_id, body):
     return (
         f"Row {row_id}. Question from caller@rig-x:\n{body}\n"
         "Answer with the answer_row tool. Results show line numbers and paths: cite them as shown, never\n"
-        'count lines. For example:\n{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":16,"last_line":17,"contains":"WINDOW = 16384"}],"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}\n'
+        f"count lines. {NEUTRAL_EXAMPLE}\n"
         "If the files do not hold the answer, call answer_row with no citations and an answer that starts\n"
         "NOT FOUND: and says where you looked."
     )
@@ -852,20 +879,136 @@ def test_tuning_x4_wrong_line_is_refused_with_numbered_lines_then_closes(run_pi)
     )
 
 
-def test_tuning_x4_string_citations_reach_answer_and_four_fail_the_row(run_pi):
-    bad = {
-        "tool": "answer_row",
-        "args": {"citations": "a.txt:1 first line", "answer": "It is there."},
-    }
-    h = run_pi([bad] * 4, [row("A")])
+STRING_CITATIONS = {
+    "tool": "answer_row",
+    "args": {"citations": "a.txt:1 first line", "answer": "It is there."},
+}
+UNPARSEABLE = {"tool": "answer_row", "raw": '{"answer": "' + "x" * 3000}
+PI_REFUSED = 'Validation failed for tool "answer_row":'
+
+
+def first_line_closed(h):
+    return f"{h.root / 'a.txt'}:1\nfirst line\n\nThe first line is present."
+
+
+def test_answer_call_x2_string_citations_fail_pi_check_and_four_fail_the_row(run_pi):
+    h = run_pi([STRING_CITATIONS] * 4, [row("A")])
     (h.root / "a.txt").write_text("first line\n")
     h.send(wake("A"))
     h.wait_settled()
-    assert len(h.requests) == 4
+    time.sleep(1)
+    assert len(h.requests) <= 4
     for request in h.requests[1:]:
-        assert WORKED in tool_texts(request)[-1]
+        assert tool_texts(request)[-1].startswith(PI_REFUSED)
+    assert len(h.rig("update", "A")) == 1
+    resolution = h.rows()["A"]["resolution"]
+    assert resolution.startswith(f"NOT ANSWERED: answer refused: {PI_REFUSED}")
+    assert "Received arguments" not in resolution
+
+
+def test_answer_call_x3_pi_and_gatherer_refusals_share_one_count(run_pi):
+    off_line = structured_answer(contains="nowhere in this file")
+    h = run_pi([STRING_CITATIONS, STRING_CITATIONS, off_line, off_line], [row("A")])
+    (h.root / "a.txt").write_text("first line\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    time.sleep(1)
+    assert len(h.requests) == 4
+    assert tool_texts(h.requests[1])[-1].startswith(PI_REFUSED)
+    assert tool_texts(h.requests[3])[-1].startswith("answer refused: ")
     assert len(h.rig("update", "A")) == 1
     assert h.rows()["A"]["resolution"].startswith("NOT ANSWERED: answer refused: ")
+
+
+def test_answer_call_x4_a_pi_refusal_then_a_good_call_closes_the_row(run_pi):
+    h = run_pi([STRING_CITATIONS, structured_answer()], [row("A")])
+    (h.root / "a.txt").write_text("first line\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    assert len(h.requests) == 2
+    assert PI_REFUSED in tool_texts(h.requests[1])[-1]
+    assert len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"] == first_line_closed(h)
+
+
+@pytest.mark.parametrize(
+    "citations",
+    [
+        [{"path": "a.txt", "line": 1.5, "contains": "first line"}],
+        [{"path": "a.txt", "line": "1", "contains": "first line"}],
+        {"path": "a.txt", "line": 1, "contains": "first line"},
+    ],
+    ids=["fractional-line", "string-line", "lone-object"],
+)
+def test_answer_call_x5_pi_coercion_closes_the_row_on_line_1(run_pi, citations):
+    call = {
+        "tool": "answer_row",
+        "args": {"citations": citations, "answer": "The first line is present."},
+    }
+    h = run_pi([call], [row("A")])
+    (h.root / "a.txt").write_text("first line\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    time.sleep(1)
+    assert len(h.requests) == 1
+    assert len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"] == first_line_closed(h)
+
+
+def test_answer_call_x7_unparseable_arguments_count_and_four_fail_the_row(run_pi):
+    h = run_pi([UNPARSEABLE] * 4, [row("A")])
+    h.send(wake("A"))
+    h.wait_settled()
+    time.sleep(1)
+    assert len(h.requests) <= 4
+    assert len(h.rig("update", "A")) == 1
+    resolution = h.rows()["A"]["resolution"]
+    assert resolution.startswith(
+        'NOT ANSWERED: answer refused: Invalid arguments for tool "answer_row":'
+    )
+    assert len(resolution.encode()) < 2000
+
+
+def test_answer_call_x8_five_failures_in_one_reply_fail_the_row_once(run_pi):
+    h = run_pi([{"tools": [STRING_CITATIONS] * 5}], [row("A")])
+    (h.root / "a.txt").write_text("first line\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    time.sleep(1)
+    assert len(h.requests) == 1
+    assert len(h.rig("update", "A")) == 1
+    assert h.rows()["A"]["resolution"].startswith("NOT ANSWERED: answer refused: ")
+
+
+def test_answer_call_x9_an_aborted_answer_call_is_not_counted(run_pi):
+    h = run_pi(
+        [STRING_CITATIONS] * 3 + [{"tools": [read("a.txt"), STRING_CITATIONS]}],
+        [row("A")],
+        default_step=structured_answer(),
+        slow_secret_check=True,
+    )
+    (h.root / "a.txt").write_text("first line\n")
+    h.send(wake("A"))
+    h.until(lambda: (h.root / "secret-check-started").exists())
+    assert h.response(h.abort())["success"] is True
+    h.wait_settled()
+    time.sleep(1)
+    ends = [
+        e
+        for e in h.events
+        if e.get("type") == "tool_execution_end" and e.get("toolName") == "answer_row"
+    ]
+    assert len(ends) == 4
+    # Three counted refusals came first, so a counted abort would have been the fourth.
+    assert all(text_of(e["result"]).startswith(PI_REFUSED) for e in ends[:3])
+    assert text_of(ends[3]["result"]) == "Operation aborted"
+    assert ends[3]["isError"] is True and "durationMs" not in ends[3]
+    refusals = [
+        c
+        for c in h.rig("update", "A")
+        if any(x.startswith("--resolution=NOT ANSWERED: answer refused") for x in c)
+    ]
+    assert refusals == []
 
 
 def test_tuning_x5_plain_not_found_closes_without_reminder(run_pi):
@@ -888,24 +1031,34 @@ def test_tuning_x5_reminder_has_the_new_wording(run_pi):
         text_of(m) for m in h.requests[1]["messages"] if REMINDER in text_of(m)
     ]
     assert reminders == [REMINDER]
+    assert all('{"citations"' not in text_of(m) for m in h.requests[1]["messages"])
     assert "start with NOT FOUND" not in body(h.requests[1])
     assert h.rows()["A"]["resolution"] == "NOT ANSWERED: answer_row not called"
 
 
-def test_tuning_x6_prompt_description_and_schema_show_the_worked_call(run_pi):
+def test_answer_call_x1_prompt_description_and_schema_carry_no_json_call(run_pi):
     h = run_pi([answer()], [row("A", "Where is the window set?")])
     h.send(wake("A"))
     h.wait_settled()
     request = h.requests[0]
     assert user_texts(request)[-1] == task_prompt("A", "Where is the window set?")
-    assert WORKED in user_texts(request)[-1]
     tool = next(t for t in request["tools"] if t["function"]["name"] == "answer_row")
-    assert WORKED in tool["function"]["description"]
-    properties = tool["function"]["parameters"]["properties"]
-    assert sorted(properties) == ["answer", "citations"]
-    shape = properties["citations"]["description"]
-    for field in ("path", "line", "last_line", "contains"):
-        assert re.search(rf"\b{field}\b", shape), shape
+    assert tool["function"]["description"] == DESCRIPTION
+    parameters = tool["function"]["parameters"]
+    assert sorted(parameters["required"]) == ["answer", "citations"]
+    citations = parameters["properties"]["citations"]
+    assert citations["type"] == "array"
+    assert sorted(citations["items"]["required"]) == ["contains", "line", "path"]
+    assert citations["items"]["properties"]["line"]["type"] == "integer"
+    assert citations["items"]["properties"]["last_line"]["type"] == "integer"
+    texts = [
+        text_of(m)
+        for m in request["messages"]
+        if m.get("role") in ("system", "developer", "user")
+    ]
+    texts += [t["function"]["description"] for t in request["tools"]]
+    assert any(m.get("role") in ("system", "developer") for m in request["messages"])
+    assert all('{"citations"' not in text for text in texts)
     assert "start with NOT FOUND" not in body(request)
 
 
@@ -913,7 +1066,10 @@ def test_global_x1_secret_named_file_created_after_start_is_blocked(run_pi):
     h = run_pi(
         [
             read("~/Documents/alpha/.env"),
-            {"tool": "grep", "args": {"pattern": "private", "path": "~/Documents/alpha/.env"}},
+            {
+                "tool": "grep",
+                "args": {"pattern": "private", "path": "~/Documents/alpha/.env"},
+            },
             read("~/Documents/alpha/a.py"),
             answer(),
         ],
@@ -925,8 +1081,12 @@ def test_global_x1_secret_named_file_created_after_start_is_blocked(run_pi):
     (alpha / ".env").write_text("private\n")
     h.send(wake("A"))
     h.wait_settled()
-    assert "that file may hold a secret and is not read" in tool_texts(h.requests[1])[-1]
-    assert "that file may hold a secret and is not read" in tool_texts(h.requests[2])[-1]
+    assert (
+        "that file may hold a secret and is not read" in tool_texts(h.requests[1])[-1]
+    )
+    assert (
+        "that file may hold a secret and is not read" in tool_texts(h.requests[2])[-1]
+    )
     assert "def run(x):" in tool_texts(h.requests[3])[-1]
 
 

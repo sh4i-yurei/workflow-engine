@@ -732,9 +732,9 @@ def test_unknown_command_exits_nonzero(args, message):
 # answer_row takes structured citations that the code quotes from the file.
 FIVE = "l1\nl2\nl3\nl4\nl5\n"
 ANSWER_EXAMPLE = (
-    '{"citations":[{"path":"workflow-engine/tools/gatherer.py",'
-    '"line":16,"last_line":17,"contains":"WINDOW = 16384"}],'
-    '"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}'
+    "For example, if the question were what port the proxy listens on, a call to "
+    "answer_row would set citations to one entry with path proxy/config.yaml, line 3 "
+    "and contains listen: 8080, and answer to The proxy listens on port 8080."
 )
 CLOSE = [
     "queue",
@@ -1349,7 +1349,7 @@ def test_tuning_p9_the_wrong_shape_is_refused_with_the_example(
     rig, twenty, value, rule
 ):
     assert refused(rig, value, twenty) == (
-        f"answer refused: {rule}. Call answer_row like this: {ANSWER_EXAMPLE}\n"
+        f"answer refused: {rule}. Call answer_row again. {ANSWER_EXAMPLE}\n"
     )
 
 
@@ -1478,12 +1478,42 @@ def test_tuning_p12_instructions_and_example_are_current():
     assert len(text.encode()) < 1200
     assert "ls ~/Documents" in text
     assert "If the question names a file, read it first" in text
-    assert "answer_row" in text and ANSWER_EXAMPLE in text
+    assert "answer_row" in text
+    # The one example is in the row prompt, not in the system file.
+    assert ANSWER_EXAMPLE not in text and "proxy/config.yaml" not in text
     assert "start with NOT FOUND:" not in text
     assert "start with NOT FOUND:" not in NO_ROOM
-    # The worked call must be true of this repository's own file.
-    lines = SCRIPT.read_text().split("\n")
-    assert lines[15:17] == ["WINDOW = 16384", "REPLY = 2048"]
+
+
+# Slice 04: the model is shown no JSON call anywhere; the one example is prose.
+def neutral_example():
+    """NEUTRAL_EXAMPLE as gatherer.ts defines it, read from the file."""
+    source = (ROOT / "agents/gatherer/pi/extensions/gatherer.ts").read_text()
+    found = re.search(r'^const NEUTRAL_EXAMPLE = "([^"\\]*)";$', source, re.M)
+    assert found, "gatherer.ts has no NEUTRAL_EXAMPLE string constant"
+    return found.group(1)
+
+
+def test_answer_call_p1_a_refusal_shows_the_prose_example(rig, twenty):
+    value = {"citations": [{"path": "f.txt", "line": 1}], "answer": "ok"}
+    stderr = refused(rig, value, twenty)
+    assert stderr == (
+        "answer refused: citation 1 contains must be a string. Call answer_row again. "
+        + ANSWER_EXAMPLE
+        + "\n"
+    )
+    assert "{" not in stderr
+    module = importlib.import_module("tools.gatherer")
+    assert module.ANSWER_EXAMPLE == neutral_example() == ANSWER_EXAMPLE
+    assert not neutral_example().endswith("\n")
+
+
+def test_answer_call_p2_the_system_file_shows_no_json_call():
+    text = (ROOT / "agents/gatherer/pi/APPEND_SYSTEM.md").read_text()
+    assert "answer_row" in text
+    assert '{"citations"' not in text
+    assert "Example:" not in text
+    assert len(text.encode()) < 1200
 
 
 # Behaviour that CI's mutation run showed no test held (run 50006998584).
