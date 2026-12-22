@@ -908,9 +908,10 @@ def main(argv):
             raise GathererError("expected answer <row> --looked <ASCII digit count>")
         if not arguments[2].strip("0"):
             raise Refused(
-                "answer refused: nothing has been looked at for this row yet. "
-                "Use ls or find in the folder the question names, read the file "
-                "that holds the answer, then call answer_row."
+                "answer refused: nothing has been looked at for this row yet. If the "
+                "question names a file, read it; otherwise grep the folder the "
+                "question names for one distinctive word or name from the question, "
+                "read around the matches with offset and limit, then call answer_row."
             )
         resolution = build_answer(sys.stdin.read())
         return close_row(arguments[0], resolution)

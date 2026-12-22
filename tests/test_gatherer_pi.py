@@ -35,9 +35,10 @@ REMINDER = (
     "citations, or with an empty citations list and an answer starting NOT FOUND:"
 )
 LOOK_REFUSAL = (
-    "answer refused: nothing has been looked at for this row yet. "
-    "Use ls or find in the folder the question names, read the file that holds "
-    "the answer, then call answer_row."
+    "answer refused: nothing has been looked at for this row yet. If the question "
+    "names a file, read it; otherwise grep the folder the question names for one "
+    "distinctive word or name from the question, read around the matches with offset "
+    "and limit, then call answer_row."
 )
 NEUTRAL_EXAMPLE = (
     "For example, if the question were what port the proxy listens on, a call to "
