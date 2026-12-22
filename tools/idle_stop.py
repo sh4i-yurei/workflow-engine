@@ -26,6 +26,7 @@ from pathlib import Path
 AGENT_RUNTIMES = frozenset({"claude-code", "codex", "pi"})
 DEFAULT_PROTECTED_RIGS = ("hq", "kernel")
 REASON_PREFIX = "idle-stop:"
+RESTORE_STOP_REASON = "rigs-up: stopped on purpose before the restart"
 OPERATOR_SEAT = "main-lead@hq"
 OPEN_ROW_STATES = frozenset({"pending", "in-progress", "blocked"})
 SETTLED_SWITCH_PHASES = ("finished", "abandoned")

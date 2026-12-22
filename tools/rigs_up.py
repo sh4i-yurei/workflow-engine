@@ -17,6 +17,7 @@ DAEMON = ["rig", "daemon", "start", "--wait-for-kernel"]
 START = ["rig", "start", "--last"]
 KERNEL = ["rig", "up", "kernel", "--existing"]
 FRESH_ABOVE = 100000
+RESTORE_STOP_REASON = "rigs-up: stopped on purpose before the restart"
 
 
 def positive_seconds(value):
