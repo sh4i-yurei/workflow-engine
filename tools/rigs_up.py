@@ -267,7 +267,7 @@ def main(argv=None):
                             "stop",
                             name,
                             "--reason",
-                            "rigs-up: stopped on purpose before the restart",
+                            RESTORE_STOP_REASON,
                         ],
                         stdin=subprocess.DEVNULL,
                         capture_output=True,
