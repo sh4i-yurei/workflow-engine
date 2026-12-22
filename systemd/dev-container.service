@@ -7,6 +7,7 @@ TimeoutStartSec=20min
 ExecStartPre=/usr/bin/distrobox enter dev -- true
 ExecStart=/usr/bin/podman wait dev
 ExecStop=/usr/bin/podman stop dev
+SuccessExitStatus=1
 
 [Install]
 WantedBy=default.target

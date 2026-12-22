@@ -31,6 +31,7 @@ def test_dev_container_unit_runs_while_the_container_runs():
         "execstartpre": "/usr/bin/distrobox enter dev -- true",
         "execstart": "/usr/bin/podman wait dev",
         "execstop": "/usr/bin/podman stop dev",
+        "successexitstatus": "1",
     }
     assert config["Install"]["WantedBy"] == "default.target"
 

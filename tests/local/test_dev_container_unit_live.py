@@ -63,7 +63,16 @@ def container_state():
 
 def unit_state():
     result = systemctl(
-        "show", UNIT, "-p", "ActiveState", "-p", "SubState", "-p", "MainPID"
+        "show",
+        UNIT,
+        "-p",
+        "ActiveState",
+        "-p",
+        "SubState",
+        "-p",
+        "MainPID",
+        "-p",
+        "Result",
     )
     assert result.returncode == 0, result.stderr
     return dict(
@@ -153,8 +162,11 @@ def test_l1_start_runs_the_container_and_waits_on_it(live):
 
 def test_l2_a_container_stopped_outside_systemd_leaves_the_unit_inactive(live):
     assert host("podman", "stop", CONTAINER).returncode == 0
+    # After the main process exits, the unit runs ExecStop= and shows deactivating.
     until(
-        lambda: unit_state()["ActiveState"] != "active", 15, "the unit leaving active"
+        lambda: unit_state()["ActiveState"] not in ("active", "deactivating"),
+        15,
+        "the unit settling after active",
     )
     state = unit_state()
     assert state["ActiveState"] == "inactive", state
@@ -191,7 +203,15 @@ def test_l3_a_dependent_unit_starts_the_container_through_the_unit(live):
 def test_l4_stopping_the_unit_stops_the_container(live):
     assert systemctl("stop", UNIT).returncode == 0
     assert container_state() == "exited"
-    assert unit_state()["ActiveState"] == "inactive"
+    state = unit_state()
+    assert (state["ActiveState"], state["Result"]) == ("inactive", "success"), state
+    assert systemctl("start", UNIT).returncode == 0
+    assert container_state() == "running"
+    # L5 starts from a stopped unit and a stopped container.
+    assert systemctl("stop", UNIT).returncode == 0
+    assert container_state() == "exited"
+    state = unit_state()
+    assert (state["ActiveState"], state["Result"]) == ("inactive", "success"), state
 
 
 def test_l5_the_unit_starts_over_an_already_running_container(live):
