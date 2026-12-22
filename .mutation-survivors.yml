@@ -690,6 +690,13 @@
   reason: >-
     The only caller, main, always passes dry_run explicitly, so the parameter's
     default never takes effect and no command line can reach it.
+- mutant: tools.gatherer.x_places__mutmut_5
+  reason: >-
+    Starting each run's end at 0 instead of one past its start only adds ends
+    at or before the start. Those runs hold no lines, and no form matches an
+    empty run: run_matches skips an empty text, and a form's tokens hold a word
+    of at least 3 characters, which two spaces cannot hold. So the first end
+    that matches, and every place found, are the same; only work is added.
 - mutant: tools.idle_stop.x_why_not_stop__mutmut_12
   reason: >-
     The "protected" reason is never printed. The plan only asks whether a reason

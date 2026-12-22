@@ -862,7 +862,7 @@ def test_tuning_x4_valid_structured_answer_closes_with_no_further_request(run_pi
 
 def test_tuning_x4_wrong_line_is_refused_with_numbered_lines_then_closes(run_pi):
     h = run_pi(
-        [structured_answer(line=2, contains="first line"), structured_answer()],
+        [structured_answer(line=2, contains="third line"), structured_answer()],
         [row("A")],
     )
     (h.root / "a.txt").write_text("first line\nsecond line\n")
@@ -876,6 +876,21 @@ def test_tuning_x4_wrong_line_is_refused_with_numbered_lines_then_closes(run_pi)
     assert (
         h.rows()["A"]["resolution"]
         == f"{h.root / 'a.txt'}:1\nfirst line\n\nThe first line is present."
+    )
+
+
+def test_citation_match_p13_a_wrong_line_moves_to_its_one_place_and_closes(run_pi):
+    h = run_pi([structured_answer(line=2, contains="first line")], [row("A")])
+    (h.root / "a.txt").write_text("first line\nsecond line\n")
+    h.send(wake("A"))
+    h.wait_settled()
+    time.sleep(1)
+    assert len(h.requests) == 1
+    assert len(h.rig("update", "A")) == 1
+    assert (
+        h.rows()["A"]["resolution"]
+        == f"{h.root / 'a.txt'}:1 (cited as line 2)\nfirst line\n\n"
+        "The first line is present."
     )
 
 

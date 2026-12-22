@@ -30,6 +30,16 @@ ANSWER_EXAMPLE = (
     "and contains listen: 8080, and answer to The proxy listens on port 8080."
 )
 GREP_SPLIT = re.compile(r":(\d+): |-(\d+)- ")
+# A citation's words and operators: a run of word characters, or a run of the
+# characters that are none of whitespace, a word character, a quote mark, a
+# comma, a colon, a semicolon or a bracket. So "x": "off", matches x: off, while
+# operators such as != and . stay part of what must match.
+TOKEN = re.compile(r"\w+|[^\s\w\"'`,:;()\[\]{}]+")
+WORD = re.compile(r"\w+")
+# The most lines one citation covers, cited or found elsewhere in its file.
+RANGE_LIMIT = 12
+# The most places a refusal names when contains is in several.
+PLACES_SHOWN = 5
 PI_FILES = (
     "settings.json",
     "models.json",
@@ -541,6 +551,53 @@ def contains_forms(value, path):
     return {normalize_words(form) for form in forms}
 
 
+def match_form(form):
+    """One form of ``contains`` as it is looked for: its text, and its tokens
+    between spaces when it may also match by tokens.
+
+    Only a form whose words hold at least 6 word characters, one word of them
+    at least 3 long, matches by tokens, so a few short words can't match
+    nearly anywhere. Tokens never hold a space, so a space marks where each one
+    starts and ends."""
+    words = WORD.findall(form)
+    if sum(map(len, words)) >= 6 and any(len(word) >= 3 for word in words):
+        return form, " " + " ".join(TOKEN.findall(form)) + " "
+    return form, None
+
+
+def run_matches(forms, lines, tokens, start, end):
+    """Whether some form matches the file's lines from index start to end:
+    as a substring of their text, or by their tokens in order, one after
+    another, across the line breaks."""
+    quote = normalize_words(" ".join(lines[start:end]))
+    run = " " + " ".join(token for line in tokens[start:end] for token in line) + " "
+    return any(
+        (text and text in quote) or (wanted and wanted in run) for text, wanted in forms
+    )
+
+
+def places(forms, lines, tokens):
+    """The places a form matches in the whole file, in file order: runs of at
+    most RANGE_LIMIT lines, each as (first, last) counted from 1, that hold no
+    shorter run a form matches.
+
+    A run that matches still matches when it grows. So from each start only
+    the first end that matches can make a place, and it makes one when the run
+    without its first line doesn't match."""
+    found = []
+    for start in range(len(lines)):
+        for end in range(start + 1, min(start + RANGE_LIMIT, len(lines)) + 1):
+            if run_matches(forms, lines, tokens, start, end):
+                if not run_matches(forms, lines, tokens, start + 1, end):
+                    found.append((start + 1, end))
+                break
+    return found
+
+
+def span_text(first, last):
+    return f"{first}" if last == first else f"{first}-{last}"
+
+
 def citation_error(index, reference, rule, lines=None, first=None, last=None):
     """The refusal for one citation; with its file's lines, it shows them
     around the cited range."""
@@ -592,20 +649,28 @@ def build_answer(raw):
     """Build the resolution from the cited files' own lines."""
     citations, answer = parse_answer(raw)
     blocks = []
+    # Each cited file is read and split into tokens once per call, since the
+    # search tries every run of up to RANGE_LIMIT lines in it.
+    files = {}
     for index, (name, first, last, contains) in enumerate(citations, 1):
-        span = f"{first}" if last == first else f"{first}-{last}"
+        span = span_text(first, last)
         reference = f"{name}:{span}"
         if first < 1:
             raise citation_error(index, reference, "line must be at least 1")
         if last < first:
             raise citation_error(index, reference, "last_line is below line")
-        if last - first + 1 > 12:
-            raise citation_error(index, reference, "a range is at most 12 lines")
+        if last - first + 1 > RANGE_LIMIT:
+            raise citation_error(
+                index, reference, f"a range is at most {RANGE_LIMIT} lines"
+            )
         path = resolve_path(name)
-        try:
-            lines = file_lines(path)
-        except Refused as error:
-            raise citation_error(index, reference, str(error)) from None
+        if path not in files:
+            try:
+                lines = file_lines(path)
+            except Refused as error:
+                raise citation_error(index, reference, str(error)) from None
+            files[path] = lines, [TOKEN.findall(line) for line in lines]
+        lines, tokens = files[path]
         if last > len(lines):
             raise citation_error(
                 index,
@@ -624,13 +689,35 @@ def build_answer(raw):
                 first,
                 last,
             )
-        cited = lines[first - 1 : last]
-        quote = normalize_words(" ".join(cited))
-        if not any(form and form in quote for form in contains_forms(contains, path)):
+        forms = [match_form(form) for form in contains_forms(contains, path)]
+        if run_matches(forms, lines, tokens, first - 1, last):
+            blocks.append(f"{path}:{span}\n" + "\n".join(lines[first - 1 : last]))
+            continue
+        # Not in the cited lines: the citation moves only to the one place in
+        # the file that holds it, so it never lands on a line it may not mean.
+        found = places(forms, lines, tokens)
+        if not found:
             raise citation_error(
                 index, reference, "contains is not in these lines", lines, first, last
             )
-        blocks.append(f"{path}:{span}\n" + "\n".join(cited))
+        if len(found) > 1:
+            named = ", ".join(span_text(*place) for place in found[:PLACES_SHOWN])
+            if len(found) > PLACES_SHOWN:
+                named += f", and {len(found) - PLACES_SHOWN} more"
+            raise citation_error(
+                index,
+                reference,
+                f"contains is not in these lines; it is in more than one place: {named}",
+                lines,
+                first,
+                last,
+            )
+        [(start, end)] = found
+        cited_as = ("line " if last == first else "lines ") + span
+        blocks.append(
+            f"{path}:{span_text(start, end)} (cited as {cited_as})\n"
+            + "\n".join(lines[start - 1 : end])
+        )
     parts = [answer, *blocks] if answer.startswith("NOT FOUND:") else [*blocks, answer]
     resolution = "\n\n".join(parts)
     size = len(resolution.encode())

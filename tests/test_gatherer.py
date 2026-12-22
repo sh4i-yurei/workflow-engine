@@ -1516,6 +1516,272 @@ def test_answer_call_p2_the_system_file_shows_no_json_call():
     assert len(text.encode()) < 1200
 
 
+# Slice 06: a citation is found by its words and operators, and is moved to the
+# one place in the file that holds them when its line number is wrong.
+SETTINGS_LINES = (
+    "{",
+    '  "defaultProvider": "llamaswap",',
+    '  "defaultModel": "gen",',
+    '  "defaultThinkingLevel": "off",',
+    '  "defaultTools": ["read", "grep", "find", "ls"],',
+    '  "compaction": {"enabled": false},',
+    '  "retry": {',
+    '    "provider": {',
+    '      "maxRetries": 100000,',
+    '      "maxRetryDelayMs": 0',
+    "    }",
+    "  }",
+    "}",
+)
+
+# Slice 04 L1 row 2: the code the model cited at line 146, and its contains.
+ROW_TWO_LINES = {
+    11: "if (calls >= 25) {",
+    12: "  blockedCalls++;",
+    13: "  if (blockedCalls >= 5) {",
+    14: '    const result = await run(ctx.cwd, ["fail", active, "tool limit"], "", ctx.signal);',
+    15: "    if (result.code === 0) finished = true;",
+    16: "  }",
+    17: "    ctx.abort();",
+}
+ROW_TWO_CONTAINS = (
+    "if (calls >= 25) { blockedCalls++; if (blockedCalls >= 5) { const result = "
+    'await run(ctx.cwd, ["fail", active, "tool limit"], "", ctx.signal); '
+    "if (result.code === 0) finished = true; } }"
+)
+
+
+def filler(placed, count=20):
+    """A file's lines: ``filler`` on every line not named in ``placed``."""
+    return [placed.get(number, "filler") for number in range(1, count + 1)]
+
+
+def write_lines(directory, lines, name="f.txt"):
+    path = directory / name
+    path.write_text("".join(f"{line}\n" for line in lines))
+    return path
+
+
+def shown(lines, first, last):
+    """The lines a refusal shows, from first to last, as citation_error prints them."""
+    return "".join(f"\n{n}: {lines[n - 1]}" for n in range(first, last + 1))
+
+
+def test_citation_match_p1_quotes_and_colons_are_not_compared(rig, tmp_path):
+    path = write_lines(tmp_path, SETTINGS_LINES, "settings.json")
+    value = cite(
+        "defaultThinkingLevel: off", path="settings.json", line=4, last_line=None
+    )
+    assert accepted(rig, value, tmp_path) == (
+        f'{path}:4\n  "defaultThinkingLevel": "off",\n\nIt runs.'
+    )
+
+
+@pytest.mark.parametrize(
+    "line,last_line,cited_as",
+    [(1, None, "line 1"), (1, 3, "lines 1-3")],
+)
+def test_citation_match_p2_p3_a_wrong_line_is_moved_to_the_one_place(
+    rig, tmp_path, line, last_line, cited_as
+):
+    lines = filler(ROW_TWO_LINES)
+    path = write_lines(tmp_path, lines)
+    value = cite(ROW_TWO_CONTAINS, path="f.txt", line=line, last_line=last_line)
+    # Lines 11 to 15 hold every token; the brace-only line 16 adds none.
+    assert accepted(rig, value, tmp_path) == (
+        f"{path}:11-15 (cited as {cited_as})\n"
+        + "\n".join(lines[10:15])
+        + "\n\nIt runs."
+    )
+
+
+def test_citation_match_p4_one_place_is_accepted_there(rig, tmp_path):
+    path = write_lines(tmp_path, filler({7: "alpha value 7"}))
+    value = cite("alpha value 7", path="f.txt", line=1, last_line=None)
+    assert accepted(rig, value, tmp_path) == (
+        f"{path}:7 (cited as line 1)\nalpha value 7\n\nIt runs."
+    )
+
+
+@pytest.mark.parametrize(
+    "places,line,spans,first,last",
+    [
+        ((3, 15), 9, "3, 15", 6, 12),
+        ((1, 3, 5, 7, 9), 20, "1, 3, 5, 7, 9", 17, 20),
+        ((1, 3, 5, 7, 9, 11, 13), 20, "1, 3, 5, 7, 9, and 2 more", 17, 20),
+    ],
+)
+def test_citation_match_p4_several_places_are_named_and_refused(
+    rig, tmp_path, places, line, spans, first, last
+):
+    lines = filler(dict.fromkeys(places, "alpha value 7"))
+    write_lines(tmp_path, lines)
+    value = cite("alpha value 7", path="f.txt", line=line, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        f"answer refused: citation 1 f.txt:{line}: contains is not in these lines; "
+        f"it is in more than one place: {spans}" + shown(lines, first, last) + "\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "contains,text",
+    [
+        ('ab: "cd"', '  "ab": "cd",'),
+        ("abc: de", "abc, de = 1"),
+        ("ab cd ef", "ab, cd, ef = 1"),
+        ("123: abc d", "abc, d = 1"),
+    ],
+)
+def test_citation_match_p5_a_form_below_the_floor_is_not_matched_by_tokens(
+    rig, tmp_path, contains, text
+):
+    write_lines(tmp_path, [text])
+    value = cite(contains, path="f.txt", line=1, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        f"answer refused: citation 1 f.txt:1: contains is not in these lines\n1: {text}\n"
+    )
+
+
+def test_citation_match_p5_a_form_at_the_floor_is_matched_by_tokens(rig, tmp_path):
+    path = write_lines(tmp_path, ["abc, de, f = 1"])
+    value = cite("abc de f", path="f.txt", line=1, last_line=None)
+    assert accepted(rig, value, tmp_path) == f"{path}:1\nabc, de, f = 1\n\nIt runs."
+
+
+P6_LINES = filler({n: f"word{n:02}" for n in range(2, 15)})
+
+
+def test_citation_match_p6_a_place_of_13_lines_is_refused(rig, tmp_path):
+    write_lines(tmp_path, P6_LINES)
+    contains = " ".join(f"word{n:02}" for n in range(2, 15))
+    value = cite(contains, path="f.txt", line=1, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        "answer refused: citation 1 f.txt:1: contains is not in these lines"
+        + shown(P6_LINES, 1, 4)
+        + "\n"
+    )
+
+
+def test_citation_match_p6_a_place_of_12_lines_is_accepted(rig, tmp_path):
+    path = write_lines(tmp_path, P6_LINES)
+    contains = " ".join(f"word{n:02}" for n in range(2, 14))
+    value = cite(contains, path="f.txt", line=1, last_line=None)
+    assert accepted(rig, value, tmp_path) == (
+        f"{path}:2-13 (cited as line 1)\n" + "\n".join(P6_LINES[1:13]) + "\n\nIt runs."
+    )
+
+
+def test_citation_match_p7_a_cite_past_the_end_is_not_moved(rig, tmp_path):
+    lines = filler({7: "alpha value 7"})
+    write_lines(tmp_path, lines)
+    value = cite("alpha value 7", path="f.txt", line=21, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        "answer refused: citation 1 f.txt:21: "
+        "past the end of the file, which has 20 lines" + shown(lines, 18, 20) + "\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "contains,text",
+    [
+        # Case is kept.
+        ("def Run x", "def run x"),
+        # A token boundary is not removed.
+        ("def ru nx", "def run x"),
+        # A part of a word is not a word, inside a line or at either end of it.
+        ("efault Thinking", '  "defaultThinkingLevel": "off",'),
+        ("efaultThinkingLevel: off", '  "defaultThinkingLevel": "off",'),
+        ("defaultThinkingLevel: of", '  "defaultThinkingLevel": "off",'),
+    ],
+)
+def test_citation_match_p8_tokens_are_whole_and_keep_their_case(
+    rig, tmp_path, contains, text
+):
+    write_lines(tmp_path, [text])
+    value = cite(contains, path="f.txt", line=1, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        f"answer refused: citation 1 f.txt:1: contains is not in these lines\n1: {text}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "contains,text",
+    [
+        ("if value == 50:", "if value != 50:"),
+        ("return -10", "return 10"),
+        ("value 1.5", "value 1,5"),
+    ],
+)
+def test_citation_match_p9_operators_stay_tokens(rig, tmp_path, contains, text):
+    write_lines(tmp_path, [text])
+    value = cite(contains, path="f.txt", line=1, last_line=None)
+    assert refused(rig, value, tmp_path) == (
+        f"answer refused: citation 1 f.txt:1: contains is not in these lines\n1: {text}\n"
+    )
+
+
+def test_citation_match_p10_the_search_uses_every_form(rig, tmp_path):
+    path = write_lines(tmp_path, filler({16: "WINDOW = 16384"}))
+    value = cite("16: WINDOW = 16384", path="f.txt", line=2, last_line=None)
+    assert accepted(rig, value, tmp_path) == (
+        f"{path}:16 (cited as line 2)\nWINDOW = 16384\n\nIt runs."
+    )
+
+
+def test_citation_match_p11_a_range_that_matches_keeps_all_its_lines(rig, tmp_path):
+    path = write_lines(tmp_path, ["first line", "second line", "third value 7"])
+    value = cite("third value 7", path="f.txt", line=1, last_line=3)
+    assert accepted(rig, value, tmp_path) == (
+        f"{path}:1-3\nfirst line\nsecond line\nthird value 7\n\nIt runs."
+    )
+
+
+def test_citation_match_p12_tokens_run_across_the_cited_line_break(rig, tmp_path):
+    path = write_lines(tmp_path, ['  "key":', '  "value_name"'])
+    value = cite("key: value_name", path="f.txt", line=1, last_line=2)
+    assert accepted(rig, value, tmp_path) == (
+        f'{path}:1-2\n  "key":\n  "value_name"\n\nIt runs.'
+    )
+
+
+@pytest.mark.parametrize(
+    "line,last_line,header",
+    [(7, 8, "7-8"), (1, None, "7-8 (cited as line 1)")],
+)
+def test_citation_match_text_runs_across_a_line_break(
+    rig, tmp_path, line, last_line, header
+):
+    # "phabet" starts inside a word, so only the text, with one space for the
+    # line break, holds contains: the tokens run " alphabet gamma delta ".
+    path = write_lines(tmp_path, filler({7: "alphabet", 8: "gamma delta"}))
+    value = cite("phabet gamma", path="f.txt", line=line, last_line=last_line)
+    assert accepted(rig, value, tmp_path) == (
+        f"{path}:{header}\nalphabet\ngamma delta\n\nIt runs."
+    )
+
+
+def test_citation_match_moved_and_unmoved_citations_keep_their_order(rig, tmp_path):
+    settings = write_lines(tmp_path, SETTINGS_LINES, "settings.json")
+    moved = write_lines(tmp_path, filler({7: "alpha value 7"}))
+    value = {
+        "citations": [
+            {"path": "f.txt", "line": 2, "contains": "alpha value 7"},
+            {
+                "path": "settings.json",
+                "line": 4,
+                "contains": "defaultThinkingLevel: off",
+            },
+            {"path": "f.txt", "line": 7, "contains": "alpha value 7"},
+        ],
+        "answer": "Three.",
+    }
+    assert accepted(rig, value, tmp_path) == (
+        f"{moved}:7 (cited as line 2)\nalpha value 7\n\n"
+        f'{settings}:4\n  "defaultThinkingLevel": "off",\n\n'
+        f"{moved}:7\nalpha value 7\n\nThree."
+    )
+
+
 # Behaviour that CI's mutation run showed no test held (run 50006998584).
 def test_tuning_p8_contains_may_run_across_the_cited_line_break(rig, tmp_path, source):
     # Two cited lines are quoted as one text, joined by a single space.

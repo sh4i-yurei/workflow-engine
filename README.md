@@ -239,7 +239,10 @@ that reading on the local model service instead. A caller puts a question on a q
 to it; the gatherer reads with read-only tools and answers with structured citations, each a path,
 a line or range of up to 12 lines, and a few words copied from those lines. Before the row closes,
 `tools/gatherer.py answer` checks that those words are really in the cited lines and then quotes the
-lines from the file itself, so every line the caller reads is the file's own. The quoted lines are
+lines from the file itself, so every line the caller reads is the file's own. A citation is found by
+its words and operators, ignoring quotes, commas, colons, semicolons and brackets. When its line
+number is wrong, it is moved to the one place in the file that holds them, or refused with the
+places named when there are several. The quoted lines are
 the evidence; the answer sentence, and any `NOT FOUND:`, is the gatherer's claim. Read results reach
 the model with their lines numbered, and grep and find results name files by a path it can cite as
 it stands, so the model never counts lines. A row it can't answer within
