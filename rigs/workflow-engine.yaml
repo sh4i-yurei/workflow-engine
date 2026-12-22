@@ -209,8 +209,9 @@ pods:
       # Neither seat publishes: the owner pushes, opens the pull request and merges.
       # The builder's codex_permissions is a filesystem policy. It reads the whole machine but the
       # lockbox, and writes only the worktrees, the git folders of the repositories that builds
-      # run in (a worktree's git folder lives in its main repository), the slice files under the
-      # OpenRig workspace, its seat folder, its pod's queue state, the cache and temporary
+      # run in (a worktree's git folder lives in its main repository; for this pod that includes the
+      # fork clone of upstream OpenRig, whose worktrees go under ~/Documents/worktrees), the slice
+      # files under the OpenRig workspace, its seat folder, its pod's queue state, the cache and temporary
       # folders. So it can't write the vault, the team files, the role files or any .claude
       # folder. Network is on because `rig` reaches the daemon over 127.0.0.1, and a Codex
       # sandbox with network off can't (OpenRig #275). That also leaves git push, gh and the web
@@ -244,6 +245,7 @@ pods:
             "~/Documents/claude-config/.git": write
             "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/openrig-upstream/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/openrig-team-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/openrig": write
