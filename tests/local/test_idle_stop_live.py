@@ -11,7 +11,9 @@ no other seat can be stopped or woken. Take the rig down after L1-L6 with
 
 The past-restart cases (``-k past_restart``) stand alone and need no word from
 L2. They record the same stops rigs-up records at a boot and check who is woken.
-They run beside the installed idle-stop timer, and leave the rig up.
+They name the seats by logical id, since the wake rule doesn't depend on the
+runtime and OpenRig may have moved s.codex off Codex. They run beside the
+installed idle-stop timer, and leave the rig up.
 """
 
 import json
@@ -320,6 +322,17 @@ def test_l6_the_units_path_works_from_the_host(live):
     assert result.returncode == 0
 
 
+@pytest.fixture(scope="module")
+def by_name():
+    """Like live, but keyed by logical id: a runtime switch may have moved a seat."""
+    assert RIG.startswith("idle-stop-test-"), "use a disposable idle-stop-test-* rig"
+    api = idle_stop.Api.from_config()
+    rig_id = next(rig_id for rig_id, name in api.rigs() if name == RIG)
+    seats = {node["logicalId"]: node["nodeId"] for node in api.nodes(rig_id)}
+    assert sorted(seats) == ["s.claude", "s.codex"]
+    return api, rig_id, seats
+
+
 def launch(live, runtime):
     logical = nodes(live)[runtime]["logicalId"]
     assert run("rig", "launch", RIG, logical, "--json").returncode == 0
@@ -333,11 +346,11 @@ def stop(live, runtime, reason, *extra):
     assert stop_reason(live, runtime) == reason
 
 
-def test_past_restart_l1_seat_idle_stop_stopped_is_woken(live, tmp_path):
-    claude = seat(live, "claude-code")
-    show_stops(live, "claude-code", "before")
-    if not running(nodes(live)["claude-code"]):
-        launch(live, "claude-code")
+def test_past_restart_l1_seat_idle_stop_stopped_is_woken(by_name, tmp_path):
+    claude = seat(by_name, "s.claude")
+    show_stops(by_name, "s.claude", "before")
+    if not running(nodes(by_name)["s.claude"]):
+        launch(by_name, "s.claude")
     word = secrets.token_hex(5)
     sent = run(
         "rig",
@@ -347,43 +360,43 @@ def test_past_restart_l1_seat_idle_stop_stopped_is_woken(live, tmp_path):
         f"Remember the word {word}. Reply only ok.",
     )
     assert sent.returncode == 0
-    wait_idle(live, "claude-code")
-    stop(live, "claude-code", "idle-stop: idle 30 min", "--operator", "idle-stop")
+    wait_idle(by_name, "s.claude")
+    stop(by_name, "s.claude", "idle-stop: idle 30 min", "--operator", "idle-stop")
     for _ in range(2):
-        launch(live, "claude-code")
-        stop(live, "claude-code", rigs_up.RESTORE_STOP_REASON)
-    show_stops(live, "claude-code", "after the two restarts")
-    row = ask_for_word(live, "claude-code", tmp_path, "idle-stop-past-restart")
+        launch(by_name, "s.claude")
+        stop(by_name, "s.claude", rigs_up.RESTORE_STOP_REASON)
+    show_stops(by_name, "s.claude", "after the two restarts")
+    row = ask_for_word(by_name, "s.claude", tmp_path, "idle-stop-past-restart")
     until(
-        lambda: nodes(live)["claude-code"]["assignedWorkCount"] == 1,
+        lambda: nodes(by_name)["s.claude"]["assignedWorkCount"] == 1,
         30,
         "the row counted against the seat",
     )
     # The installed timer runs every minute; give it a whole one.
     time.sleep(90)
     run("rig", "ps", "--nodes", "--rig", RIG)
-    assert not running(nodes(live)["claude-code"])
+    assert not running(nodes(by_name)["s.claude"])
     result = tool("pass")
-    view(live, "after the pass")
+    view(by_name, "after the pass")
     assert result.returncode == 0
     assert f"woke {claude}\n" in result.stdout
     closed_with(row, word)
-    show_stops(live, "claude-code", "after")
+    show_stops(by_name, "s.claude", "after")
 
 
-def test_past_restart_l2_seat_stopped_by_hand_stays_down(live, tmp_path):
-    codex = seat(live, "codex")
-    show_stops(live, "codex", "before")
-    if not running(nodes(live)["codex"]):
-        launch(live, "codex")
-    stop(live, "codex", "live case: stopped by hand")
-    launch(live, "codex")
-    stop(live, "codex", rigs_up.RESTORE_STOP_REASON)
-    show_stops(live, "codex", "after the restart")
-    row = ask_for_word(live, "codex", tmp_path, "idle-stop-past-restart")
+def test_past_restart_l2_seat_stopped_by_hand_stays_down(by_name, tmp_path):
+    codex = seat(by_name, "s.codex")
+    show_stops(by_name, "s.codex", "before")
+    if not running(nodes(by_name)["s.codex"]):
+        launch(by_name, "s.codex")
+    stop(by_name, "s.codex", "live case: stopped by hand")
+    launch(by_name, "s.codex")
+    stop(by_name, "s.codex", rigs_up.RESTORE_STOP_REASON)
+    show_stops(by_name, "s.codex", "after the restart")
+    row = ask_for_word(by_name, "s.codex", tmp_path, "idle-stop-past-restart")
     try:
         until(
-            lambda: nodes(live)["codex"]["assignedWorkCount"] == 1,
+            lambda: nodes(by_name)["s.codex"]["assignedWorkCount"] == 1,
             30,
             "the row counted against the seat",
         )
@@ -391,10 +404,10 @@ def test_past_restart_l2_seat_stopped_by_hand_stays_down(live, tmp_path):
             if number:
                 time.sleep(60)
             result = tool("pass")
-            view(live, f"after pass {number + 1}")
+            view(by_name, f"after pass {number + 1}")
             assert result.returncode == 0
             assert codex not in result.stdout
-            assert not running(nodes(live)["codex"])
+            assert not running(nodes(by_name)["s.codex"])
     finally:
         closed = run(
             "rig",
@@ -409,4 +422,4 @@ def test_past_restart_l2_seat_stopped_by_hand_stays_down(live, tmp_path):
             "live case L2",
         )
     assert closed.returncode == 0
-    show_stops(live, "codex", "after")
+    show_stops(by_name, "s.codex", "after")
