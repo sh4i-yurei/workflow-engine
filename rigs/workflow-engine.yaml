@@ -706,7 +706,7 @@ pods:
         runtime: pi
         cold_start: true
         model: llamaswap/gen
-        effort: "off"
+        effort: "low"
         profile: default
         launch_wrapper: ["/usr/bin/python3", "/var/home/sh4i_yurei/Documents/workflow-engine/tools/gatherer.py", "launch", "--"]
         cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/local-helpers"
