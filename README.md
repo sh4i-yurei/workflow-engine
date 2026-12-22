@@ -99,11 +99,15 @@ systemctl --user enable dev-container.service
 systemctl --user enable --now rig-tiles.service
 ```
 
-The dev container is started by `dev-container.service`. Stop it with
-`systemctl --user stop dev-container.service`, because a container started by
-another process remains owned by that process. A container already running when
-the unit is first installed keeps its existing owner until it is restarted under
-the unit.
+Installing `dev-container.service` over a running container changes nothing until
+the unit next starts, which is at the next boot, and restarting the unit stops the
+container and every seat in it.
+
+`dev-container.service` is active only while the dev container runs, so
+`systemctl --user status dev-container.service` shows the container's real state.
+Stop the container with `systemctl --user stop dev-container.service`. If the
+container stops any other way, the unit goes inactive, and the next unit that
+needs the container starts it again through `dev-container.service`.
 
 ## Converging merged team seats
 
