@@ -1744,6 +1744,22 @@ def test_citation_match_p12_tokens_run_across_the_cited_line_break(rig, tmp_path
     )
 
 
+@pytest.mark.parametrize(
+    "line,last_line,header",
+    [(7, 8, "7-8"), (1, None, "7-8 (cited as line 1)")],
+)
+def test_citation_match_text_runs_across_a_line_break(
+    rig, tmp_path, line, last_line, header
+):
+    # "phabet" starts inside a word, so only the text, with one space for the
+    # line break, holds contains: the tokens run " alphabet gamma delta ".
+    path = write_lines(tmp_path, filler({7: "alphabet", 8: "gamma delta"}))
+    value = cite("phabet gamma", path="f.txt", line=line, last_line=last_line)
+    assert accepted(rig, value, tmp_path) == (
+        f"{path}:{header}\nalphabet\ngamma delta\n\nIt runs."
+    )
+
+
 def test_citation_match_moved_and_unmoved_citations_keep_their_order(rig, tmp_path):
     settings = write_lines(tmp_path, SETTINGS_LINES, "settings.json")
     moved = write_lines(tmp_path, filler({7: "alpha value 7"}))
