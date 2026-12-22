@@ -8,6 +8,10 @@ queue rows is stopped with ``rig seat stop`` and a reason starting
 again with ``rig launch``, which resumes its own conversation, and told to
 check its queue. OpenRig never wakes a seat another tool stopped, so the wake
 belongs here as much as the stop does.
+
+A seat this tool stopped is still woken after a reboot. rigs-up stops such a
+seat again when it restores the rigs, so the wake looks past the stops rigs-up
+records there to the stop before them. A seat stopped by hand stays down.
 """
 
 import argparse
@@ -137,6 +141,16 @@ def _is_agent(node):
     return node.get("nodeKind") == "agent" and node.get("runtime") in AGENT_RUNTIMES
 
 
+def _stop_reason(text):
+    """The reason in a session.stopped payload, or None when it has none."""
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return None
+    reason = payload.get("reason") if isinstance(payload, dict) else None
+    return reason if isinstance(reason, str) else None
+
+
 class History:
     """The daemon database, read-only: activity events, stops and runtime switches."""
 
@@ -171,20 +185,22 @@ class History:
         ).fetchone()
         return _parse_time(created)
 
-    def last_stop_reason(self, node_id):
-        row = self.connection.execute(
+    def deciding_stop_reason(self, node_id):
+        """The reason of the newest stop that isn't one rigs-up records at boot.
+
+        A stop whose reason can't be read ends the search with None, since it
+        can't be told apart from a stop by someone else.
+        """
+        stops = self.connection.execute(
             "SELECT payload FROM events WHERE node_id = ? AND type = 'session.stopped' "
-            "ORDER BY seq DESC LIMIT 1",
+            "ORDER BY seq DESC",
             (node_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        try:
-            payload = json.loads(row[0])
-        except ValueError:
-            return None
-        reason = payload.get("reason") if isinstance(payload, dict) else None
-        return reason if isinstance(reason, str) else None
+        )
+        for (payload,) in stops:
+            reason = _stop_reason(payload)
+            if reason != RESTORE_STOP_REASON:
+                return reason
+        return None
 
     def switching(self, canonical_session):
         row = self.connection.execute(
@@ -252,7 +268,7 @@ def should_wake(node, history):
         return False
     if not isinstance(count, int) or count <= 0:
         return False
-    reason = history.last_stop_reason(node["nodeId"])
+    reason = history.deciding_stop_reason(node["nodeId"])
     return reason is not None and reason.startswith(REASON_PREFIX)
 
 
