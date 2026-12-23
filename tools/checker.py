@@ -110,7 +110,8 @@ def source_text(path, span, reads):
     real = Path(os.path.realpath(path))
     if not any(real.is_relative_to(allowed) for allowed in reads):
         raise NotChecked("the path is outside the folders the checker may read")
-    gatherer.secret_check(path)
+    gatherer.secret_check(path)  # the name the row gave
+    gatherer.secret_check(str(real))  # the file that would be opened
     if not real.is_file():
         raise NotChecked("the source is missing or is not a file")
     data = real.read_bytes()

@@ -379,6 +379,40 @@ def test_p5_policy_paths_secrets_and_missing_sources(scene, tmp_path, monkeypatc
     assert str(dot) in opened
 
 
+def test_p5_a_secret_reached_through_a_linked_folder_is_refused(scene, monkeypatch):
+    """The system follows link before "..", so the path opens other/note.txt."""
+    source, model, rig = scene
+    allowed = source.parent
+    (allowed / "other/sub").mkdir(parents=True)
+    (allowed / "link").symlink_to(allowed / "other/sub")
+    secret = allowed / "deploy.key"
+    secret.write_text("private")
+    (allowed / "other/note.txt").symlink_to(secret)
+    path = f"{allowed}/link/../note.txt"
+    assert Path(path).read_text() == "private"
+    rig.rows["A"] = row("A", body("log", path, "claim"))
+    opened = []
+    monkeypatch.setitem(globals(), "OPENED", opened)
+    checker.run()
+    assert rig.rows["A"]["resolution"] == (
+        "NOT CHECKED: that file may hold a secret and is not read"
+    )
+    assert model.requests == []
+    assert not {path, str(secret)} & set(opened)
+
+
+def test_p5_a_secret_name_is_refused_whatever_it_links_to(scene):
+    source, model, rig = scene
+    named = source.parent / "deploy.key"
+    named.symlink_to(source)
+    rig.rows["A"] = row("A", body("log", named, "claim"))
+    checker.run()
+    assert rig.rows["A"]["resolution"] == (
+        "NOT CHECKED: that file may hold a secret and is not read"
+    )
+    assert model.requests == []
+
+
 def test_p5_an_allowed_file_can_be_listed_itself(scene, monkeypatch):
     source, model, rig = scene
     monkeypatch.setenv("CHECKER_READS", json.dumps([str(source)]))
@@ -785,8 +819,9 @@ def launcher(sandbox, monkeypatch):  # noqa: F811 - the imported fixture
 def test_p9_a_dry_run_without_agent_prints_what_it_did_before(
     launcher, monkeypatch, capsys
 ):
-    # tools/gatherer.py at ed9ae12, the commit before --agent existed, kept as a file
-    # because CI's mutation job checks out one commit only.
+    # tools/gatherer.py at ed9ae12, the commit before --agent existed. It is kept as a
+    # file because the shared Python workflow's "mutate" job runs these tests from a
+    # checkout of the newest commit alone; only its "tests" and "plan" jobs fetch history.
     before = ROOT / "tests/fixtures/checker/gatherer-ed9ae12.py.txt"
     namespace = {
         "__file__": str(launcher.repo / "tools/gatherer.py"),
