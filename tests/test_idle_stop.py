@@ -1160,7 +1160,7 @@ def test_restart_9_status_names_only_the_seat_idle_stop_stopped(world, capsys):
     world.restore_stops(by_hand, 15, 10, 5)
     assert world.main("status") == 0
     assert capsys.readouterr().out == (
-        "would wake x@a (1 rows)\nprotected rig hq\nprotected rig kernel\n"
+        "would wake x@a (1 active rows)\nprotected rig hq\nprotected rig kernel\n"
     )
     assert world.actions() == []
 
