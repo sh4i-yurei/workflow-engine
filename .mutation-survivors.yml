@@ -642,6 +642,69 @@
   reason: >-
     The in-dev flag is only tested for truth, and None and False are both
     false, so a run outside dev still re-enters dev.
+- mutant: tools.checker.x_allowed_paths__mutmut_12
+  reason: >-
+    An empty string is no more a list than None is, so the next check refuses it
+    with the same message.
+- mutant: tools.checker.x_ask__mutmut_41
+  reason: >-
+    urllib's Request capitalizes every header name it is given, so each spelling
+    sends the same bytes to the model.
+- mutant: tools.checker.x_ask__mutmut_42
+  reason: >-
+    urllib's Request capitalizes every header name it is given, so each spelling
+    sends the same bytes to the model.
+- mutant: tools.checker.x_ask__mutmut_44
+  reason: >-
+    urllib's Request capitalizes every header name it is given, so each spelling
+    sends the same bytes to the model.
+- mutant: tools.checker.x_ask__mutmut_45
+  reason: >-
+    urllib's Request capitalizes every header name it is given, so each spelling
+    sends the same bytes to the model.
+- mutant: tools.checker.x_report__mutmut_8
+  reason: >-
+    check() asks for one reply per claim, or raises before it reports, so the
+    two lists always have the same length and strict has nothing to refuse. Only
+    a test that called report() with lists that can't occur could tell.
+- mutant: tools.checker.x_report__mutmut_11
+  reason: >-
+    check() asks for one reply per claim, or raises before it reports, so the
+    two lists always have the same length and strict has nothing to refuse. Only
+    a test that called report() with lists that can't occur could tell.
+- mutant: tools.checker.x_report__mutmut_12
+  reason: >-
+    check() asks for one reply per claim, or raises before it reports, so the
+    two lists always have the same length and strict has nothing to refuse. Only
+    a test that called report() with lists that can't occur could tell.
+- mutant: tools.checker.x_report__mutmut_18
+  reason: >-
+    rstrip reads its argument as a set of characters, so the mutant also strips
+    a capital X. The reply is already in lower case there and has none.
+- mutant: tools.checker.x_retry_after__mutmut_7
+  reason: >-
+    The headers of an HTTP error are looked up without regard to case, so every
+    spelling finds the same Retry-After value.
+- mutant: tools.checker.x_retry_after__mutmut_8
+  reason: >-
+    The headers of an HTTP error are looked up without regard to case, so every
+    spelling finds the same Retry-After value.
+- mutant: tools.checker.x_retry_after__mutmut_9
+  reason: >-
+    Neither default is a whole number of seconds, so an absent header waits one
+    second either way.
+- mutant: tools.checker.x_take__mutmut_13
+  reason: >-
+    Without --json, rig 0.8.3 prints the same JSON with indents, which parses to
+    the same value. Only a test that pinned the argument could tell.
+- mutant: tools.checker.x_take__mutmut_65
+  reason: >-
+    Without --json, rig 0.8.3 prints the same JSON with indents, which parses to
+    the same value. Only a test that pinned the argument could tell.
+- mutant: tools.checker.x_take__mutmut_92
+  reason: >-
+    Without --json, rig 0.8.3 prints the same JSON with indents, which parses to
+    the same value. Only a test that pinned the argument could tell.
 - mutant: tools.gatherer.x_call_rig__mutmut_5
   reason: >-
     subprocess.run treats check only for truth, and None is false like False,
@@ -722,6 +785,9 @@
     Changing strip("0") to strip("XX0XX") still strips zero. The preceding
     ASCII-digit check excludes X from every valid count, so both expressions
     classify every accepted count identically.
+- mutant: tools.gatherer.x_main__mutmut_166
+  reason: >-
+    launch() only tests whether dry_run is true, and None is as false as False.
 - mutant: tools.idle_stop.x_why_not_stop__mutmut_12
   reason: >-
     The "protected" reason is never printed. The plan only asks whether a reason

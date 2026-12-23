@@ -53,6 +53,7 @@ class Model:
 
     def __init__(self):
         self.requests = []
+        self.headers = []
         self.answers = []
         self.pause = None
         owner = self
@@ -63,6 +64,7 @@ class Model:
 
             def do_POST(self):
                 assert self.path == "/v1/chat/completions"
+                owner.headers.append(self.headers)
                 owner.requests.append(
                     json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 )
@@ -98,7 +100,34 @@ class Model:
         self.server.server_close()
 
 
+SEAT = "checker@rig-x"
+
+
+def options(args, known):
+    """The options in a rig command, refusing what the real command line refuses.
+
+    `known` maps each option to whether it takes a value.
+    """
+    found = {}
+    items = iter(args)
+    for item in items:
+        if not isinstance(item, str):
+            raise TypeError(f"expected str, not {type(item).__name__}")
+        if not item.startswith("--"):
+            raise checker.gatherer.GathererError("too many arguments")
+        if item not in known:
+            raise checker.gatherer.GathererError(f"unknown option '{item}'")
+        found[item] = next(items) if known[item] else True
+    return found
+
+
 class Rig:
+    """The queue commands as rig 0.8.3 answers them, over rows held in memory.
+
+    `list` gives every active row of the rig unless it is narrowed, and never a body.
+    `show` cuts a long body short unless it is asked for the full row.
+    """
+
     def __init__(self, rows):
         self.rows = {row["qitemId"]: row for row in rows}
         self.calls = []
@@ -106,23 +135,33 @@ class Rig:
         self.unclaimable = {}
         self.close_errors = {}
 
+    def list(self, args):
+        found = options(args, {"--owned": False, "--state": True, "--json": False})
+        states = found.get("--state", "pending,in-progress,blocked").split(",")
+        return [
+            {name: value for name, value in row.items() if name != "body"}
+            for row in self.rows.values()
+            if row["state"] in states
+            and ("--owned" not in found or row["destinationSession"] == SEAT)
+        ]
+
     def call(self, *args):
         self.calls.append(args)
         if args[:2] == ("queue", "list"):
-            return [
-                row.copy()
-                for row in self.rows.values()
-                if row["state"] in ("pending", "in-progress")
-            ]
+            return self.list(args[2:])
         row = self.rows[args[2]]
         if args[:2] == ("queue", "claim"):
+            options(args[3:], {"--json": False})
             if row["qitemId"] in self.unclaimable:
                 raise checker.gatherer.GathererError(self.unclaimable[row["qitemId"]])
             assert row["state"] == "pending"
             row["state"] = "in-progress"
             return row.copy()
         if args[:2] == ("queue", "show"):
-            return row.copy()
+            shown = row.copy()
+            if "--full" not in options(args[3:], {"--full": False, "--json": False}):
+                shown["body"] = f"{row['body'][:200]} [cut short]"
+            return shown
         if args[:2] == ("queue", "update"):
             if row["qitemId"] in self.close_changes:
                 row["state"] = "done"
@@ -154,6 +193,7 @@ def row(name, body, state="pending", created="2026-12-23T00:00:00Z", tags=()):
         "body": body,
         "tags": list(tags),
         "sourceSession": "caller@rig-x",
+        "destinationSession": SEAT,
     }
 
 
@@ -234,6 +274,9 @@ def test_p1_exact_request_per_claim(scene, kind):
         }
         for claim in ("one", "two", "three")
     ]
+    assert [
+        (headers["Authorization"], headers["Content-Type"]) for headers in model.headers
+    ] == [("Bearer local-model", "application/json")] * 3
 
 
 def test_p2_only_exact_yes_or_no_is_decisive(scene):
@@ -639,6 +682,16 @@ def test_p7_a_reply_that_is_not_an_answer_is_a_failed_attempt(scene, sleeps, ans
     assert rig.rows["A"]["state"] == "in-progress"
 
 
+def test_p7_a_reply_that_is_not_text_says_so(scene, sleeps, capsys):
+    source, model, rig = scene
+    model.answers = [b'{"choices": [{"message": {"content": 1}}]}'] * 3
+    rig.rows["A"] = row("A", body("log", source, "one"))
+    checker.run()
+    assert capsys.readouterr().err == (
+        "A: not checked, left in progress: the reply's content is not text\n"
+    )
+
+
 def test_p7_a_dropped_connection_is_a_failed_attempt(scene, sleeps, monkeypatch):
     source, model, rig = scene
     original = checker.urlopen
@@ -728,6 +781,26 @@ def test_p8_pending_oldest_first_then_in_progress_oldest_first(scene):
     assert asked(model) == ["older", "newer", "stuck", "stuck-2"]
     assert rig.rows.pop("finding")["state"] == "pending"
     assert {item["state"] for item in rig.rows.values()} == {"done"}
+
+
+def test_p8_only_this_seats_open_rows_are_taken(scene):
+    source, model, rig = scene
+    three_rows(source, rig)
+    rig.rows["other"] = row("other", body("log", source, "other"))
+    rig.rows["other"]["destinationSession"] = "writer@rig-x"
+    rig.rows["parked"] = row("parked", body("log", source, "parked"), state="blocked")
+    checker.run()
+    assert asked(model) == ["older", "newer", "stuck"]
+    assert rig.rows["other"]["state"] == "pending"
+    assert rig.rows["parked"]["state"] == "blocked"
+
+
+def test_p8_a_row_listed_without_tags_is_checked(scene):
+    source, model, rig = scene
+    rig.rows["A"] = row("A", body("log", source, "one"))
+    del rig.rows["A"]["tags"]
+    checker.run()
+    assert rig.rows["A"]["resolution"].startswith("CHECKED 1 claims")
 
 
 def test_p8_a_stuck_row_that_fails_again_is_tried_once(scene, sleeps):
@@ -913,6 +986,15 @@ def test_p9_the_checker_launch_shares_the_gatherers_sandbox(launcher, monkeypatc
         str(launcher.documents / "vault/10_Projects"),
         str(launcher.home / ".openrig/workspace"),
     }
+
+
+def test_p9_the_checker_dry_run_starts_nothing(launcher, monkeypatch, capsys):
+    gatherer = checker.gatherer
+    monkeypatch.setattr(gatherer, "__file__", str(launcher.repo / "tools/gatherer.py"))
+    monkeypatch.setattr(os, "getcwd", lambda: str(launcher.work))
+    assert checker.main(["launch", "--dry-run", "--", "/path/pi"]) == 0
+    assert launcher.sandbox.execs == []
+    assert f"hidden {launcher.documents}/alpha/deploy.key\n" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("arguments", [["--agent"], ["--agent", "writer", "--", "pi"]])
