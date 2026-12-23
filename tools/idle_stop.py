@@ -18,6 +18,10 @@ the wake belongs here as much as the stop does.
 A Pi seat with parked rows is never stopped, because Pi can take its
 reminders on the queue instead of its pane, so a timer that fires at a stopped
 Pi seat may never show as a failed delivery that would wake it.
+
+A seat this tool stopped is still woken after a reboot. rigs-up stops such a
+seat again when it restores the rigs, so the wake looks past the stops rigs-up
+records there to the stop before them. A seat stopped by hand stays down.
 """
 
 import argparse
@@ -36,6 +40,7 @@ from pathlib import Path
 AGENT_RUNTIMES = frozenset({"claude-code", "codex", "pi"})
 DEFAULT_PROTECTED_RIGS = ("hq", "kernel")
 REASON_PREFIX = "idle-stop:"
+RESTORE_STOP_REASON = "rigs-up: stopped on purpose before the restart"
 OPERATOR_SEAT = "main-lead@hq"
 OPEN_ROW_STATES = frozenset({"pending", "in-progress", "blocked"})
 SETTLED_SWITCH_PHASES = ("finished", "abandoned")
@@ -182,6 +187,16 @@ def _is_agent(node):
     return node.get("nodeKind") == "agent" and node.get("runtime") in AGENT_RUNTIMES
 
 
+def _stop_reason(text):
+    """The reason in a session.stopped payload, or None when it has none."""
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return None
+    reason = payload.get("reason") if isinstance(payload, dict) else None
+    return reason if isinstance(reason, str) else None
+
+
 class History:
     """The daemon database, read-only: activity, stops, switches and wake timers."""
 
@@ -216,23 +231,32 @@ class History:
         ).fetchone()
         return _parse_time(created)
 
-    def last_stop(self, node_id):
-        """The newest stop's reason and time, each None when absent or unreadable."""
+    def deciding_stop_reason(self, node_id):
+        """The reason of the newest stop that isn't one rigs-up records at boot.
+
+        A stop whose reason can't be read ends the search with None, since it
+        can't be told apart from a stop by someone else.
+        """
+        stops = self.connection.execute(
+            "SELECT payload FROM events WHERE node_id = ? AND type = 'session.stopped' "
+            "ORDER BY seq DESC",
+            (node_id,),
+        )
+        for (payload,) in stops:
+            reason = _stop_reason(payload)
+            if reason != RESTORE_STOP_REASON:
+                return reason
+        return None
+
+    def last_stopped_at(self, node_id):
+        """When the seat's newest stop was recorded, whoever stopped it."""
         row = self.connection.execute(
-            "SELECT payload, created_at FROM events "
+            "SELECT created_at FROM events "
             "WHERE node_id = ? AND type = 'session.stopped' "
             "ORDER BY seq DESC LIMIT 1",
             (node_id,),
         ).fetchone()
-        if row is None:
-            return None, None
-        payload_text, created = row
-        try:
-            payload = json.loads(payload_text)
-        except ValueError:
-            payload = None
-        reason = payload.get("reason") if isinstance(payload, dict) else None
-        return (reason if isinstance(reason, str) else None), _parse_time(created)
+        return _parse_time(row[0]) if row is not None else None
 
     def owed_timers(self, canonical_session):
         """Parked rows whose timer failed to deliver, as (qitem, failed at)."""
@@ -336,12 +360,13 @@ def wake_cause(node, history):
     """
     if node.get("intentionallyStopped") is not True:
         return None
-    reason, stopped_at = history.last_stop(node["nodeId"])
+    reason = history.deciding_stop_reason(node["nodeId"])
     if reason is None or not reason.startswith(REASON_PREFIX):
         return None
     active = active_count(node)
     if active is not None and active > 0:
         return "active", active
+    stopped_at = history.last_stopped_at(node["nodeId"])
     if stopped_at is None:
         return None
     for qitem, failed_at in history.owed_timers(node["canonicalSessionName"]):

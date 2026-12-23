@@ -17,6 +17,7 @@ DAEMON = ["rig", "daemon", "start", "--wait-for-kernel"]
 START = ["rig", "start", "--last"]
 KERNEL = ["rig", "up", "kernel", "--existing"]
 FRESH_ABOVE = 100000
+RESTORE_STOP_REASON = "rigs-up: stopped on purpose before the restart"
 
 
 def positive_seconds(value):
@@ -89,6 +90,16 @@ def down_seats(seats, rig=None):
     ]
 
 
+def start_container_unit():
+    """Start the dev container through its unit, the only thing that may start it."""
+    return subprocess.run(
+        ["systemctl", "--user", "start", "dev-container.service"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+    ).returncode
+
+
 def daemon_error(code):
     return f"OpenRig's daemon isn't answering (rig ps --nodes -A --json exited {code})"
 
@@ -120,22 +131,29 @@ def main(argv=None):
 
     if os.environ.get("CONTAINER_ID") != "dev":
         try:
-            result = subprocess.run(
-                ["systemctl", "--user", "start", "dev-container.service"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                check=False,
-            )
-            if result.returncode:
+            code = start_container_unit()
+            if code:
                 print(
-                    f"rigs-up: could not start dev-container.service (exit {result.returncode})",
+                    f"rigs-up: dev-container.service failed to start (exit {code}); "
+                    "trying once more",
                     file=sys.stderr,
                 )
+                code = start_container_unit()
         except OSError as error:
             print(
-                f"rigs-up: could not start dev-container.service: {error}",
+                f"rigs-up: could not run systemctl: {error}; "
+                "not entering the dev container",
                 file=sys.stderr,
             )
+            return 1
+        if code:
+            print(
+                f"rigs-up: dev-container.service failed twice (exit {code}); "
+                "not entering the dev container, because only that unit may "
+                "start it. See: systemctl --user status dev-container.service",
+                file=sys.stderr,
+            )
+            return 1
         progress("entering the dev container")
         sys.stdout.flush()
         path = str(Path(__file__).resolve())
@@ -249,7 +267,7 @@ def main(argv=None):
                             "stop",
                             name,
                             "--reason",
-                            "rigs-up: stopped on purpose before the restart",
+                            RESTORE_STOP_REASON,
                         ],
                         stdin=subprocess.DEVNULL,
                         capture_output=True,

@@ -1,7 +1,9 @@
+import configparser
 import json
 import os
 import re
 import runpy
+import shlex
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -672,13 +674,36 @@ def test_host_reexec_without_arguments_forwards_sys_argv(fake_rig, monkeypatch):
     ]
 
 
-@pytest.mark.parametrize("outcome", [0, 5, FileNotFoundError("systemctl missing")])
-def test_host_starts_container_unit_before_reexec(monkeypatch, capsys, outcome):
+UNIT_START = ["systemctl", "--user", "start", "dev-container.service"]
+HOST_ENTER = [
+    "distrobox",
+    "enter",
+    "dev",
+    "--",
+    str(ROOT / "tools/rigs_up.py"),
+    "--wait-seconds",
+    "5",
+]
+RETRY_LINE = (
+    "rigs-up: dev-container.service failed to start (exit {}); trying once more"
+)
+GIVE_UP_LINE = (
+    "rigs-up: dev-container.service failed twice (exit {}); not entering the dev "
+    "container, because only that unit may start it. See: systemctl --user status "
+    "dev-container.service"
+)
+
+
+@pytest.fixture
+def host_unit(monkeypatch):
+    """Fake the unit starts on the host: one outcome per systemctl call."""
     calls = []
+    outcomes = []
     monkeypatch.delenv("CONTAINER_ID", raising=False)
 
     def start(command, **kwargs):
         calls.append(("start", command))
+        outcome = outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
         return SimpleNamespace(returncode=outcome)
@@ -687,49 +712,79 @@ def test_host_starts_container_unit_before_reexec(monkeypatch, capsys, outcome):
     monkeypatch.setattr(
         rigs_up.os, "execvp", lambda name, args: calls.append(("exec", name, args))
     )
-    assert rigs_up.main(["--wait-seconds", "5"]) == 0
+
+    def run(*sequence):
+        outcomes[:] = sequence
+        return rigs_up.main(["--wait-seconds", "5"])
+
+    return run, calls
+
+
+def test_host_starts_container_unit_before_reexec(host_unit, capsys):
+    run, calls = host_unit
+    assert run(0) == 0
+    assert calls == [("start", UNIT_START), ("exec", "distrobox", HOST_ENTER)]
+    out, err = capsys.readouterr()
+    assert out.splitlines() == ["rigs-up: entering the dev container"]
+    assert err == ""
+
+
+def test_host_retries_a_failed_unit_start_then_enters(host_unit, capsys):
+    run, calls = host_unit
+    assert run(5, 0) == 0
     assert calls == [
-        ("start", ["systemctl", "--user", "start", "dev-container.service"]),
-        (
-            "exec",
-            "distrobox",
-            [
-                "distrobox",
-                "enter",
-                "dev",
-                "--",
-                str(ROOT / "tools/rigs_up.py"),
-                "--wait-seconds",
-                "5",
-            ],
-        ),
+        ("start", UNIT_START),
+        ("start", UNIT_START),
+        ("exec", "distrobox", HOST_ENTER),
     ]
-    warning = capsys.readouterr().err
-    if outcome == 0:
-        assert warning == ""
-    else:
-        assert warning.startswith("rigs-up: could not start dev-container.service")
-        assert str(outcome if isinstance(outcome, int) else outcome) in warning
-        assert len(warning.splitlines()) == 1
+    out, err = capsys.readouterr()
+    assert out.splitlines() == ["rigs-up: entering the dev container"]
+    assert err.splitlines() == [RETRY_LINE.format(5)]
 
 
-@pytest.mark.parametrize("code", [0, 5])
+@pytest.mark.parametrize("second", [5, 3])
+def test_host_unit_failing_twice_does_not_enter(host_unit, capsys, second):
+    run, calls = host_unit
+    assert run(5, second) == 1
+    assert calls == [("start", UNIT_START), ("start", UNIT_START)]
+    out, err = capsys.readouterr()
+    assert "entering" not in out
+    assert err.splitlines() == [RETRY_LINE.format(5), GIVE_UP_LINE.format(second)]
+
+
+def test_host_without_systemctl_does_not_enter(host_unit, capsys):
+    run, calls = host_unit
+    assert run(FileNotFoundError("systemctl missing")) == 1
+    assert calls == [("start", UNIT_START)]
+    out, err = capsys.readouterr()
+    assert "entering" not in out
+    assert err.splitlines() == [
+        "rigs-up: could not run systemctl: systemctl missing; "
+        "not entering the dev container"
+    ]
+
+
+@pytest.mark.parametrize("codes", [[0], [5, 0], [5, 5]])
 def test_host_unit_start_keeps_off_the_terminal(
-    fake_rig, tmp_path, monkeypatch, capfd, code
+    fake_rig, tmp_path, monkeypatch, capfd, codes
 ):
     _, _, execs = fake_rig
+    (tmp_path / "systemctl-codes").write_text(json.dumps(codes))
     binary = tmp_path / "systemctl"
     binary.write_text(
         f"#!{sys.executable}\n"
         "import json, os, sys\n"
         "from pathlib import Path\n"
+        "folder = Path(__file__).parent\n"
         "tty = os.isatty(0)\n"
         "input_text = None if tty else sys.stdin.read()\n"
-        "with (Path(__file__).parent / 'systemctl-calls').open('a') as log:\n"
+        "with (folder / 'systemctl-calls').open('a') as log:\n"
         "    log.write(json.dumps({'args': sys.argv[1:], 'tty': tty, 'stdin': input_text}) + '\\n')\n"
+        "codes = json.loads((folder / 'systemctl-codes').read_text())\n"
+        "(folder / 'systemctl-codes').write_text(json.dumps(codes[1:]))\n"
         "sys.stdout.buffer.write(bytes([255, 254]) + b' systemctl output\\n')\n"
         "sys.stderr.buffer.write(bytes([255, 254]) + b' systemctl error\\n')\n"
-        f"sys.exit({code})\n"
+        "sys.exit(codes[0])\n"
     )
     binary.chmod(0o755)
     monkeypatch.delenv("CONTAINER_ID")
@@ -740,15 +795,15 @@ def test_host_unit_start_keeps_off_the_terminal(
     try:
         os.dup2(read_fd, 0)
         os.close(read_fd)
-        assert rigs_up.main(["--wait-seconds", "5"]) == 0
+        returned = rigs_up.main(["--wait-seconds", "5"])
     finally:
         os.dup2(old_fd, 0)
         os.close(old_fd)
     out, err = capfd.readouterr()
-    assert out.splitlines() == ["rigs-up: entering the dev container"]
-    assert err == (
-        "" if code == 0 else "rigs-up: could not start dev-container.service (exit 5)\n"
-    )
+    expected_err = [RETRY_LINE.format(5)] if codes[0] else []
+    if codes[-1]:
+        expected_err.append(GIVE_UP_LINE.format(codes[-1]))
+    assert err.splitlines() == expected_err
     calls = [
         json.loads(line)
         for line in (tmp_path / "systemctl-calls").read_text().splitlines()
@@ -759,17 +814,25 @@ def test_host_unit_start_keeps_off_the_terminal(
             "tty": False,
             "stdin": "",
         }
-    ]
-    assert execs == [
-        [
-            "distrobox",
-            "enter",
-            "dev",
-            "--",
-            str(ROOT / "tools/rigs_up.py"),
-            "--wait-seconds",
-            "5",
-        ]
+    ] * len(codes)
+    if codes[-1]:
+        assert returned == 1
+        assert out == ""
+        assert execs == []
+    else:
+        assert returned == 0
+        assert out.splitlines() == ["rigs-up: entering the dev container"]
+        assert execs == [HOST_ENTER]
+
+
+def test_autostart_window_waits_after_rigs_up_ends():
+    entry = configparser.ConfigParser(interpolation=None)
+    entry.read(ROOT / "autostart/rigs-up.desktop", encoding="utf-8")
+    assert shlex.split(entry["Desktop Entry"]["Exec"]) == [
+        "/var/home/sh4i_yurei/.local/bin/ghostty",
+        "--wait-after-command=true",
+        "-e",
+        "/var/home/sh4i_yurei/.local/bin/rigs-up",
     ]
 
 

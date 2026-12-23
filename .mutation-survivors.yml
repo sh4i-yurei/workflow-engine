@@ -196,40 +196,40 @@
   reason: >-
     The code returned beside a good seat list is never read: every caller
     checks the list for None first and uses the code only when it is None.
-- mutant: tools.rigs_up.x_main__mutmut_43
+- mutant: tools.rigs_up.x_start_container_unit__mutmut_4
   reason: >-
     subprocess.run only tests check for truth, so check=None behaves as
-    check=False and a failed start still returns its exit code to be printed.
-- mutant: tools.rigs_up.x_main__mutmut_47
+    check=False and a failed start still returns its exit code to main.
+- mutant: tools.rigs_up.x_start_container_unit__mutmut_8
   reason: >-
     subprocess.run already uses check=False by default, so dropping the
     argument leaves the call unchanged and a failed start still returns its
-    exit code to be printed.
-- mutant: tools.rigs_up.x_main__mutmut_107
+    exit code to main.
+- mutant: tools.rigs_up.x_main__mutmut_105
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "XXotherXX" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_108
+- mutant: tools.rigs_up.x_main__mutmut_106
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_126
+- mutant: tools.rigs_up.x_main__mutmut_124
   reason: >-
     An empty string and None both fail the list check on the next line, which
     prints the same "printed no seat list" line and sets the list to empty.
-- mutant: tools.rigs_up.x_main__mutmut_163
+- mutant: tools.rigs_up.x_main__mutmut_161
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "XXotherXX" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_164
+- mutant: tools.rigs_up.x_main__mutmut_162
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_326
+- mutant: tools.rigs_up.x_main__mutmut_322
   reason: >-
     False and None are both false in the only test of waiting_announced, and it
     is set to True right after the waiting line prints.
-- mutant: tools.rigs_up.x_main__mutmut_376
+- mutant: tools.rigs_up.x_main__mutmut_372
   reason: >-
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
     nanosecond. The run reads the real clock, so no input through the command
@@ -650,26 +650,78 @@
   reason: >-
     Leaving out check gives subprocess.run its default of False, the value the
     code passes, so a failing rig call still returns its result.
-- mutant: tools.gatherer.x_committed_pi_files__mutmut_7
+- mutant: tools.gatherer.x_committed_pi_files__mutmut_6
   reason: >-
-    subprocess.run treats check only for truth, and None is false like False,
-    so a failing git ls-tree still returns its result for the code to report.
-- mutant: tools.gatherer.x_committed_pi_files__mutmut_11
+    subprocess.run tests check for truth. None and False both leave the git
+    process result available for committed_pi_files to inspect.
+- mutant: tools.gatherer.x_committed_pi_files__mutmut_9
   reason: >-
-    Leaving out check gives subprocess.run its default of False, the value the
-    code passes, so a failing git ls-tree still returns its result.
-- mutant: tools.gatherer.x_committed_pi_files__mutmut_30
-  reason: >-
-    subprocess.run treats check only for truth, and None is false like False,
-    so a failing git show still returns its result for the code to report.
-- mutant: tools.gatherer.x_committed_pi_files__mutmut_33
-  reason: >-
-    Leaving out check gives subprocess.run its default of False, the value the
-    code passes, so a failing git show still returns its result.
+    Omitting check uses subprocess.run's default False, the value the function
+    already passes, so failure still returns a result for the function to inspect.
 - mutant: tools.gatherer.x_cap__mutmut_45
   reason: >-
     bytes.rfind reads a start of None as the start of the data, the same as 0,
     so the last newline before the limit is found at the same place.
+- mutant: tools.gatherer.x_committed_head__mutmut_6
+  reason: >-
+    subprocess.run treats check only for truth, and None is false like False,
+    so a failing git call still returns its result for committed_head to inspect.
+- mutant: tools.gatherer.x_committed_head__mutmut_9
+  reason: >-
+    Leaving check out gives subprocess.run its default of False, which the code
+    already passes, so a failing git call still returns its result.
+- mutant: tools.gatherer.x_load_reads__mutmut_4
+  reason: >-
+    subprocess.run treats check only for truth, and None is false like False,
+    so a missing reads.toml at HEAD still returns its result for load_reads to inspect.
+- mutant: tools.gatherer.x_load_reads__mutmut_7
+  reason: >-
+    Leaving check out gives subprocess.run its default of False, which the code
+    already passes, so a missing reads.toml at HEAD still returns its result.
+- mutant: tools.gatherer.x_hidden_files__mutmut_6
+  reason: >-
+    os.walk follows a link only when followlinks is true, and None is false like
+    False, so the walk still lists links without entering them.
+- mutant: tools.gatherer.x_hidden_files__mutmut_8
+  reason: >-
+    Leaving followlinks out gives os.walk its default of False, which the code
+    already passes, so the walk still lists links without entering them.
+- mutant: tools.gatherer.x_launch__mutmut_1
+  reason: >-
+    The only caller, main, always passes dry_run explicitly, so the parameter's
+    default never takes effect and no command line can reach it.
+- mutant: tools.gatherer.x_places__mutmut_5
+  reason: >-
+    Starting each run's end at 0 instead of one past its start only adds ends
+    at or before the start. Those runs hold no lines, and no form matches an
+    empty run: run_matches skips an empty text, and a form's tokens hold a word
+    of at least 3 characters, which two spaces cannot hold. So the first end
+    that matches, and every place found, are the same; only work is added.
+- mutant: tools.gatherer.x_main__mutmut_127
+  reason: >-
+    The invalid-argument path still exits 1, writes a nonempty message to standard
+    error, and makes no rig call. Requirement 1 does not specify the message text;
+    changing it to None changes only that unspecified wording.
+- mutant: tools.gatherer.x_main__mutmut_128
+  reason: >-
+    Adding XX around the invalid-argument message changes only wording that
+    requirement 1 leaves unspecified. The exit status, nonempty standard error,
+    and absence of a rig call are unchanged.
+- mutant: tools.gatherer.x_main__mutmut_129
+  reason: >-
+    Lowercasing ASCII in the invalid-argument message changes only wording that
+    requirement 1 leaves unspecified. The exit status, nonempty standard error,
+    and absence of a rig call are unchanged.
+- mutant: tools.gatherer.x_main__mutmut_130
+  reason: >-
+    Uppercasing ASCII in the invalid-argument message changes only wording that
+    requirement 1 leaves unspecified. The exit status, nonempty standard error,
+    and absence of a rig call are unchanged.
+- mutant: tools.gatherer.x_main__mutmut_134
+  reason: >-
+    Changing strip("0") to strip("XX0XX") still strips zero. The preceding
+    ASCII-digit check excludes X from every valid count, so both expressions
+    classify every accepted count identically.
 - mutant: tools.idle_stop.x_why_not_stop__mutmut_12
   reason: >-
     The "protected" reason is never printed. The plan only asks whether a reason
@@ -764,21 +816,20 @@
     SQLite reads keywords, function names, table names and column names without
     regard to case, and no quoted string or parameter changes, so the query
     returns the same rows.
-- mutant: tools.idle_stop.xǁHistoryǁlast_stop_reason__mutmut_7
+- mutant: tools.idle_stop.xǁHistoryǁdeciding_stop_reason__mutmut_7
   reason: >-
-    SQLite reads keywords, function names, table names and column names without
-    regard to case, and no quoted string or parameter changes, so the query
-    returns the same rows.
-- mutant: tools.idle_stop.xǁHistoryǁlast_stop_reason__mutmut_10
+    The mutant lowercases SELECT, FROM and WHERE. SQLite reads these keywords
+    without regard to case; the quoted event type and parameter are unchanged,
+    so the same stop payloads are returned.
+- mutant: tools.idle_stop.xǁHistoryǁdeciding_stop_reason__mutmut_10
   reason: >-
-    SQLite reads keywords, function names, table names and column names without
-    regard to case, and no quoted string or parameter changes, so the query
-    returns the same rows.
-- mutant: tools.idle_stop.xǁHistoryǁlast_stop_reason__mutmut_11
+    The mutant lowercases ORDER BY. SQLite reads these keywords without regard
+    to case, so the same stop payloads are returned in the same sequence.
+- mutant: tools.idle_stop.xǁHistoryǁdeciding_stop_reason__mutmut_11
   reason: >-
-    SQLite reads keywords, function names, table names and column names without
-    regard to case, and no quoted string or parameter changes, so the query
-    returns the same rows.
+    The mutant uppercases the unquoted seq column name. SQLite matches column
+    names without regard to case, so the same stop payloads are returned in
+    the same sequence.
 - mutant: tools.idle_stop.xǁHistoryǁswitching__mutmut_7
   reason: >-
     SQLite reads keywords, function names, table names and column names without

@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { join } from "node:path";
 import { isContextOverflow, type AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent, ToolResultEventResult } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -7,8 +6,11 @@ import { Type } from "typebox";
 type CommandResult = { code: number; stdout: string; stderr: string };
 type Task = { action: "task"; id: string; source: string; body: string };
 type TakeResult = Task | { action: "idle" | "error"; message?: string };
-const WORKED = '{"citations":[{"path":"workflow-engine/tools/gatherer.py","line":16,"last_line":17,"contains":"WINDOW = 16384"}],"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}';
-const REMINDER = 'You have not called answer_row. Call it now, for example {"citations":[{"path":"...","line":16,"contains":"..."}],"answer":"..."}, or with no citations and an answer starting NOT FOUND:';
+// The model copies the shape it is shown, so no text it reads shows the call as JSON: a JSON
+// example made it write the arguments as plain text instead of calling the tool.
+const NEUTRAL_EXAMPLE = "For example, if the question were what port the proxy listens on, a call to answer_row would set citations to one entry with path proxy/config.yaml, line 3 and contains listen: 8080, and answer to The proxy listens on port 8080.";
+const REMINDER = "You have not called answer_row. Call it now, with the lines you found as citations, or with an empty citations list and an answer starting NOT FOUND:";
+const REFUSAL_LIMIT = 4;
 
 function reply(text: string, extra: { isError?: boolean; terminate?: boolean } = {}) {
   return { content: [{ type: "text" as const, text }], details: {}, ...extra };
@@ -29,7 +31,9 @@ export default function gatherer(pi: ExtensionAPI) {
   const resumed = new Set<string>();
 
   function script(cwd: string): string {
-    return join(cwd, "workflow-engine", "tools", "gatherer.py");
+    const path = process.env.GATHERER_SCRIPT;
+    if (!path) throw new Error("GATHERER_SCRIPT is missing");
+    return path;
   }
 
   function run(cwd: string, args: string[], input = "", signal?: AbortSignal): Promise<CommandResult> {
@@ -72,7 +76,7 @@ export default function gatherer(pi: ExtensionAPI) {
   function prompt(task: Task): string {
     return `Row ${task.id}. Question from ${task.source}:\n${task.body}\n` +
       "Answer with the answer_row tool. Results show line numbers and paths: cite them as shown, never\n" +
-      `count lines. For example:\n${WORKED}\n` +
+      `count lines. ${NEUTRAL_EXAMPLE}\n` +
       "If the files do not hold the answer, call answer_row with no citations and an answer that starts\n" +
       "NOT FOUND: and says where you looked.";
   }
@@ -142,6 +146,10 @@ export default function gatherer(pi: ExtensionAPI) {
 
   pi.on("tool_call", async (event, ctx) => {
     if (!active || event.toolName === "answer_row") return;
+    if (["read", "grep", "find", "ls"].includes(event.toolName) && typeof event.input.path === "string") {
+      const checked = await run(ctx.cwd, ["secret-check", "--path", event.input.path], "", ctx.signal);
+      if (checked.code !== 0) return { block: true, reason: "that file may hold a secret and is not read" };
+    }
     // An accepted answer in a batch with another call still gets one more model turn (G11);
     // nothing in that turn may run, and blocking with terminate ends the run.
     if (finished) return { block: true, reason: "row already answered", terminate: true };
@@ -201,17 +209,33 @@ export default function gatherer(pi: ExtensionAPI) {
     return { content: [{ type: "text" as const, text: result.stdout }] };
   }
 
+  // One count for both kinds of refused answer: a call gatherer.py refuses in execute, and a call
+  // Pi's schema check refuses before execute runs. The fourth fails the row and ends the run.
+  // finished is set before fail starts, so a refusal that arrives meanwhile is not counted again.
+  async function refuse(ctx: ExtensionContext, reason: string): Promise<void> {
+    refusedAnswers++;
+    if (refusedAnswers < REFUSAL_LIMIT || !active || finished) return;
+    finished = true;
+    await run(ctx.cwd, ["fail", active, `answer refused: ${reason}`]);
+    ctx.abort();
+  }
+
   pi.registerTool({
     name: "answer_row",
     label: "Answer row",
-    description: `Close the active row. citations: the lines that support your answer, each with path and line as results show them, last_line for a range of up to 12 lines, and contains, a few words copied from those lines. The tool quotes the lines itself. answer: two or three sentences. Example: ${WORKED}. With no citations, the answer must start NOT FOUND:.`,
+    description: "Close the active row. citations: the lines that support your answer, each with path and line as results show them, last_line for a range of up to 12 lines, and contains, a few words copied from those lines. The tool quotes the lines itself. answer: two or three sentences. With no citations, the answer must start NOT FOUND:.",
     parameters: Type.Object({
-      citations: Type.Optional(Type.Unknown({ description: "list of {path, line, last_line?, contains}" })),
-      answer: Type.Optional(Type.Unknown({ description: "two or three sentences, or NOT FOUND: what was searched" })),
+      citations: Type.Array(Type.Object({
+        path: Type.String(),
+        line: Type.Integer(),
+        last_line: Type.Optional(Type.Integer()),
+        contains: Type.String(),
+      }), { description: "the lines that support the answer" }),
+      answer: Type.String({ description: "two or three sentences, or NOT FOUND: what was searched" }),
     }),
     async execute(_id, params, signal, _update, ctx) {
       if (!active || finished) return reply("no active row", { isError: true });
-      const result = await run(ctx.cwd, ["answer", active], JSON.stringify(params), signal);
+      const result = await run(ctx.cwd, ["answer", active, "--looked", String(calls)], JSON.stringify(params), signal);
       if (result.code === 0) {
         finished = true;
         return reply("answer accepted", { terminate: true });
@@ -221,14 +245,22 @@ export default function gatherer(pi: ExtensionAPI) {
         ctx.abort();
         return reply(result.stderr, { isError: true, terminate: true });
       }
-      refusedAnswers++;
-      if (refusedAnswers >= 4) {
-        const failed = await run(ctx.cwd, ["fail", active, `answer refused: ${result.stderr.trim()}`], "", signal);
-        if (failed.code === 0) finished = true;
-        return reply(result.stderr, { isError: true, terminate: finished });
-      }
-      return reply(result.stderr, { isError: true });
+      await refuse(ctx, result.stderr.trim());
+      return reply(result.stderr, { isError: true, terminate: finished });
     },
+  });
+
+  // A call that fails Pi's schema check never reaches execute: Pi answers it with its own error
+  // and emits tool_execution_end with no durationMs. An abort also ends a call that way, with
+  // "Operation aborted", so nothing is counted once the run's signal is aborted.
+  pi.on("tool_execution_end", async (event, ctx) => {
+    if (event.toolName !== "answer_row" || !event.isError || event.durationMs !== undefined) return;
+    if (!active || finished || ctx.signal?.aborted) return;
+    const content = (event.result?.content ?? []) as { type: string; text?: string }[];
+    const text = content.map(part => part.type === "text" ? part.text ?? "" : "").join("");
+    // Pi appends the arguments after a blank line; the resolution keeps only the error.
+    const cut = text.indexOf("\n\nReceived arguments:");
+    await refuse(ctx, (cut >= 0 ? text.slice(0, cut) : text).trim());
   });
 
   // agent_end fires for every attempt, including one Pi's retry repeats, so only the last
@@ -248,9 +280,11 @@ export default function gatherer(pi: ExtensionAPI) {
     // Any other provider error is the service failing: the row stays in progress.
     if (lastReply?.stopReason === "error") return;
     const plain = lastReply?.content.filter(part => part.type === "text").map(part => part.text).join("").trim() ?? "";
+    let refusal = "";
     if (plain.startsWith("NOT FOUND:")) {
-      const result = await run(ctx.cwd, ["answer", active], JSON.stringify({ citations: [], answer: plain }), ctx.signal);
+      const result = await run(ctx.cwd, ["answer", active, "--looked", String(calls)], JSON.stringify({ citations: [], answer: plain }), ctx.signal);
       if (result.code === 0 || result.code === 3) { finished = true; return; }
+      if (result.code === 1 && result.stderr.trim().startsWith("answer refused:")) refusal = result.stderr.trim();
     }
     if (blockedCalls >= 5) {
       const result = await run(ctx.cwd, ["fail", active, "tool limit"], "", ctx.signal);
@@ -259,7 +293,7 @@ export default function gatherer(pi: ExtensionAPI) {
     }
     if (plainEnds++ === 0) {
       return {
-        entries: [...event.entries, { type: "custom_message" as const, customType: "gatherer-reminder", content: REMINDER, display: false }],
+        entries: [...event.entries, { type: "custom_message" as const, customType: "gatherer-reminder", content: refusal ? `${refusal} ${REMINDER}` : REMINDER, display: false }],
         continue: true,
       };
     }

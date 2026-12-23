@@ -63,6 +63,8 @@ To restore a chosen copy, stop the daemon with `rig daemon stop`. Decompress the
 
 Type `rigs-up` in a Ghostty window on the host or in dev. It brings every OpenRig team back and then opens herdr. If herdr is already running, rigs-up leaves it as it is. Unlocking the vault with `vu` is a separate step. The vault reference note `openrig-restart` has the manual fallback.
 
+On the host, rigs-up starts the dev container only through `dev-container.service`, tries the unit once more if it fails, and stops with a message instead of entering the container if it fails twice. The autostart window stays open after rigs-up ends, so press a key to close it.
+
 After the change has been merged, install a copy from the merged checkout:
 
 ```bash
@@ -97,11 +99,15 @@ systemctl --user enable dev-container.service
 systemctl --user enable --now rig-tiles.service
 ```
 
-The dev container is started by `dev-container.service`. Stop it with
-`systemctl --user stop dev-container.service`, because a container started by
-another process remains owned by that process. A container already running when
-the unit is first installed keeps its existing owner until it is restarted under
-the unit.
+Installing `dev-container.service` over a running container changes nothing until
+the unit next starts, which is at the next boot, and restarting the unit stops the
+container and every seat in it.
+
+`dev-container.service` is active only while the dev container runs, so
+`systemctl --user status dev-container.service` shows the container's real state.
+Stop the container with `systemctl --user stop dev-container.service`. If the
+container stops any other way, the unit goes inactive, and the next unit that
+needs the container starts it again through `dev-container.service`.
 
 ## Converging merged team seats
 
@@ -185,9 +191,12 @@ It follows two rules.
   is told to check its queue. For a timer, the seat is told which row's timer fired:
   OpenRig keeps retrying that reminder and delivers it within about 5 minutes of the
   wake. A seat with only parked rows and no fired timer stays stopped. A seat stopped by
-  anyone else, or for any other reason, is never woken. When a wake fails, the tool raises
-  one row for Operator naming the seat, the failed command and the cause of the wake, and
-  tries again next pass.
+  anyone else, or for any other reason, is never woken. A seat this tool stopped is still
+  woken after a reboot. `rigs-up` stops such a seat again when it restores the rigs, so
+  the tool looks past the stops `rigs-up` records there to the stop before them. A seat
+  stopped by hand stays down. When a wake fails, the tool raises one row for Operator
+  naming the seat, the failed command and the cause of the wake, and tries again next
+  pass.
 
 A Pi seat with parked rows is never stopped. Pi can take its reminders on the queue
 instead of in its pane, so a timer that fires at a stopped Pi seat might never show up as
@@ -245,24 +254,37 @@ that reading on the local model service instead. A caller puts a question on a q
 to it; the gatherer reads with read-only tools and answers with structured citations, each a path,
 a line or range of up to 12 lines, and a few words copied from those lines. Before the row closes,
 `tools/gatherer.py answer` checks that those words are really in the cited lines and then quotes the
-lines from the file itself, so every line the caller reads is the file's own. The quoted lines are
+lines from the file itself, so every line the caller reads is the file's own. A citation is found by
+its words and operators, ignoring quotes, commas, colons, semicolons and brackets. When its line
+number is wrong, it is moved to the one place in the file that holds them, or refused with the
+places named when there are several. The quoted lines are
 the evidence; the answer sentence, and any `NOT FOUND:`, is the gatherer's claim. Read results reach
 the model with their lines numbered, and grep and find results name files by a path it can cite as
 it stands, so the model never counts lines. A row it can't answer within
 its limits closes as `NOT ANSWERED: <reason>`, and the caller reads the files itself.
 
 The seat runs Pi 1.9.1 with the files in `agents/gatherer/pi/`: `models.json` and `settings.json`
-point it at the `gen` model with thinking and compaction off, `APPEND_SYSTEM.md` is its
+point it at the `gen` model with thinking on at `low` and compaction off, `APPEND_SYSTEM.md` is its
 instructions, and `extensions/gatherer.ts` keeps it on one row at a time. The extension pulls rows
 from the queue itself and treats every wake as a trigger only, drops earlier rows from each request,
-caps tool results against one shared token budget, and limits tool calls and refused answers. Every
-decision with a rule in it is a `gatherer.py` subcommand (`take`, `cap`, `answer`, `fail`), which the
-extension starts with `node:child_process` and its text on standard input.
+caps tool results against one shared token budget, and limits tool calls and refused answers.
+`gatherer.py answer` refuses any answer, `NOT FOUND:` included, until the row has made at least one
+`ls`, `find`, `grep` or `read` call. Every decision with a rule in it is a `gatherer.py`
+subcommand (`take`, `cap`, `answer`, `fail`), which the extension starts with
+`node:child_process` and its text on standard input.
 
 `gatherer.py launch -- <pi command>` is the seat's launch wrapper. It copies the four Pi files as
 committed at HEAD of the repository that holds the running script into the seat's agent folder, then
 starts Pi under `bwrap` with a clean environment and read-only binds of an allowlist of code and work
 folders. The lockbox, personal and school folders, SSH keys and tokens are absent inside it.
+The committed `agents/gatherer/reads.toml` selects owner repositories in `~/Documents`, named
+exceptions and the vault's readable children. The launcher masks secret-named files in those reads.
+It never walks `~/.npm-global`, which is bound only so Pi can run: Pi's dependencies include code
+files named `credentials.*`, and hiding them stops Pi loading its model provider.
+`launch --dry-run` lists its binds and masks without starting Pi. The seat's home is
+`~/.openrig/workspace/workflow-engine/local-helpers`; it holds nothing because Pi state lives in
+`~/.openrig/state/pi/<session>/`. After this change merges, the OpenRig owner creates that folder
+and changes the seat's `cwd` in `rigs/workflow-engine.yaml`.
 
 Three test files cover it. `tests/test_gatherer.py` runs in the ordinary Python job. The extension
 cases run real Pi against a fake model endpoint and a fake `rig`, and need Pi from the lock file:
@@ -278,7 +300,7 @@ namespaces, which GitHub's runners may refuse, so it runs on the laptop only:
 
 The seat itself is declared in `rigs/workflow-engine.yaml` by the OpenRig team, as
 `local-helpers-gatherer@workflow-engine` in the `local-helpers` pod, with `agents/gatherer/agent.yaml`
-as its agent spec. Its effort is `off`, which OpenRig passes to Pi as `--thinking off`. It declares no
+as its agent spec. Its effort is `low`, which OpenRig passes to Pi as `--thinking low`. It declares no
 `PI_CODING_AGENT_DIR`, because OpenRig gives each Pi seat its own agent folder and a declared one
 would select an account home that needs a login. An `escalates_to` edge sends a row it can't clear
 to `workstation-model-service-owner@workflow-engine` after OpenRig's 30-minute overdue check. Pi is installed

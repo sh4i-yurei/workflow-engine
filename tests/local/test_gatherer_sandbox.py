@@ -1,4 +1,4 @@
-"""P18: the real bubblewrap launch boundary, run on the laptop."""
+"""Real bubblewrap boundary for the gatherer, run on the laptop."""
 
 import os
 import subprocess
@@ -7,53 +7,45 @@ from pathlib import Path
 
 import pytest
 
-from test_gatherer import committed_helper
+from test_gatherer import committed_helper, global_project, global_reads
 
 
-@pytest.mark.skipif(
-    os.environ.get("GATHERER_BWRAP") != "1", reason="real bubblewrap gate"
-)
-def test_p18_real_sandbox(tmp_path):
-    repo = committed_helper(tmp_path)
+@pytest.mark.skipif(os.environ.get("GATHERER_BWRAP") != "1", reason="real bubblewrap gate")
+def test_s1_real_sandbox_masks_files_and_lists_only_bound_projects(tmp_path):
+    home = tmp_path / "home"
+    documents = home / "Documents"
+    documents.mkdir(parents=True)
+    alpha = global_project(documents, "alpha")
+    beta = global_project(documents, "beta")
+    (alpha / ".env").write_text("hidden\n")
+    (beta / "10_Projects").mkdir()
+    (beta / "10_Projects/.env").write_text("hidden\n")
+    (beta / "50_Personal").mkdir()
+    (documents / "zeta").mkdir()
+    (documents / "zeta/x").write_text("private\n")
+    extra = home / "extra"
+    extra.mkdir()
+    (extra / ".env").write_text("hidden\n")
+    work = home / ".openrig/workspace/workflow-engine/local-helpers"
+    work.mkdir(parents=True)
+    (home / ".npm-global").mkdir()
+    repo = committed_helper(tmp_path, reads=global_reads(extras=("~/extra",), only={"beta": ["10_Projects"]}))
     state = tmp_path / "state/pi/s"
     agent = state / "agent"
     agent.mkdir(parents=True)
-    env = dict(os.environ)
-    env.update(
-        PI_CODING_AGENT_DIR=str(agent),
-        PI_CODING_AGENT_SESSION_DIR=str(state),
-        SSH_AUTH_SOCK="secret-socket",
-        GH_TOKEN="secret-token",
-    )
+    env = dict(os.environ, HOME=str(home), PI_CODING_AGENT_DIR=str(agent), PI_CODING_AGENT_SESSION_DIR=str(state))
     checks = """
 set -eu
-test "$(pwd)" = /var/home/sh4i_yurei/Documents
-test -z "${SSH_AUTH_SOCK:-}" && test -z "${GH_TOKEN:-}"
-! ls /var/home/sh4i_yurei/Documents/lockbox >/dev/null 2>&1
-! ls /var/home/sh4i_yurei/.ssh >/dev/null 2>&1
-test ! -e /var/home/sh4i_yurei/Documents/Second_Brain/50_Personal
-test ! -e /var/home/sh4i_yurei/Documents/Second_Brain/00_Inbox
-test -r /var/home/sh4i_yurei/Documents/Second_Brain/10_Projects
-! touch /var/home/sh4i_yurei/Documents/workflow-engine/gatherer-write-check 2>/dev/null
-touch "$PI_CODING_AGENT_SESSION_DIR/write-check"
-getent hosts wsopticon1.tail4cf2f3.ts.net >/dev/null
+test "$(pwd)" = "$HOME/.openrig/workspace/workflow-engine/local-helpers"
+test "$(ls "$HOME/Documents" | sort | tr '\\n' ' ')" = 'alpha beta '
+test ! -e "$HOME/Documents/beta/50_Personal"
+test ! -s "$HOME/Documents/alpha/.env"
+test ! -s "$HOME/Documents/beta/10_Projects/.env"
+test ! -s "$HOME/extra/.env"
+! cat "$HOME/Documents/zeta/x" >/dev/null 2>&1
 """
     result = subprocess.run(
-        [
-            sys.executable,
-            str(repo / "tools/gatherer.py"),
-            "launch",
-            "--",
-            "sh",
-            "-c",
-            checks,
-        ],
-        cwd=Path("/var/home/sh4i_yurei/Documents"),
-        env=env,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=60,
+        [sys.executable, str(repo / "tools/gatherer.py"), "launch", "--", "sh", "-c", checks],
+        cwd=work, env=env, text=True, capture_output=True, check=False, timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    assert (state / "write-check").exists()

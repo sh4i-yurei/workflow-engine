@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import idle_stop
+from tools import idle_stop, rigs_up
 
 
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
@@ -312,7 +312,7 @@ class World:
         }
         self.event(node, "agent.activity", json.dumps(payload), minutes)
 
-    def stopped(self, node, reason, minutes):
+    def stopped(self, node, reason, minutes, operator="someone@somewhere"):
         payload = {
             "type": "session.stopped",
             "rigId": node["rigId"],
@@ -320,9 +320,14 @@ class World:
             "sessionId": "session-1",
             "sessionName": node["canonicalSessionName"],
             "reason": reason,
-            "operator": "someone@somewhere",
+            "operator": operator,
         }
         self.event(node, "session.stopped", json.dumps(payload), minutes)
+
+    def restore_stops(self, node, *minutes):
+        """The stops rigs-up records at each boot, oldest first."""
+        for moment in minutes:
+            self.stopped(node, rigs_up.RESTORE_STOP_REASON, moment, operator=None)
 
     def switch(self, node, phase):
         committed = (
@@ -1063,6 +1068,112 @@ def test_11_infrastructure_node_is_never_woken(world):
     world.add_stopped("a", "x", "idle-stop: idle 31 min", nodeKind="infrastructure")
     assert world.main("pass") == 0
     assert world.actions() == []
+
+
+# Reboots: the stops rigs-up records at boot don't hide who stopped a seat.
+
+HAND_STOP = "Role move to agents/project-manager, Mark's yes on qitem-20261210"
+
+
+def three_passes(world):
+    for minute in range(3):
+        moment = NOW + timedelta(minutes=minute)
+        assert idle_stop.main(["pass"], now=moment) == 0
+
+
+def test_restart_1_seat_idle_stop_stopped_is_woken_after_a_reboot(world, capsys):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 30 min")
+    world.restore_stops(seat, 10)
+    assert world.main("pass") == 0
+    assert world.actions() == [
+        ["launch", "a", "pod.x", "--json"],
+        ["send", "--verify", "x@a", WAKE_TEXT],
+    ]
+    assert capsys.readouterr().out == "woke x@a\n"
+
+
+def test_restart_2_three_reboots_still_wake_once(world, capsys):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 30 min")
+    world.restore_stops(seat, 15, 10, 5)
+    assert world.main("pass") == 0
+    assert world.actions() == [
+        ["launch", "a", "pod.x", "--json"],
+        ["send", "--verify", "x@a", WAKE_TEXT],
+    ]
+    assert capsys.readouterr().out == "woke x@a\n"
+
+
+@pytest.mark.parametrize("boots", [(10,), (15, 10, 5)])
+def test_restart_3_seat_stopped_by_hand_stays_down(world, boots):
+    seat = world.add_stopped("a", "x", HAND_STOP)
+    world.restore_stops(seat, *boots)
+    three_passes(world)
+    assert world.actions() == []
+
+
+@pytest.mark.parametrize("boots", [(), (10, 5)])
+def test_restart_4_seat_with_only_restore_stops_stays_down(world, boots):
+    seat = world.add_stopped("a", "x", rigs_up.RESTORE_STOP_REASON)
+    world.restore_stops(seat, *boots)
+    three_passes(world)
+    assert world.actions() == []
+
+
+def test_restart_5_hand_stop_after_idle_stop_decides(world):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 30 min")
+    world.stopped(seat, HAND_STOP, 15)
+    world.restore_stops(seat, 10)
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
+def test_restart_6_another_rigs_up_reason_decides(world):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 30 min")
+    world.stopped(seat, "rigs-up: something else", 10, operator=None)
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
+@pytest.mark.parametrize(
+    "payload", ["not json", "[]", '{"type": "session.stopped"}', '{"reason": 5}']
+)
+def test_restart_7_unreadable_stop_ends_the_walk(world, payload):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 30 min")
+    world.event(seat, "session.stopped", payload, 15)
+    world.restore_stops(seat, 10)
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
+@pytest.mark.parametrize("changes", [{"rows": 0}, {"intentionallyStopped": False}])
+def test_restart_8_other_wake_conditions_still_hold(world, changes):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 30 min", **changes)
+    world.restore_stops(seat, 10)
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
+def test_restart_9_status_names_only_the_seat_idle_stop_stopped(world, capsys):
+    ours = world.add_stopped("a", "x", "idle-stop: idle 30 min")
+    world.restore_stops(ours, 15, 10, 5)
+    by_hand = world.add_stopped("a", "y", HAND_STOP)
+    world.restore_stops(by_hand, 15, 10, 5)
+    assert world.main("status") == 0
+    assert capsys.readouterr().out == (
+        "would wake x@a (1 rows)\nprotected rig hq\nprotected rig kernel\n"
+    )
+    assert world.actions() == []
+
+
+def test_restart_10_newest_stop_ours_after_an_older_restore_stop_wakes(world):
+    seat = world.add_stopped("a", "x", rigs_up.RESTORE_STOP_REASON)
+    world.stopped(seat, "idle-stop: idle 40 min", 5)
+    assert world.main("pass") == 0
+    assert world.launches() == [["launch", "a", "pod.x", "--json"]]
+
+
+def test_restart_11_both_tools_name_the_same_restore_reason():
+    assert idle_stop.RESTORE_STOP_REASON == rigs_up.RESTORE_STOP_REASON
 
 
 # Case 12: protection does not apply to waking.
@@ -2147,6 +2258,37 @@ def test_p12_owed_timer_wakes_only_a_seat_idle_stop_stopped(world):
     world.park(ours, "q2", history=[("failed", 10)])
     assert world.main("pass") == 0
     assert world.actions() == wake_calls("y@a", "pod.y", timer_text("q2"))
+
+
+# A reboot between an idle-stop stop and a timer: the stop before rigs-up's
+# decides who may wake the seat, and the newest stop, rigs-up's included,
+# decides whether the timer is still owed.
+
+
+def test_reboot_then_a_failed_timer_wakes_the_seat(world, capsys):
+    seat = stopped_parked_seat(world)
+    world.restore_stops(seat, 15, 10)
+    world.park(seat, "q1", history=[("failed", 5)])
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q1"))
+    assert capsys.readouterr().out == "woke x@a\n"
+
+
+@pytest.mark.parametrize("failed", [15, 10])
+def test_timer_that_failed_by_the_newest_restore_stop_does_not_wake(world, failed):
+    seat = stopped_parked_seat(world)
+    world.restore_stops(seat, 10)
+    world.park(seat, "q1", history=[("failed", failed)])
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
+def test_failed_timer_after_a_reboot_leaves_a_hand_stopped_seat_down(world):
+    seat = stopped_parked_seat(world, reason=HAND_STOP)
+    world.restore_stops(seat, 10)
+    world.park(seat, "q1", history=[("failed", 5)])
+    assert world.main("pass") == 0
+    assert world.actions() == []
 
 
 # P13: status names each cause and changes nothing.

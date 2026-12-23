@@ -1,12 +1,13 @@
 [Unit]
-Description=Start the dev distrobox container once for every host entrant
+Description=Run while the dev distrobox container runs; the only starter of the container
 
 [Service]
-Type=oneshot
-RemainAfterExit=yes
+Type=simple
 TimeoutStartSec=20min
-ExecStart=/usr/bin/distrobox enter dev -- true
+ExecStartPre=/usr/bin/distrobox enter dev -- true
+ExecStart=/usr/bin/podman wait dev
 ExecStop=/usr/bin/podman stop dev
+SuccessExitStatus=1
 
 [Install]
 WantedBy=default.target

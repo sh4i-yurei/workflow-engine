@@ -1,0 +1,8 @@
+owner = "sh4i-yurei"
+roots = ["~/Documents"]
+deny = ["lockbox", "school_stuff", "engine-verify"]
+extras = ["~/Documents/pong_project", "~/Documents/worktrees/gatherer-acceptance", "~/.openrig/workspace"]
+secret_names = [".env", ".env.*", "*.pem", "*.key", "*.token", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.p12", "*.pfx", "*.kdbx", "*.age", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials*", "*.tfvars", "*.tfstate", "*.gpg", "*.pat", "*.jks"]
+
+[only]
+Second_Brain = ["05_Agents", "07_Issues", "10_Projects", "20_Buildlogs", "30_Posts", "40_Reference", "60_Operational_Manual", "70_Research", "INDEX.md"]

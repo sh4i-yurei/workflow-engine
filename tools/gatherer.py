@@ -2,17 +2,17 @@
 """Queue and sandbox operations for the local read-only gatherer seat."""
 
 import argparse
+import fnmatch
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 
-DOCUMENTS = Path("/var/home/sh4i_yurei/Documents")
-HOME = Path("/var/home/sh4i_yurei")
 WINDOW = 16384
 REPLY = 2048
 MARGIN = 4096
@@ -22,49 +22,253 @@ NO_ROOM = "[no room left for more reading: call answer_row now with what you fou
 STATE_CHANGED = 3
 RESOLUTION_LIMIT = 6000
 REFUSAL_LIMIT = 2000
+# The same sentence as NEUTRAL_EXAMPLE in the gatherer extension: prose, never a JSON call,
+# because the model copies a JSON example as text instead of calling the tool.
 ANSWER_EXAMPLE = (
-    '{"citations":[{"path":"workflow-engine/tools/gatherer.py",'
-    '"line":16,"last_line":17,"contains":"WINDOW = 16384"}],'
-    '"answer":"The window is 16,384 tokens and 2,048 are kept for the reply."}'
+    "For example, if the question were what port the proxy listens on, a call to "
+    "answer_row would set citations to one entry with path proxy/config.yaml, line 3 "
+    "and contains listen: 8080, and answer to The proxy listens on port 8080."
 )
 GREP_SPLIT = re.compile(r":(\d+): |-(\d+)- ")
+# A citation's words and operators: a run of word characters, or a run of the
+# characters that are none of whitespace, a word character, a quote mark, a
+# comma, a colon, a semicolon or a bracket. So "x": "off", matches x: off, while
+# operators such as != and . stay part of what must match.
+TOKEN = re.compile(r"\w+|[^\s\w\"'`,:;()\[\]{}]+")
+WORD = re.compile(r"\w+")
+# The most lines one citation covers, cited or found elsewhere in its file.
+RANGE_LIMIT = 12
+# The most places a refusal names when contains is in several.
+PLACES_SHOWN = 5
 PI_FILES = (
     "settings.json",
     "models.json",
     "APPEND_SYSTEM.md",
     "extensions/gatherer.ts",
 )
-CODE_FOLDERS = (
-    "workflow-engine",
-    "workflow-engine-backend",
-    "workflow-engine-wt-pods",
-    "claude-config",
-    "claude-config-wt",
-    "codex-config",
-    "keepbreathing-infra",
-    "keepbreathing",
-    "keepbreath-contact-api",
-    "jev-decision-layer",
-    "ci-workflows",
-    "dot-github",
-    "engine-verify",
-    "pong_project",
-)
-VAULT_FOLDERS = (
-    "05_Agents",
-    "07_Issues",
-    "10_Projects",
-    "20_Buildlogs",
-    "30_Posts",
-    "40_Reference",
-    "60_Operational_Manual",
-    "70_Research",
-    "INDEX.md",
-)
+POLICY_FILE = "agents/gatherer/reads.toml"
+POLICY_KEYS = {"owner", "roots", "deny", "extras", "secret_names", "only"}
 
 
 class GathererError(Exception):
     pass
+
+
+def home_path():
+    value = os.environ.get("HOME")
+    if not value or not Path(value).is_absolute():
+        raise GathererError("HOME must be an absolute path")
+    return Path(value)
+
+
+def policy_path(value, home):
+    return (
+        home
+        if value == "~"
+        else home / value[2:]
+        if value.startswith("~/")
+        else Path(value)
+    )
+
+
+def committed_head():
+    """The repository this script is in, and the commit its HEAD names."""
+    repository = Path(__file__).resolve().parent.parent
+    commit = subprocess.run(
+        ["git", "-C", str(repository), "rev-parse", "HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    if commit.returncode:
+        raise GathererError(
+            f"cannot identify repository at {repository}: "
+            f"{commit.stderr.decode(errors='replace').strip()}"
+        )
+    return repository, commit.stdout.decode().strip()
+
+
+def load_reads(repository, commit):
+    result = subprocess.run(
+        ["git", "-C", str(repository), "show", f"{commit}:{POLICY_FILE}"],
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode:
+        raise GathererError(f"HEAD lacks {POLICY_FILE}")
+    try:
+        value = tomllib.loads(result.stdout.decode())
+    except (UnicodeError, tomllib.TOMLDecodeError) as error:
+        raise GathererError(f"invalid TOML in {POLICY_FILE}: {error}") from error
+    if set(value) - POLICY_KEYS or POLICY_KEYS - set(value) - {"only"}:
+        raise GathererError(
+            f"reads.toml has missing or unknown keys: {set(value) ^ POLICY_KEYS}"
+        )
+    value.setdefault("only", {})
+    if not isinstance(value["owner"], str) or not re.fullmatch(
+        r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", value["owner"]
+    ):
+        raise GathererError("reads.toml owner is invalid")
+    for key in ("roots", "deny", "extras", "secret_names"):
+        if not isinstance(value[key], list) or any(
+            not isinstance(item, str) for item in value[key]
+        ):
+            raise GathererError(f"reads.toml {key} must be a list of strings")
+    if not value["roots"]:
+        raise GathererError("reads.toml roots is empty")
+    if any(
+        not (item == "~" or item.startswith(("~/", "/")))
+        for key in ("roots", "extras")
+        for item in value[key]
+    ):
+        raise GathererError("reads.toml roots and extras need absolute paths")
+    if any(not item or "/" in item or item in (".", "..") for item in value["deny"]):
+        raise GathererError("reads.toml deny needs folder names")
+    if not isinstance(value["only"], dict) or any(
+        not isinstance(name, str)
+        or not name
+        or "/" in name
+        or name in (".", "..")
+        or not isinstance(children, list)
+        or any(
+            not isinstance(child, str)
+            or not child
+            or "/" in child
+            or child in (".", "..")
+            for child in children
+        )
+        for name, children in value["only"].items()
+    ):
+        raise GathererError("reads.toml only needs folder names and child lists")
+    return value
+
+
+def origin_is_owned(config, owner):
+    try:
+        lines = config.read_text().splitlines()
+    except (OSError, UnicodeError):
+        return False
+    section = None
+    origins = 0
+    urls = []
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.endswith("\\") or '"' in line and not line.startswith("["):
+            return False
+        if line.startswith("["):
+            match = re.fullmatch(
+                r'\[([A-Za-z][A-Za-z0-9-]*)(?:\s+"([^"\n]+)")?\]', line
+            )
+            if not match:
+                return False
+            section = (match.group(1).lower(), match.group(2))
+            if section[0] in ("include", "includeif", "url"):
+                return False
+            if section == ("remote", "origin"):
+                origins += 1
+            continue
+        match = re.fullmatch(r"([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)", line)
+        if not match or section is None:
+            return False
+        if section == ("remote", "origin") and match.group(1).lower() == "url":
+            urls.append(match.group(2))
+    if origins != 1 or len(urls) != 1:
+        return False
+    pattern = rf"(?:https://github\.com/|git@github\.com:)({re.escape(owner)})/([A-Za-z0-9._-]+?)(?:\.git)?"
+    match = re.fullmatch(pattern, urls[0], re.IGNORECASE)
+    return bool(match and match.group(2) not in (".", ".."))
+
+
+def is_project(path, owner):
+    git = path / ".git"
+    head = git / "HEAD"
+    config = git / "config"
+    return (
+        path.is_dir()
+        and not path.is_symlink()
+        and git.is_dir()
+        and not git.is_symlink()
+        and head.is_file()
+        and not head.is_symlink()
+        and config.is_file()
+        and not config.is_symlink()
+        and origin_is_owned(config, owner)
+    )
+
+
+def discover_reads(policy, home):
+    paths = []
+    denied = []
+    found = set()
+    messages = []
+    roots = []
+    for root_value in policy["roots"]:
+        root = policy_path(root_value, home)
+        if not root.is_dir():
+            raise GathererError(f"root {root} does not exist")
+        roots.append(Path(os.path.realpath(root)))
+        for child in sorted(root.iterdir()):
+            if child.name in policy["deny"]:
+                denied.append(Path(os.path.realpath(child)))
+                messages.append(f"denied {child}")
+                continue
+            if not is_project(child, policy["owner"]):
+                continue
+            found.add(child.name)
+            if child.name in policy["only"]:
+                for name in policy["only"][child.name]:
+                    entry = child / name
+                    if entry.exists():
+                        paths.append(entry)
+                        messages.append(f"bind {entry}")
+                    else:
+                        messages.append(f"skipped missing {entry}")
+            else:
+                paths.append(child)
+                messages.append(f"bind {child}")
+    for name in policy["only"]:
+        if name not in found:
+            messages.append(f"skipped only {name}: no discovered project")
+    for extra_value in policy["extras"]:
+        extra = policy_path(extra_value, home)
+        real = Path(os.path.realpath(extra))
+        if any(real == item or real.is_relative_to(item) for item in denied):
+            messages.append(f"denied extra {extra}")
+            continue
+        if any(item.is_relative_to(real) for item in denied):
+            blocked = next(item for item in denied if item.is_relative_to(real))
+            raise GathererError(f"extra {extra} contains denied folder {blocked}")
+        if real in roots:
+            raise GathererError(f"extra {extra} is the root {real}")
+        if extra.exists():
+            paths.append(extra)
+            messages.append(f"bind extra {extra}")
+        else:
+            messages.append(f"skipped missing extra {extra}")
+    return list(dict.fromkeys(paths)), messages
+
+
+def hidden_files(paths, patterns):
+    for root in paths:
+        if root.is_file():
+            candidates = [root]
+        else:
+            candidates = (
+                Path(folder) / name
+                for folder, dirs, files in os.walk(root, followlinks=False)
+                for name in files
+            )
+        for path in candidates:
+            if (
+                path.is_file()
+                and not path.is_symlink()
+                and any(
+                    fnmatch.fnmatch(path.name.lower(), pattern.lower())
+                    for pattern in patterns
+                )
+            ):
+                yield path
 
 
 def call_rig(*args):
@@ -125,7 +329,13 @@ def resolve_path(name):
     """Resolve a tool path as Pi does: a leading @ is dropped, ~ is the home
     folder, and a relative path is taken against the working folder. Pi does
     not follow symlinks, so neither does this."""
-    return Path(os.path.abspath(os.path.expanduser(name.removeprefix("@"))))
+    home = home_path()
+    value = name.removeprefix("@")
+    if value == "~":
+        value = str(home)
+    elif value.startswith("~/"):
+        value = str(home / value[2:])
+    return Path(os.path.abspath(value))
 
 
 def first_lines(path, count):
@@ -171,8 +381,15 @@ def number_read(data, path, start, limit, shown):
 
 
 def citable_name(path, cwd):
-    """A path relative to the working folder when it is inside it, else absolute."""
-    return path.relative_to(cwd).as_posix() if path.is_relative_to(cwd) else str(path)
+    """Show paths under the working folder, then home, in their short forms."""
+    if path.is_relative_to(cwd):
+        return path.relative_to(cwd).as_posix()
+    home = home_path()
+    return (
+        "~/" + path.relative_to(home).as_posix()
+        if path.is_relative_to(home)
+        else str(path)
+    )
 
 
 def truncate_line(line):
@@ -301,10 +518,8 @@ def file_lines(path):
 
 
 def shape_error(rule):
-    """The refusal for arguments of the wrong shape, with a call that works."""
-    return Refused(
-        f"answer refused: {rule}. Call answer_row like this: {ANSWER_EXAMPLE}"
-    )
+    """The refusal for arguments of the wrong shape, with an example in prose."""
+    return Refused(f"answer refused: {rule}. Call answer_row again. {ANSWER_EXAMPLE}")
 
 
 def whole_number(value, name):
@@ -334,6 +549,53 @@ def contains_forms(value, path):
             if resolve_path(form[: split.start()]) == path:
                 forms.append(form[split.end() :])
     return {normalize_words(form) for form in forms}
+
+
+def match_form(form):
+    """One form of ``contains`` as it is looked for: its text, and its tokens
+    between spaces when it may also match by tokens.
+
+    Only a form whose words hold at least 6 word characters, one word of them
+    at least 3 long, matches by tokens, so a few short words can't match
+    nearly anywhere. Tokens never hold a space, so a space marks where each one
+    starts and ends."""
+    words = WORD.findall(form)
+    if sum(map(len, words)) >= 6 and any(len(word) >= 3 for word in words):
+        return form, " " + " ".join(TOKEN.findall(form)) + " "
+    return form, None
+
+
+def run_matches(forms, lines, tokens, start, end):
+    """Whether some form matches the file's lines from index start to end:
+    as a substring of their text, or by their tokens in order, one after
+    another, across the line breaks."""
+    quote = normalize_words(" ".join(lines[start:end]))
+    run = " " + " ".join(token for line in tokens[start:end] for token in line) + " "
+    return any(
+        (text and text in quote) or (wanted and wanted in run) for text, wanted in forms
+    )
+
+
+def places(forms, lines, tokens):
+    """The places a form matches in the whole file, in file order: runs of at
+    most RANGE_LIMIT lines, each as (first, last) counted from 1, that hold no
+    shorter run a form matches.
+
+    A run that matches still matches when it grows. So from each start only
+    the first end that matches can make a place, and it makes one when the run
+    without its first line doesn't match."""
+    found = []
+    for start in range(len(lines)):
+        for end in range(start + 1, min(start + RANGE_LIMIT, len(lines)) + 1):
+            if run_matches(forms, lines, tokens, start, end):
+                if not run_matches(forms, lines, tokens, start + 1, end):
+                    found.append((start + 1, end))
+                break
+    return found
+
+
+def span_text(first, last):
+    return f"{first}" if last == first else f"{first}-{last}"
 
 
 def citation_error(index, reference, rule, lines=None, first=None, last=None):
@@ -387,20 +649,28 @@ def build_answer(raw):
     """Build the resolution from the cited files' own lines."""
     citations, answer = parse_answer(raw)
     blocks = []
+    # Each cited file is read and split into tokens once per call, since the
+    # search tries every run of up to RANGE_LIMIT lines in it.
+    files = {}
     for index, (name, first, last, contains) in enumerate(citations, 1):
-        span = f"{first}" if last == first else f"{first}-{last}"
+        span = span_text(first, last)
         reference = f"{name}:{span}"
         if first < 1:
             raise citation_error(index, reference, "line must be at least 1")
         if last < first:
             raise citation_error(index, reference, "last_line is below line")
-        if last - first + 1 > 12:
-            raise citation_error(index, reference, "a range is at most 12 lines")
+        if last - first + 1 > RANGE_LIMIT:
+            raise citation_error(
+                index, reference, f"a range is at most {RANGE_LIMIT} lines"
+            )
         path = resolve_path(name)
-        try:
-            lines = file_lines(path)
-        except Refused as error:
-            raise citation_error(index, reference, str(error)) from None
+        if path not in files:
+            try:
+                lines = file_lines(path)
+            except Refused as error:
+                raise citation_error(index, reference, str(error)) from None
+            files[path] = lines, [TOKEN.findall(line) for line in lines]
+        lines, tokens = files[path]
         if last > len(lines):
             raise citation_error(
                 index,
@@ -419,13 +689,35 @@ def build_answer(raw):
                 first,
                 last,
             )
-        cited = lines[first - 1 : last]
-        quote = normalize_words(" ".join(cited))
-        if not any(form and form in quote for form in contains_forms(contains, path)):
+        forms = [match_form(form) for form in contains_forms(contains, path)]
+        if run_matches(forms, lines, tokens, first - 1, last):
+            blocks.append(f"{path}:{span}\n" + "\n".join(lines[first - 1 : last]))
+            continue
+        # Not in the cited lines: the citation moves only to the one place in
+        # the file that holds it, so it never lands on a line it may not mean.
+        found = places(forms, lines, tokens)
+        if not found:
             raise citation_error(
                 index, reference, "contains is not in these lines", lines, first, last
             )
-        blocks.append(f"{path}:{span}\n" + "\n".join(cited))
+        if len(found) > 1:
+            named = ", ".join(span_text(*place) for place in found[:PLACES_SHOWN])
+            if len(found) > PLACES_SHOWN:
+                named += f", and {len(found) - PLACES_SHOWN} more"
+            raise citation_error(
+                index,
+                reference,
+                f"contains is not in these lines; it is in more than one place: {named}",
+                lines,
+                first,
+                last,
+            )
+        [(start, end)] = found
+        cited_as = ("line " if last == first else "lines ") + span
+        blocks.append(
+            f"{path}:{span_text(start, end)} (cited as {cited_as})\n"
+            + "\n".join(lines[start - 1 : end])
+        )
     parts = [answer, *blocks] if answer.startswith("NOT FOUND:") else [*blocks, answer]
     resolution = "\n\n".join(parts)
     size = len(resolution.encode())
@@ -460,23 +752,12 @@ def close_row(row_id, resolution):
     return 0
 
 
-def committed_pi_files(agent_dir):
-    repository = Path(__file__).resolve().parent.parent
-    commit = subprocess.run(
-        ["git", "-C", str(repository), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if commit.returncode:
-        raise GathererError(
-            f"cannot identify repository at {repository}: {commit.stderr.strip()}"
-        )
+def committed_pi_files(agent_dir, repository, commit):
     files = {}
     for relative in PI_FILES:
         path = f"agents/gatherer/pi/{relative}"
         result = subprocess.run(
-            ["git", "-C", str(repository), "show", f"HEAD:{path}"],
+            ["git", "-C", str(repository), "show", f"{commit}:{path}"],
             capture_output=True,
             check=False,
         )
@@ -489,45 +770,55 @@ def committed_pi_files(agent_dir):
         target = agent_dir / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(contents)
-    print(f"gatherer Pi files from {commit.stdout.strip()}", file=sys.stderr)
+    print(f"gatherer Pi files from {commit}", file=sys.stderr)
 
 
-def allowed_paths():
-    paths = [DOCUMENTS / name for name in CODE_FOLDERS]
-    paths.extend(DOCUMENTS / "Second_Brain" / name for name in VAULT_FOLDERS)
-    acceptance = DOCUMENTS / "worktrees/gatherer-acceptance"
-    if acceptance.exists():
-        paths.append(acceptance)
-    paths.extend((HOME / ".openrig/workspace", HOME / ".npm-global"))
-    return paths
-
-
-def launch(command):
+def launch(command, dry_run=False):
+    home = home_path()
     agent_value = os.environ.get("PI_CODING_AGENT_DIR")
     if not agent_value:
         raise GathererError("PI_CODING_AGENT_DIR is missing")
     bwrap = shutil.which("bwrap")
     if not bwrap:
         raise GathererError("bwrap is missing from PATH")
-    cwd = Path(os.getcwd())
-    paths = allowed_paths()
-    if cwd != DOCUMENTS and not any(
-        cwd == path or path in cwd.parents for path in paths
-    ):
+    try:
+        cwd = Path(os.getcwd())
+    except FileNotFoundError as error:
+        folder = os.environ.get("PWD", "the current folder")
+        raise GathererError(f"working folder {folder} does not exist") from error
+    repository, commit = committed_head()
+    policy = load_reads(repository, commit)
+    reads, messages = discover_reads(policy, home)
+    # Pi's own install is bound for Pi to run, not to be read, so it is never
+    # walked for secret names: hiding its code breaks Pi.
+    runtime = home / ".npm-global"
+    paths = list(reads)
+    if runtime.exists():
+        paths = list(dict.fromkeys((*reads, runtime)))
+        messages.append(f"bind runtime {runtime}")
+    if not any(cwd == path or cwd.is_relative_to(path) for path in paths):
         raise GathererError(f"working folder {cwd} is outside the sandbox allowlist")
+    masks = list(dict.fromkeys(hidden_files(reads, policy["secret_names"])))
+    for message in messages:
+        print(message, file=sys.stderr)
+    for path in masks:
+        print(f"hidden {path}", file=sys.stderr)
+    if dry_run:
+        return
     agent_dir = Path(agent_value)
-    committed_pi_files(agent_dir)
+    committed_pi_files(agent_dir, repository, commit)
     state_dir = agent_dir.parent
     passed = {
         key: os.environ[key]
         for key in ("HOME", "USER", "LANG", "TERM")
         if key in os.environ
     }
-    passed["PATH"] = "/var/home/sh4i_yurei/.npm-global/bin:/usr/bin:/bin"
+    passed["PATH"] = f"{home}/.npm-global/bin:/usr/bin:/bin"
     passed.update(
         {key: value for key, value in os.environ.items() if key.startswith("OPENRIG_")}
     )
     passed["PI_CODING_AGENT_DIR"] = str(agent_dir)
+    passed["GATHERER_SCRIPT"] = str(Path(__file__).resolve())
     if "PI_CODING_AGENT_SESSION_DIR" in os.environ:
         passed["PI_CODING_AGENT_SESSION_DIR"] = os.environ[
             "PI_CODING_AGENT_SESSION_DIR"
@@ -554,16 +845,31 @@ def launch(command):
     )
     for path in paths:
         args.extend(("--ro-bind", str(path), str(path)))
+    for path in masks:
+        args.extend(("--ro-bind", "/dev/null", str(path)))
     args.extend(("--bind", str(state_dir), str(state_dir), "--chdir", str(cwd)))
     args.extend(("--unshare-pid", "--die-with-parent", "--new-session", *command))
     os.execv(bwrap, args)
 
 
+def secret_check(name):
+    policy = load_reads(*committed_head())
+    path = resolve_path(name)
+    real = Path(os.path.realpath(path))
+    if any(
+        fnmatch.fnmatch(base.lower(), pattern.lower())
+        for base in (path.name, real.name)
+        for pattern in policy["secret_names"]
+    ):
+        raise GathererError("that file may hold a secret and is not read")
+
+
 def main(argv):
     arguments = list(argv)
     if not arguments:
-        raise GathererError("expected take, cap, answer, fail or launch")
+        raise GathererError("expected take, cap, answer, fail, secret-check or launch")
     command = arguments.pop(0)
+    home_path()
     if command == "take":
         parser = argparse.ArgumentParser()
         parser.add_argument("--attempted", default="")
@@ -594,14 +900,35 @@ def main(argv):
                 )
             )
     elif command == "answer":
+        if (
+            len(arguments) != 3
+            or arguments[1] != "--looked"
+            or re.fullmatch(r"[0-9]+", arguments[2]) is None
+        ):
+            raise GathererError("expected answer <row> --looked <ASCII digit count>")
+        if not arguments[2].strip("0"):
+            raise Refused(
+                "answer refused: nothing has been looked at for this row yet. If the "
+                "question names a file, read it; otherwise grep the folder the "
+                "question names for one distinctive word or name from the question, "
+                "read around the matches with offset and limit, then call answer_row."
+            )
         resolution = build_answer(sys.stdin.read())
         return close_row(arguments[0], resolution)
     elif command == "fail":
         return close_row(arguments[0], f"NOT ANSWERED: {' '.join(arguments[1:])}")
     elif command == "launch":
+        dry_run = bool(arguments and arguments[0] == "--dry-run")
+        if dry_run:
+            arguments.pop(0)
         if arguments and arguments[0] == "--":
             arguments.pop(0)
-        launch(arguments)
+        launch(arguments, dry_run=dry_run)
+    elif command == "secret-check":
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--path", required=True)
+        options = parser.parse_args(arguments)
+        secret_check(options.path)
     else:
         raise GathererError(f"unknown command {command}")
     return 0

@@ -3,8 +3,8 @@ name: workflow-engine
 summary: The Workflow engine program, with its program manager and one project manager per active project (Workflow engine decision 49)
 managed_blocks:
   claude-code: CLAUDE.local.md
-# Every seat declares its model and effort (Token baseline decision 13, 2026-12-02): Opus 5.5
-# for Operator and project managers, Sonnet 5.5 for program managers and service owners, all at
+# Every seat declares its model and effort (Token baseline decision 13, 2026-12-02): Opus 5.6
+# for Operator and project managers, Sonnet 5.6 for program managers and service owners, all at
 # medium effort and never above high. Existing seats got `rig seat set-model` and
 # `rig seat set-effort`, whose saved choice overrides these lines from then on, as with
 # permissions: change both together.
@@ -48,7 +48,7 @@ pods:
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
         cold_start: true
-        model: claude-opus-5-5
+        model: claude-opus-5-6
         effort: medium
         profile: default
         env:
@@ -123,7 +123,7 @@ pods:
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
         runtime: claude-code
-        model: claude-sonnet-5-5
+        model: claude-sonnet-5-6
         effort: medium
         profile: default
         cold_start: true
@@ -165,7 +165,7 @@ pods:
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
         cold_start: true
-        model: claude-opus-5-5
+        model: claude-opus-5-6
         effort: medium
         profile: default
         env:
@@ -202,15 +202,16 @@ pods:
               required: true
       # The builder and reviewer seats that the build workflow (workflows/build.yaml) routes to
       # (Workflow engine decisions 51 and 52). Both start when queued work arrives for them (cold_start) instead
-      # of staying up between slices. The reviewer runs on Sonnet 5.5 at medium (Token baseline
+      # of staying up between slices. The reviewer runs on Sonnet 5.6 at medium (Token baseline
       # decision 13). The builder runs on Codex at the account's default model, because builds go
       # to Codex whenever it has usage (decision 51). While Codex is out, the pod's owner moves it
       # to Claude with `rig seat set-runtime` and notes the switch on the row.
       # Neither seat publishes: the owner pushes, opens the pull request and merges.
       # The builder's codex_permissions is a filesystem policy. It reads the whole machine but the
       # lockbox, and writes only the worktrees, the git folders of the repositories that builds
-      # run in (a worktree's git folder lives in its main repository), the slice files under the
-      # OpenRig workspace, its seat folder, its pod's queue state, the cache and temporary
+      # run in (a worktree's git folder lives in its main repository; for this pod that includes the
+      # fork clone of upstream OpenRig, whose worktrees go under ~/Documents/worktrees), the slice
+      # files under the OpenRig workspace, its seat folder, its pod's queue state, the cache and temporary
       # folders. So it can't write the vault, the team files, the role files or any .claude
       # folder. Network is on because `rig` reaches the daemon over 127.0.0.1, and a Codex
       # sandbox with network off can't (OpenRig #275). That also leaves git push, gh and the web
@@ -244,6 +245,7 @@ pods:
             "~/Documents/claude-config/.git": write
             "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/openrig-upstream/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/openrig-team-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/openrig": write
@@ -253,7 +255,7 @@ pods:
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
         runtime: claude-code
-        model: claude-sonnet-5-5
+        model: claude-sonnet-5-6
         effort: medium
         profile: default
         cold_start: true
@@ -295,7 +297,7 @@ pods:
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
         cold_start: true
-        model: claude-opus-5-5
+        model: claude-opus-5-6
         effort: medium
         profile: default
         env:
@@ -369,7 +371,7 @@ pods:
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
         runtime: claude-code
-        model: claude-sonnet-5-5
+        model: claude-sonnet-5-6
         effort: medium
         profile: default
         cold_start: true
@@ -411,7 +413,7 @@ pods:
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
         cold_start: true
-        model: claude-opus-5-5
+        model: claude-opus-5-6
         effort: medium
         profile: default
         env:
@@ -485,7 +487,7 @@ pods:
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
         runtime: claude-code
-        model: claude-sonnet-5-5
+        model: claude-sonnet-5-6
         effort: medium
         profile: default
         cold_start: true
@@ -527,7 +529,7 @@ pods:
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
         cold_start: true
-        model: claude-opus-5-5
+        model: claude-opus-5-6
         effort: medium
         profile: default
         env:
@@ -602,7 +604,7 @@ pods:
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
         runtime: claude-code
-        model: claude-sonnet-5-5
+        model: claude-sonnet-5-6
         effort: medium
         profile: default
         cold_start: true
@@ -645,7 +647,7 @@ pods:
         agent_ref: "local:../agents/program-manager"
         runtime: claude-code
         cold_start: true
-        model: claude-sonnet-5-5
+        model: claude-sonnet-5-6
         effort: medium
         profile: workflow-engine
         env:
@@ -693,7 +695,9 @@ pods:
   # and extension from agents/gatherer/pi/ at this checkout's HEAD. There is no
   # PI_CODING_AGENT_DIR under env: OpenRig gives every Pi seat its own agent directory, and
   # declaring one would select an account home that must hold an auth.json. The model
-  # service's dummy key is in models.json, so the seat needs no login.
+  # service's dummy key is in models.json, so the seat needs no login. Its working folder is its
+  # own empty home, named after the rig and pod (slice 03 of local helpers); the launcher works
+  # out what it may read from the machine at each launch, so it does not sit in ~/Documents.
   - id: local-helpers
     label: Local helpers
     members:
@@ -702,10 +706,10 @@ pods:
         runtime: pi
         cold_start: true
         model: llamaswap/gen
-        effort: "off"
+        effort: "low"
         profile: default
         launch_wrapper: ["/usr/bin/python3", "/var/home/sh4i_yurei/Documents/workflow-engine/tools/gatherer.py", "launch", "--"]
-        cwd: "/var/home/sh4i_yurei/Documents"
+        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/local-helpers"
 
 # A gathering row the gatherer can't clear reaches the workstation model service's owner, which
 # asked for the seat, after OpenRig's 30-minute overdue check.

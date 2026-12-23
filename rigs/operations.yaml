@@ -3,8 +3,8 @@ name: operations
 summary: The Operations project, and for now the Infrastructure service owner (Workflow engine decision 49)
 managed_blocks:
   claude-code: CLAUDE.local.md
-# Every seat declares its model and effort (Token baseline decision 13, 2026-12-02): Opus 5.5
-# for Operator and project managers, Sonnet 5.5 for program managers and service owners, all at
+# Every seat declares its model and effort (Token baseline decision 13, 2026-12-02): Opus 5.6
+# for Operator and project managers, Sonnet 5.6 for program managers and service owners, all at
 # medium effort and never above high. Existing seats got `rig seat set-model` and
 # `rig seat set-effort`, whose saved choice overrides these lines from then on, as with
 # permissions: change both together.
@@ -48,7 +48,7 @@ pods:
         agent_ref: "local:../agents/service-owner"
         runtime: claude-code
         cold_start: true
-        model: claude-sonnet-5-5
+        model: claude-sonnet-5-6
         effort: medium
         profile: infrastructure
         env:
@@ -122,7 +122,7 @@ pods:
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
         runtime: claude-code
-        model: claude-sonnet-5-5
+        model: claude-sonnet-5-6
         effort: medium
         profile: default
         cold_start: true
@@ -165,7 +165,7 @@ pods:
         agent_ref: "local:../agents/project-manager"
         runtime: claude-code
         cold_start: true
-        model: claude-opus-5-5
+        model: claude-opus-5-6
         effort: medium
         profile: default
         env:
