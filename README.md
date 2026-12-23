@@ -144,6 +144,8 @@ and can be repeated. Abandoned switches back off from 5 minutes up to 6 hours. `
 shows whether Codex's switch-model menu reminder is hidden; `pass` warns when it is shown.
 The tool leaves stopped seats alone and records switches on a claimed row, or informs
 the pod owner when there is no row.
+`--claude-model ID` and `--claude-effort LEVEL` set the Claude tier for a move to
+Claude; the timer supplies both values in `systemd/codex-limits.service`.
 
 After this change is merged, install copies from the merged checkout on the host:
 

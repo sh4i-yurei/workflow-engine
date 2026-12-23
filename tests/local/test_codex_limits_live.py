@@ -1,9 +1,11 @@
-"""Owner-run L1-L3 against a disposable codex-limits-test-* rig.
+"""L1-L3 and the Claude side of L8 against a disposable codex-limits-test-* rig.
 
-Set CODEX_LIMITS_LIVE=1, CODEX_LIMITS_LIVE_CASE=L1|L2|L3,
+Set CODEX_LIMITS_LIVE=1, CODEX_LIMITS_LIVE_CASE=L1|L2|L3|L8,
 CODEX_LIMITS_LIVE_RIG, CODEX_LIMITS_LIVE_SEAT, and CODEX_LIMITS_LIVE_RIGS_DIR.
 For L1, set CODEX_LIMITS_LIVE_ROW to a claimed in-progress row. Before L2,
 close that row and wait for the seat to be idle. Before L3, stop the seat.
+For L8, set CODEX_LIMITS_LIVE_ROW to a claimed in-progress hold row and
+save the Claude process line before closing it and running the return pass.
 Each test changes only the named disposable seat and temporary rollout home.
 """
 
@@ -173,3 +175,40 @@ def test_l3_stopped_seat_remains_stopped(tmp_path):
     assert after["sessionStatus"] == seat["sessionStatus"]
     assert after["runtime"] == before_runtime
     assert after["intentionallyStopped"] is True
+
+
+def test_l8_claude_tier_on_move(tmp_path, capsys):
+    seat, rigs_dir = live_setup("L8")
+    assert seat["runtime"] == "codex" and seat["sessionStatus"] == "running"
+    row_id = os.environ["CODEX_LIMITS_LIVE_ROW"]
+    row = json.loads(command("rig", "queue", "show", row_id, "--full", "--json"))
+    assert row["state"] == "in-progress"
+    assert row["destinationSession"] == seat["canonicalSessionName"]
+    home = rollout(tmp_path, 100, datetime.now(timezone.utc) + timedelta(minutes=10))
+    assert (
+        codex_limits.main(
+            [
+                "pass",
+                "--codex-home",
+                str(home),
+                "--rigs-dir",
+                rigs_dir,
+                "--rig",
+                seat["rigName"],
+                "--claude-model",
+                "claude-sonnet-5-6",
+                "--claude-effort",
+                "medium",
+            ]
+        )
+        == 0
+    )
+    after = wait_runtime(seat["canonicalSessionName"], "claude-code")
+    assert after["model"] == "claude-sonnet-5-6"
+    output = capsys.readouterr().out
+    assert (
+        f"Moved {seat['canonicalSessionName']} to claude-code (claude-sonnet-5-6):"
+        in output
+    )
+    held = json.loads(command("rig", "queue", "show", row_id, "--full", "--json"))
+    assert held["state"] == "in-progress"

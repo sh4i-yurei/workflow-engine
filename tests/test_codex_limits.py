@@ -105,6 +105,14 @@ def test_host_restart_preserves_explicit_arguments(host_restart):
     assert calls[0][0][-3:] == ["status", "--codex-home", "/x"]
 
 
+def test_host_restart_preserves_claude_tier_arguments(host_restart):
+    calls, inside_calls = host_restart
+    flags = ["--claude-model", "claude-sonnet-5-6", "--claude-effort", "medium"]
+    assert codex_limits.main(["pass", *flags]) == 0
+    assert calls[0][0][-5:] == ["pass", *flags]
+    assert inside_calls == []
+
+
 def test_host_restart_uses_process_arguments_when_omitted(host_restart, monkeypatch):
     import sys
 
@@ -345,6 +353,215 @@ def kernel_seat(**changes):
     )
 
 
+def tier_call(setup, action="pass", *flags):
+    home, rigs, _, _, _ = setup
+    try:
+        return codex_limits.main(
+            [action, "--codex-home", str(home), "--rigs-dir", str(rigs), *flags],
+            now=T,
+        )
+    except SystemExit as exc:
+        return exc.code
+
+
+def test_s04_claude_move_carries_both_tier_flags(setup):
+    _, _, rig, write, _ = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    assert (
+        tier_call(
+            setup,
+            "pass",
+            "--claude-model",
+            "claude-sonnet-5-6",
+            "--claude-effort",
+            "medium",
+        )
+        == 0
+    )
+    assert switches(rig) == [
+        [
+            "rig",
+            "seat",
+            "set-runtime",
+            SEAT,
+            "--runtime",
+            "claude-code",
+            "--reason",
+            f"Codex limited until {RESET} UTC",
+            "--model",
+            "claude-sonnet-5-6",
+            "--effort",
+            "medium",
+        ]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("flag", "value", "tail"),
+    [
+        ("--claude-model", "claude-sonnet-5-6", ["--model", "claude-sonnet-5-6"]),
+        ("--claude-effort", "medium", ["--effort", "medium"]),
+    ],
+)
+def test_s04_independent_tier_flags(setup, flag, value, tail):
+    _, _, rig, write, _ = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    assert tier_call(setup, "pass", flag, value) == 0
+    assert switches(rig)[0][6:] == [
+        "--reason",
+        f"Codex limited until {RESET} UTC",
+        *tail,
+    ]
+
+
+def test_s04_repeated_flags_use_last_value(setup):
+    _, _, rig, write, _ = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    assert (
+        tier_call(
+            setup,
+            "pass",
+            "--claude-model",
+            "old",
+            "--claude-model",
+            "claude-sonnet-5-6",
+            "--claude-effort",
+            "low",
+            "--claude-effort",
+            "medium",
+        )
+        == 0
+    )
+    assert switches(rig)[0][-4:] == [
+        "--model",
+        "claude-sonnet-5-6",
+        "--effort",
+        "medium",
+    ]
+
+
+def test_s04_codex_return_omits_claude_tier(setup, capsys):
+    _, _, rig, _, _ = setup
+    rig.seats = [seat(runtime="claude-code"), owner()]
+    assert (
+        tier_call(
+            setup,
+            "pass",
+            "--claude-model",
+            "claude-sonnet-5-6",
+            "--claude-effort",
+            "medium",
+        )
+        == 0
+    )
+    assert switches(rig) == [
+        [
+            "rig",
+            "seat",
+            "set-runtime",
+            SEAT,
+            "--runtime",
+            "codex",
+            "--reason",
+            "no Codex usage records found",
+        ]
+    ]
+    message = f"Moved {SEAT} to codex: no Codex usage records found; switch 01SWITCH."
+    assert capsys.readouterr().out == message + "\n"
+    assert [c for c in rig.calls if c[1] == "send"] == [
+        ["rig", "send", "--verify", "p-owner@r", message]
+    ]
+
+
+@pytest.mark.parametrize("flag", ["--claude-model", "--claude-effort"])
+def test_s04_empty_tier_value_is_usage_error_before_rig(setup, capsys, flag):
+    _, _, rig, _, _ = setup
+    assert tier_call(setup, "pass", flag, "") == 2
+    assert rig.calls == []
+    error = capsys.readouterr().err
+    assert error.splitlines()[-1] == f"codex-limits: error: {flag} value is empty"
+    assert "unrecognized arguments" not in error
+
+
+def test_s04_status_reports_tier_or_defaults(setup, capsys):
+    assert (
+        tier_call(
+            setup,
+            "status",
+            "--claude-model",
+            "claude-sonnet-5-6",
+            "--claude-effort",
+            "medium",
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.splitlines()[:2] == [
+        "not limited",
+        "claude tier: claude-sonnet-5-6, medium",
+    ]
+    assert tier_call(setup, "status") == 0
+    assert capsys.readouterr().out.splitlines()[:2] == [
+        "not limited",
+        "claude tier: default, default",
+    ]
+
+
+def test_s04_move_note_names_model_and_keeps_resume_nudge(setup, capsys):
+    _, _, rig, write, _ = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    rig.row = ROW
+    assert (
+        tier_call(
+            setup,
+            "pass",
+            "--claude-model",
+            "claude-sonnet-5-6",
+            "--claude-effort",
+            "medium",
+        )
+        == 0
+    )
+    message = f"Moved {SEAT} to claude-code (claude-sonnet-5-6): Codex limited until {RESET} UTC; switch 01SWITCH."
+    assert capsys.readouterr().out == message + "\n"
+    assert next(c for c in rig.calls if c[1:3] == ["queue", "update"])[-1] == message
+    assert next(c for c in rig.calls if c[1] == "send") == [
+        "rig",
+        "send",
+        "--verify",
+        SEAT,
+        f"Codex hit its usage limit and this seat is now on Claude. Resume {ROW}.",
+    ]
+
+
+def test_s04_refused_model_keeps_failure_note_and_backoff(setup, capsys):
+    _, _, rig, write, _ = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    rig.row = ROW
+    rig.fail_switch = True
+    flags = ("--claude-model", "refused-model", "--claude-effort", "medium")
+    assert tier_call(setup, "pass", *flags) == 0
+    assert capsys.readouterr() == (
+        f"refused {SEAT} to claude-code\n",
+        f"Refused {SEAT} to claude-code: switch failed\n",
+    )
+    assert next(c for c in rig.calls if c[1:3] == ["queue", "update"])[-1] == (
+        f"Failed to move to claude-code: Codex limited until {RESET} UTC; switch failed"
+    )
+    switch_row(rig, SEAT, "codex", "claude-code", "abandoned", STAMP)
+    rig.calls.clear()
+    assert tier_call(setup, "pass", *flags) == 0
+    assert switches(rig) == []
+    assert (
+        capsys.readouterr().out
+        == f"backing off {SEAT} to claude-code until 2026-12-11T12:05:00Z\n"
+    )
+
+
 def test_s03_every_codex_seat_moves_to_claude_without_owner(setup, capsys):
     _, _, rig, write, call = setup
     write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
@@ -467,7 +684,7 @@ def test_s03_status_rig_filter_excludes_other_rigs(setup, capsys):
         == 0
     )
     assert capsys.readouterr().out == (
-        f"limited until {RESET}\n"
+        f"limited until {RESET}\nclaude tier: default, default\n"
         "would move queue-worker@kernel to claude-code\n"
         "model nudge hidden\n"
     )
@@ -556,7 +773,7 @@ def test_s03_status_shows_backoff_in_place_of_move(setup, capsys):
     switch_row(rig, SEAT, "claude-code", "codex", "abandoned", "2026-12-11T11:59:00Z")
     assert call("status") == 0
     assert capsys.readouterr().out == (
-        "not limited\nbacking off p-builder@r to codex until 2026-12-11T12:04:00Z\n"
+        "not limited\nclaude tier: default, default\nbacking off p-builder@r to codex until 2026-12-11T12:04:00Z\n"
         "model nudge hidden\n"
     )
 
@@ -628,7 +845,10 @@ def test_s03_model_nudge_status_and_pass(setup, capsys, contents, line):
     else:
         (home / "config.toml").unlink()
     assert call("status") == 0
-    assert capsys.readouterr().out == f"not limited\n{line}\n"
+    assert (
+        capsys.readouterr().out
+        == f"not limited\nclaude tier: default, default\n{line}\n"
+    )
     assert call("pass") == 0
     warning = "warning: Codex may stop seats at its switch-model menu; set [notice] hide_rate_limit_model_nudge = true\n"
     assert capsys.readouterr().err == ("" if line == "model nudge hidden" else warning)
@@ -638,21 +858,30 @@ def test_s03_undecodable_config_counts_as_nudge_shown(setup, capsys):
     home, _, _, _, call = setup
     (home / "config.toml").write_bytes(b"\xff")
     assert call("status") == 0
-    assert capsys.readouterr().out == "not limited\nmodel nudge shown\n"
+    assert (
+        capsys.readouterr().out
+        == "not limited\nclaude tier: default, default\nmodel nudge shown\n"
+    )
 
 
 def test_c1_primary_full_until_reset(setup, capsys):
     _, _, _, write, call = setup
     write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_c2_expired_reset_is_clear(setup, capsys):
     _, _, _, write, call = setup
     write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
     assert call(now=T + timedelta(hours=1, seconds=1)) == 0
-    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == "not limited\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_c3_secondary_full_controls_later_reset(setup, capsys):
@@ -671,7 +900,7 @@ def test_c3_secondary_full_controls_later_reset(setup, capsys):
     assert call() == 0
     assert (
         capsys.readouterr().out
-        == "limited until 2026-12-14T12:00:00Z\nmodel nudge hidden\n"
+        == "limited until 2026-12-14T12:00:00Z\nclaude tier: default, default\nmodel nudge hidden\n"
     )
 
 
@@ -691,7 +920,7 @@ def test_c4_error_uses_future_primary_reset(setup, capsys):
     assert call() == 0
     assert (
         capsys.readouterr().out
-        == "limited until 2026-12-11T14:00:00Z\nmodel nudge hidden\n"
+        == "limited until 2026-12-11T14:00:00Z\nclaude tier: default, default\nmodel nudge hidden\n"
     )
 
 
@@ -711,7 +940,7 @@ def test_c5_error_uses_window_duration_when_reset_past(setup, capsys):
     assert call() == 0
     assert (
         capsys.readouterr().out
-        == "limited until 2026-12-11T17:00:00Z\nmodel nudge hidden\n"
+        == "limited until 2026-12-11T17:00:00Z\nclaude tier: default, default\nmodel nudge hidden\n"
     )
 
 
@@ -725,14 +954,20 @@ def test_c6_new_clear_record_ends_error(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == "not limited\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_c7_premium_null_windows_ignored(setup, capsys):
     _, _, _, write, call = setup
     write(1, [record(T, "token_count", limit_id="premium")])
     assert call() == 0
-    assert capsys.readouterr() == ("not limited\nmodel nudge hidden\n", "")
+    assert capsys.readouterr() == (
+        "not limited\nclaude tier: default, default\nmodel nudge hidden\n",
+        "",
+    )
 
 
 def test_c8_reads_older_file_and_skips_junk(setup, capsys):
@@ -746,7 +981,10 @@ def test_c8_reads_older_file_and_skips_junk(setup, capsys):
         2, ["not json", {"timestamp": STAMP, "type": "event_msg"}], T.timestamp() + 10
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_c9_does_not_open_older_files(setup, monkeypatch):
@@ -922,7 +1160,7 @@ def test_c21_status_is_read_only_and_lists_candidate(setup, capsys):
     assert call() == 0
     assert (
         capsys.readouterr().out
-        == f"limited until {RESET}\nwould move {SEAT} to claude-code\nmodel nudge hidden\n"
+        == f"limited until {RESET}\nclaude tier: default, default\nwould move {SEAT} to claude-code\nmodel nudge hidden\n"
     )
     assert not any(c[1] in {"seat", "queue", "send"} for c in rig.calls)
 
@@ -1047,7 +1285,10 @@ def test_malformed_rollout_lines_are_skipped_and_latest_timestamps_win(setup, ca
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_rollout_without_final_newline_and_missing_sessions(setup, capsys):
@@ -1057,11 +1298,17 @@ def test_rollout_without_final_newline_and_missing_sessions(setup, capsys):
     )
     path.write_bytes(path.read_bytes().rstrip(b"\n"))
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
     path.unlink()
     (home / "sessions").rename(home / "old-sessions")
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == "not limited\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 @pytest.mark.parametrize("reset", ["bad", 10**100])
@@ -1071,7 +1318,10 @@ def test_invalid_reset_is_not_a_full_window(setup, capsys, reset):
         1, [record(T, "token_count", primary={"used_percent": 100, "resets_at": reset})]
     )
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == "not limited\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_invalid_window_minutes_does_not_invent_expiry(setup, capsys):
@@ -1083,7 +1333,10 @@ def test_invalid_window_minutes_does_not_invent_expiry(setup, capsys):
     )
     write(1, [rate, record(T, "task_complete")])
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == "not limited\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_bad_team_files_are_skipped_without_hiding_valid_one(setup, capsys):
@@ -1162,7 +1415,10 @@ def test_cli_entrypoint_reports_status(setup, monkeypatch, capsys):
     with pytest.raises(SystemExit) as result:
         runpy.run_module("tools.codex_limits", run_name="__main__")
     assert result.value.code == 0
-    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == "not limited\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_empty_rollout_and_unrelated_events_are_ignored(setup, capsys):
@@ -1171,7 +1427,10 @@ def test_empty_rollout_and_unrelated_events_are_ignored(setup, capsys):
         1, ["", {"timestamp": STAMP, "type": "event_msg", "payload": {"type": "other"}}]
     )
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == "not limited\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_older_records_in_same_file_do_not_replace_newest(setup, capsys):
@@ -1190,7 +1449,10 @@ def test_older_records_in_same_file_do_not_replace_newest(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_rollout_order_uses_mtime_and_stops_at_equal_boundary(setup, monkeypatch):
@@ -1232,7 +1494,10 @@ def test_long_rollout_crosses_read_chunk_boundary(setup, capsys):
     with path.open("ab") as handle:
         handle.write(b"x" * 70000 + b"\n")
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_default_paths_and_help_banner(setup, monkeypatch, tmp_path, capsys):
@@ -1260,7 +1525,7 @@ def test_default_paths_and_help_banner(setup, monkeypatch, tmp_path, capsys):
     assert codex_limits.main(["status"], now=T) == 0
     assert (
         capsys.readouterr().out
-        == f"limited until {RESET}\nwould move {SEAT} to claude-code\nmodel nudge hidden\n"
+        == f"limited until {RESET}\nclaude tier: default, default\nwould move {SEAT} to claude-code\nmodel nudge hidden\n"
     )
     with pytest.raises(SystemExit) as result:
         codex_limits.main(["--help"])
@@ -1294,7 +1559,7 @@ def test_equal_reset_time_is_clear(setup, capsys):
     assert call("status", now=T) == 0
     assert (
         capsys.readouterr().out
-        == f"not limited\nwould move {SEAT} to codex\nmodel nudge hidden\n"
+        == f"not limited\nclaude tier: default, default\nwould move {SEAT} to codex\nmodel nudge hidden\n"
     )
 
 
@@ -1310,7 +1575,7 @@ def test_error_at_same_time_as_reset_uses_window_minutes(setup, capsys):
     assert call() == 0
     assert (
         capsys.readouterr().out
-        == "limited until 2026-12-11T17:00:00Z\nmodel nudge hidden\n"
+        == "limited until 2026-12-11T17:00:00Z\nclaude tier: default, default\nmodel nudge hidden\n"
     )
 
 
@@ -1328,7 +1593,10 @@ def test_premium_record_after_codex_record_does_not_replace_it(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_malformed_task_complete_error_is_ignored(setup, capsys):
@@ -1349,7 +1617,10 @@ def test_malformed_task_complete_error_is_ignored(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == "not limited\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == "not limited\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_unmanaged_or_stopped_seat_before_managed_seat_does_not_hide_it(setup):
@@ -1390,7 +1661,10 @@ def test_invalid_last_records_do_not_hide_earlier_rate(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_equal_mtime_boundary_avoids_opening_older_file(setup, monkeypatch):
@@ -1433,7 +1707,7 @@ def test_flat_seat_list_is_accepted(setup, capsys):
     assert call("status") == 0
     assert (
         capsys.readouterr().out
-        == f"not limited\nwould move {SEAT} to codex\nmodel nudge hidden\n"
+        == f"not limited\nclaude tier: default, default\nwould move {SEAT} to codex\nmodel nudge hidden\n"
     )
 
 
@@ -1530,7 +1804,7 @@ def test_invalid_primary_window_does_not_crash_status(setup, capsys):
     assert call() == 0
     assert (
         capsys.readouterr().out
-        == "limited until 2026-12-11T17:00:00Z\nmodel nudge hidden\n"
+        == "limited until 2026-12-11T17:00:00Z\nclaude tier: default, default\nmodel nudge hidden\n"
     )
 
 
@@ -1546,7 +1820,7 @@ def test_rate_without_primary_is_skipped_before_error_fallback(setup, capsys):
     assert call(now=T) == 0
     assert (
         capsys.readouterr().out
-        == "limited until 2026-12-11T17:00:00Z\nmodel nudge hidden\n"
+        == "limited until 2026-12-11T17:00:00Z\nclaude tier: default, default\nmodel nudge hidden\n"
     )
 
 
@@ -1564,7 +1838,10 @@ def test_missing_rate_limits_record_does_not_hide_valid_rate(setup, capsys):
         ],
     )
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
 
 
 def test_large_rollout_is_read_in_bounded_chunks(setup, monkeypatch, capsys):
@@ -1603,4 +1880,7 @@ def test_large_rollout_is_read_in_bounded_chunks(setup, monkeypatch, capsys):
 
     monkeypatch.setattr(Path, "open", bounded_open)
     assert call() == 0
-    assert capsys.readouterr().out == f"limited until {RESET}\nmodel nudge hidden\n"
+    assert (
+        capsys.readouterr().out
+        == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
+    )
