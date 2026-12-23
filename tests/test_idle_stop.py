@@ -1864,7 +1864,8 @@ def test_p01_parked_row_with_an_armed_timer_is_stopped(world, capsys):
 
 
 @pytest.mark.parametrize(
-    ("field", "state"), [("pendingWorkCount", "pending"), ("inProgressWorkCount", "in-progress")]
+    ("field", "state"),
+    [("pendingWorkCount", "pending"), ("inProgressWorkCount", "in-progress")],
 )
 def test_p02_recheck_finds_an_active_row(world, capsys, field, state):
     seat = world.add("a", "x")
@@ -2115,6 +2116,25 @@ def test_p08_newest_wake_entry_decides_over_an_older_one(world):
     assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q1"))
 
 
+def test_p08_later_wake_entry_of_another_row_does_not_hide_an_owed_timer(world):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1", history=[("failed", 10)])
+    other = world.add("a", "y", sessionStatus="exited", intentionallyStopped=False)
+    world.park(other, "q9")
+    assert world.main("pass") == 0
+    assert world.actions() == wake_calls("x@a", "pod.x", timer_text("q1"))
+
+
+def test_p08_failed_watchdog_wake_is_not_an_owed_timer(world):
+    seat = stopped_parked_seat(world)
+    world.queue_row(seat, "q1")
+    world.wake_entry("q1", "armed", "watchdog", "job-q1")
+    world.job("job-q1", seat)
+    world.history("job-q1", "failed", iso(10))
+    assert world.main("pass") == 0
+    assert world.actions() == []
+
+
 def test_p08_failure_at_the_same_moment_with_a_higher_id_is_newest(world):
     seat = stopped_parked_seat(world)
     job = world.park(seat, "q1")
@@ -2176,7 +2196,9 @@ def stopped_with_an_unreadable_stop_time(world, **changes):
     }
     fields.update(changes)
     seat = world.add("a", "x", **fields)
-    payload = json.dumps({"type": "session.stopped", "reason": "idle-stop: idle 31 min"})
+    payload = json.dumps(
+        {"type": "session.stopped", "reason": "idle-stop: idle 31 min"}
+    )
     world.event(seat, "session.stopped", payload, 0, created_at="garbage")
     world.park(seat, "q1", history=[("failed", 10)])
     return seat
