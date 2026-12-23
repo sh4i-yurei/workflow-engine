@@ -326,7 +326,18 @@ def failure_already_noted(row, target):
         return False
 
 
-def run_pass(entries, managed, until, rate, error, now, history=None, rigs=()):
+def run_pass(
+    entries,
+    managed,
+    until,
+    rate,
+    error,
+    now,
+    history=None,
+    rigs=(),
+    claude_model=None,
+    claude_effort=None,
+):
     history = history or {}
     limited = until is not None and until > now
     rows = claimed_rows()
@@ -345,9 +356,21 @@ def run_pass(entries, managed, until, rate, error, now, history=None, rigs=()):
             continue
         row = rows.get(seat)
         basis = basis_for(target, until, rate, error)
-        result = rig(
-            "seat", "set-runtime", seat, "--runtime", target, "--reason", basis
-        )
+        switch_args = [
+            "seat",
+            "set-runtime",
+            seat,
+            "--runtime",
+            target,
+            "--reason",
+            basis,
+        ]
+        if target == "claude-code":
+            if claude_model is not None:
+                switch_args.extend(("--model", claude_model))
+            if claude_effort is not None:
+                switch_args.extend(("--effort", claude_effort))
+        result = rig(*switch_args)
         if result.returncode:
             print(
                 f"Refused {seat} to {target}: {(result.stderr or result.stdout).strip()}",
@@ -363,6 +386,11 @@ def run_pass(entries, managed, until, rate, error, now, history=None, rigs=()):
         match = re.search(r"switch ([A-Za-z0-9]+)", result.stdout)
         switch_id = match.group(1) if match else "unknown"
         message = f"Moved {seat} to {target}: {basis}; switch {switch_id}."
+        if target == "claude-code" and claude_model is not None:
+            message = (
+                f"Moved {seat} to claude-code ({claude_model}): {basis}; "
+                f"switch {switch_id}."
+            )
         print(message)
         if row:
             note(row, message)
@@ -404,10 +432,16 @@ def main(argv=None, now=None):
     parser.add_argument("action", choices=("pass", "status"))
     parser.add_argument("--codex-home", type=Path, default=Path.home() / ".codex")
     parser.add_argument("--rig", action="append", default=[])
+    parser.add_argument("--claude-model")
+    parser.add_argument("--claude-effort")
     parser.add_argument(
         "--rigs-dir", type=Path, default=Path.home() / "Documents/workflow-engine/rigs"
     )
     args = parser.parse_args(argv)
+    if args.claude_model == "":
+        parser.error("--claude-model value is empty")
+    if args.claude_effort == "":
+        parser.error("--claude-effort value is empty")
     now = now or datetime.now(timezone.utc)
     rate, error = latest_records(args.codex_home)
     until = limit_until(rate, error)
@@ -422,6 +456,10 @@ def main(argv=None, now=None):
     hidden = nudge_hidden(args.codex_home)
     if args.action == "status":
         print(f"limited until {utc(until)}" if limited else "not limited")
+        print(
+            f"claude tier: {args.claude_model or 'default'}, "
+            f"{args.claude_effort or 'default'}"
+        )
         for entry, target in candidates(
             entries, managed, limited, return_sessions(history), args.rig
         ):
@@ -440,7 +478,18 @@ def main(argv=None, now=None):
             "set [notice] hide_rate_limit_model_nudge = true",
             file=sys.stderr,
         )
-    run_pass(entries, managed, until, rate, error, now, history, args.rig)
+    run_pass(
+        entries,
+        managed,
+        until,
+        rate,
+        error,
+        now,
+        history,
+        args.rig,
+        args.claude_model,
+        args.claude_effort,
+    )
     return 0
 
 
