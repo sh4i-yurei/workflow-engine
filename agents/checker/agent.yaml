@@ -1,0 +1,28 @@
+name: checker
+version: "1.0"
+description: "Checker: a local helper seat that flags claims unsupported by a readable source"
+
+defaults:
+  runtime: pi
+
+profiles:
+  default:
+    uses:
+      skills: []
+      guidance: []
+      subagents: []
+      plugins: []
+      runtime_resources: []
+
+resources:
+  guidance:
+    - id: role
+      path: guidance/role.md
+
+startup:
+  files:
+    - path: guidance/role.md
+      orientation: role
+      delivery_hint: send_text
+      required: true
+  actions: []

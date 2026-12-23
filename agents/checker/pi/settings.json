@@ -1,0 +1,7 @@
+{
+  "defaultProvider": "llamaswap",
+  "defaultModel": "gen",
+  "defaultThinkingLevel": "off",
+  "defaultTools": [],
+  "compaction": {"enabled": false}
+}
