@@ -286,6 +286,28 @@ def test_case_6_one_start_a_minute(seat, age, starts):
         assert abs(time.time() - stamp.stat().st_mtime) < 30
 
 
+@pytest.mark.parametrize("age,starts", [(0, 0), (60, 1)], ids=str)
+def test_case_6_the_minute_starts_at_the_stamp_and_ends_at_60s(
+    seat, monkeypatch, age, starts
+):
+    seat.run()
+    seat.finish()
+    stamped = 1_700_000_000
+    os.utime(seat.stamps / f"{SEAT}.stamp", (stamped, stamped))
+    monkeypatch.setattr(time, "time", lambda: float(stamped + age))
+    seat.run()
+    assert seat.starts() == 1 + starts
+
+
+def test_case_6_the_stamp_folder_is_private(seat):
+    previous = os.umask(0)
+    try:
+        seat.run()
+    finally:
+        os.umask(previous)
+    assert seat.stamps.stat().st_mode & 0o777 == 0o700
+
+
 def test_case_6_each_seat_has_its_own_minute(seat):
     seat.run()
     seat.run()
@@ -389,6 +411,12 @@ def test_case_12_the_seat_name_cannot_leave_the_stamp_folder(seat):
         for path in set(seat.tmp.rglob("*")) - before
     }
     assert made == {"runtime", "records", "out-1"}
+
+
+def test_case_12_an_ordinary_seat_name_is_kept(seat):
+    seat.set(OPENRIG_SESSION_NAME="QA-Lead_2.b@Team")
+    seat.run()
+    assert [path.name for path in seat.stamps.iterdir()] == ["QA-Lead_2.b@Team.stamp"]
 
 
 def test_case_13_input_that_is_not_json(seat):
