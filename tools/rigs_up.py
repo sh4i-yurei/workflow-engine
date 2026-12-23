@@ -113,6 +113,13 @@ def progress(message):
     print(f"rigs-up: {message}")
 
 
+def _inside_dev():
+    try:
+        return 'name="dev"' in Path("/run/.containerenv").read_text()
+    except OSError:
+        return False
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="rigs-up")
     parser.add_argument(
@@ -129,7 +136,7 @@ def main(argv=None):
     )
     options = parser.parse_args(argv)
 
-    if os.environ.get("CONTAINER_ID") != "dev":
+    if not _inside_dev():
         try:
             code = start_container_unit()
             if code:
