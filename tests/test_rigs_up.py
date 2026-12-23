@@ -37,6 +37,22 @@ def changed(names, **values):
     return seats
 
 
+@pytest.fixture(autouse=True)
+def container_marker(monkeypatch):
+    original = Path.read_text
+    marker = ['name="dev"\n']
+
+    def read_text(path, *args, **kwargs):
+        if path == Path("/run/.containerenv"):
+            if marker[0] is None:
+                raise FileNotFoundError(path)
+            return marker[0]
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    return lambda value: marker.__setitem__(0, value)
+
+
 @pytest.fixture
 def fake_rig(tmp_path, monkeypatch):
     binary = tmp_path / "rig"
@@ -90,6 +106,15 @@ def fake_rig(tmp_path, monkeypatch):
         "    sys.exit(3)\n"
     )
     binary.chmod(0o755)
+    systemctl = tmp_path / "systemctl"
+    systemctl.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "with (Path(__file__).parent / 'systemctl-calls').open('a') as log:\n"
+        "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+    )
+    systemctl.chmod(0o755)
     (tmp_path / "daemon-error").write_text(
         (FIXTURES / "rig-ps-daemon-down.stderr").read_text()
     )
@@ -97,7 +122,7 @@ def fake_rig(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
     monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
     (tmp_path / "empty-home").mkdir()
-    monkeypatch.setenv("CONTAINER_ID", "dev")
+    monkeypatch.delenv("CONTAINER_ID", raising=False)
     execs = []
     monkeypatch.setattr(
         os, "execvp", lambda file, args: execs.append([file, *args[1:]])
@@ -524,13 +549,11 @@ def test_stopped_advisor_returns(fake_rig, capsys):
     )
 
 
-@pytest.mark.parametrize("container", [None, "kali"])
-def test_host_reexec(fake_rig, capsys, monkeypatch, container):
+@pytest.mark.parametrize("marker", [None, 'name="kali"\n'])
+def test_host_reexec(fake_rig, capsys, monkeypatch, container_marker, marker):
     _, calls, execs = fake_rig
-    if container is None:
-        monkeypatch.delenv("CONTAINER_ID")
-    else:
-        monkeypatch.setenv("CONTAINER_ID", container)
+    container_marker(marker)
+    monkeypatch.delenv("CONTAINER_ID", raising=False)
     monkeypatch.setattr(
         rigs_up.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0)
     )
@@ -548,6 +571,59 @@ def test_host_reexec(fake_rig, capsys, monkeypatch, container):
     ]
     assert calls() == []
     assert printed(capsys) == (["rigs-up: entering the dev container"], "")
+
+
+def test_seat_shell_runs_in_place_without_container_id(fake_rig, capsys, tmp_path):
+    _, _, execs = fake_rig
+    assert rigs_up.main(ARGS) == 0
+    assert (tmp_path / "systemctl-calls").exists() is False
+    assert execs == [["herdr"]]
+    assert printed(capsys) == (
+        [
+            "rigs-up: step 1 of 4: every rig is already running",
+            "rigs-up: step 2 of 4: the kernel is already running",
+            f"rigs-up: step 3 of 4: {NORMAL}",
+            "rigs-up: step 4 of 4: told main-lead@hq the start is done; starting herdr",
+        ],
+        "",
+    )
+
+
+def test_host_path_ignores_container_id(
+    fake_rig, capsys, monkeypatch, container_marker
+):
+    _, _, execs = fake_rig
+    container_marker(None)
+    monkeypatch.setenv("CONTAINER_ID", "dev")
+    assert rigs_up.main(["--wait-seconds", "5"]) == 0
+    assert execs == [
+        [
+            "distrobox",
+            "enter",
+            "dev",
+            "--",
+            str(ROOT / "tools/rigs_up.py"),
+            "--wait-seconds",
+            "5",
+        ]
+    ]
+    assert printed(capsys) == (["rigs-up: entering the dev container"], "")
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected"),
+    [('name="dev"\n', True), ('name="other"\n', False), (OSError("unreadable"), False)],
+)
+def test_inside_dev_checks_container_marker(monkeypatch, marker, expected):
+    def read_text(path, *args, **kwargs):
+        assert path == Path("/run/.containerenv")
+        if isinstance(marker, OSError):
+            raise marker
+        return marker
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert hasattr(rigs_up, "_inside_dev")
+    assert rigs_up._inside_dev() is expected
 
 
 def test_queue_failure_still_opens_herdr(fake_rig, capsys, monkeypatch):
@@ -617,13 +693,13 @@ def test_entrypoint(fake_rig, monkeypatch):
     assert execs == [["herdr"]]
 
 
-def test_exec_gets_full_argument_lists(fake_rig, monkeypatch):
+def test_exec_gets_full_argument_lists(fake_rig, monkeypatch, container_marker):
     full = []
     monkeypatch.setattr(
         os, "execvp", lambda file, args: full.append([file, list(args)])
     )
     assert rigs_up.main(ARGS) == 0
-    monkeypatch.delenv("CONTAINER_ID")
+    container_marker(None)
     monkeypatch.setattr(
         rigs_up.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0)
     )
@@ -645,12 +721,14 @@ def test_exec_gets_full_argument_lists(fake_rig, monkeypatch):
     ]
 
 
-def test_host_reexec_without_arguments_forwards_sys_argv(fake_rig, monkeypatch):
+def test_host_reexec_without_arguments_forwards_sys_argv(
+    fake_rig, monkeypatch, container_marker
+):
     full = []
     monkeypatch.setattr(
         os, "execvp", lambda file, args: full.append([file, list(args)])
     )
-    monkeypatch.delenv("CONTAINER_ID")
+    container_marker(None)
     monkeypatch.setattr(
         rigs_up.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=0)
     )
@@ -695,11 +773,11 @@ GIVE_UP_LINE = (
 
 
 @pytest.fixture
-def host_unit(monkeypatch):
+def host_unit(monkeypatch, container_marker):
     """Fake the unit starts on the host: one outcome per systemctl call."""
     calls = []
     outcomes = []
-    monkeypatch.delenv("CONTAINER_ID", raising=False)
+    container_marker(None)
 
     def start(command, **kwargs):
         calls.append(("start", command))
@@ -766,7 +844,7 @@ def test_host_without_systemctl_does_not_enter(host_unit, capsys):
 
 @pytest.mark.parametrize("codes", [[0], [5, 0], [5, 5]])
 def test_host_unit_start_keeps_off_the_terminal(
-    fake_rig, tmp_path, monkeypatch, capfd, codes
+    fake_rig, tmp_path, monkeypatch, capfd, codes, container_marker
 ):
     _, _, execs = fake_rig
     (tmp_path / "systemctl-codes").write_text(json.dumps(codes))
@@ -787,7 +865,7 @@ def test_host_unit_start_keeps_off_the_terminal(
         "sys.exit(codes[0])\n"
     )
     binary.chmod(0o755)
-    monkeypatch.delenv("CONTAINER_ID")
+    container_marker(None)
     read_fd, write_fd = os.pipe()
     os.write(write_fd, b"y\n")
     os.close(write_fd)

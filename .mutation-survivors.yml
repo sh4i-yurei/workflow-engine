@@ -205,31 +205,31 @@
     subprocess.run already uses check=False by default, so dropping the
     argument leaves the call unchanged and a failed start still returns its
     exit code to main.
-- mutant: tools.rigs_up.x_main__mutmut_105
+- mutant: tools.rigs_up.x_main__mutmut_100
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "XXotherXX" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_106
+- mutant: tools.rigs_up.x_main__mutmut_101
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_124
+- mutant: tools.rigs_up.x_main__mutmut_119
   reason: >-
     An empty string and None both fail the list check on the next line, which
     prints the same "printed no seat list" line and sets the list to empty.
-- mutant: tools.rigs_up.x_main__mutmut_161
+- mutant: tools.rigs_up.x_main__mutmut_156
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "XXotherXX" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_162
+- mutant: tools.rigs_up.x_main__mutmut_157
   reason: >-
     down_seats treats every value other than "kernel" as "the rigs outside the
     kernel", so "OTHER" selects the same seats as "other".
-- mutant: tools.rigs_up.x_main__mutmut_322
+- mutant: tools.rigs_up.x_main__mutmut_317
   reason: >-
     False and None are both false in the only test of waiting_announced, and it
     is set to True right after the waiting line prints.
-- mutant: tools.rigs_up.x_main__mutmut_372
+- mutant: tools.rigs_up.x_main__mutmut_367
   reason: >-
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
     nanosecond. The run reads the real clock, so no input through the command
