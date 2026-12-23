@@ -813,6 +813,10 @@ pods:
   # service's dummy key is in models.json, so the seat needs no login. Its working folder is its
   # own empty home, named after the rig and pod (slice 03 of local helpers); the launcher works
   # out what it may read from the machine at each launch, so it does not sit in ~/Documents.
+  # Both helpers start fresh after a restart (restore_policy): each job arrives whole in its queue
+  # row, so no earlier conversation is needed, and Pi writes no session file for a seat whose
+  # model never answered, which made the checker's resume fail. OpenRig saves this value when a
+  # seat is added, so a seat that already exists keeps its old one until it is removed and added.
   - id: local-helpers
     label: Local helpers
     members:
@@ -820,6 +824,7 @@ pods:
         agent_ref: "local:../agents/gatherer"
         runtime: pi
         cold_start: true
+        restore_policy: relaunch_fresh
         model: llamaswap/gen
         effort: "low"
         profile: default
@@ -835,6 +840,7 @@ pods:
         agent_ref: "local:../agents/checker"
         runtime: pi
         cold_start: true
+        restore_policy: relaunch_fresh
         model: llamaswap/gen
         effort: "off"
         profile: default
