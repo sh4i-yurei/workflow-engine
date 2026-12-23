@@ -825,10 +825,28 @@ pods:
         profile: default
         launch_wrapper: ["/usr/bin/python3", "/var/home/sh4i_yurei/Documents/workflow-engine/tools/gatherer.py", "launch", "--"]
         cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/local-helpers"
+      # The checker, a second helper seat on the same local model (Workstation model service,
+      # local helpers slice 11). It answers checking rows by flagging each claim a readable source
+      # does not support. Its Pi extension runs tools/checker.py on every wake and never prompts
+      # the model itself, so thinking is off, as agents/checker/pi/settings.json sets it. It
+      # launches through checker.py, which reuses the gatherer's sandbox and copies the seat's Pi
+      # files from agents/checker/pi/ at this checkout's HEAD. It shares the pod's working folder.
+      - id: checker
+        agent_ref: "local:../agents/checker"
+        runtime: pi
+        cold_start: true
+        model: llamaswap/gen
+        effort: "off"
+        profile: default
+        launch_wrapper: ["/usr/bin/python3", "/var/home/sh4i_yurei/Documents/workflow-engine/tools/checker.py", "launch", "--"]
+        cwd: "/var/home/sh4i_yurei/.openrig/workspace/workflow-engine/local-helpers"
 
-# A gathering row the gatherer can't clear reaches the workstation model service's owner, which
-# asked for the seat, after OpenRig's 30-minute overdue check.
+# A gathering or checking row the helper seat can't clear reaches the workstation model service's
+# owner, which asked for both seats, after OpenRig's 30-minute overdue check.
 edges:
   - kind: escalates_to
     from: local-helpers.gatherer
+    to: workstation-model-service.owner
+  - kind: escalates_to
+    from: local-helpers.checker
     to: workstation-model-service.owner
