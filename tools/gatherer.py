@@ -46,6 +46,11 @@ PI_FILES = (
     "APPEND_SYSTEM.md",
     "extensions/gatherer.ts",
 )
+# Each seat this launcher starts, with the files it copies from agents/<name>/pi.
+AGENT_PI_FILES = {
+    "gatherer": PI_FILES,
+    "checker": ("settings.json", "models.json", "extensions/checker.ts"),
+}
 POLICY_FILE = "agents/gatherer/reads.toml"
 POLICY_KEYS = {"owner", "roots", "deny", "extras", "secret_names", "only"}
 
@@ -752,10 +757,10 @@ def close_row(row_id, resolution):
     return 0
 
 
-def committed_pi_files(agent_dir, repository, commit):
+def committed_pi_files(agent_dir, repository, commit, agent):
     files = {}
-    for relative in PI_FILES:
-        path = f"agents/gatherer/pi/{relative}"
+    for relative in AGENT_PI_FILES[agent]:
+        path = f"agents/{agent}/pi/{relative}"
         result = subprocess.run(
             ["git", "-C", str(repository), "show", f"{commit}:{path}"],
             capture_output=True,
@@ -770,10 +775,10 @@ def committed_pi_files(agent_dir, repository, commit):
         target = agent_dir / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(contents)
-    print(f"gatherer Pi files from {commit}", file=sys.stderr)
+    print(f"{agent} Pi files from {commit}", file=sys.stderr)
 
 
-def launch(command, dry_run=False):
+def launch(command, dry_run=False, *, agent):
     home = home_path()
     agent_value = os.environ.get("PI_CODING_AGENT_DIR")
     if not agent_value:
@@ -806,7 +811,7 @@ def launch(command, dry_run=False):
     if dry_run:
         return
     agent_dir = Path(agent_value)
-    committed_pi_files(agent_dir, repository, commit)
+    committed_pi_files(agent_dir, repository, commit, agent)
     state_dir = agent_dir.parent
     passed = {
         key: os.environ[key]
@@ -818,7 +823,11 @@ def launch(command, dry_run=False):
         {key: value for key, value in os.environ.items() if key.startswith("OPENRIG_")}
     )
     passed["PI_CODING_AGENT_DIR"] = str(agent_dir)
-    passed["GATHERER_SCRIPT"] = str(Path(__file__).resolve())
+    if agent == "checker":
+        passed["CHECKER_SCRIPT"] = str(Path(__file__).resolve().with_name("checker.py"))
+        passed["CHECKER_READS"] = json.dumps([str(path) for path in reads])
+    else:
+        passed["GATHERER_SCRIPT"] = str(Path(__file__).resolve())
     if "PI_CODING_AGENT_SESSION_DIR" in os.environ:
         passed["PI_CODING_AGENT_SESSION_DIR"] = os.environ[
             "PI_CODING_AGENT_SESSION_DIR"
@@ -918,12 +927,18 @@ def main(argv):
     elif command == "fail":
         return close_row(arguments[0], f"NOT ANSWERED: {' '.join(arguments[1:])}")
     elif command == "launch":
-        dry_run = bool(arguments and arguments[0] == "--dry-run")
-        if dry_run:
-            arguments.pop(0)
+        dry_run = False
+        agent = "gatherer"
+        while arguments and arguments[0] in ("--dry-run", "--agent"):
+            if arguments.pop(0) == "--dry-run":
+                dry_run = True
+            else:
+                if not arguments or arguments[0] not in AGENT_PI_FILES:
+                    raise GathererError("--agent needs gatherer or checker")
+                agent = arguments.pop(0)
         if arguments and arguments[0] == "--":
             arguments.pop(0)
-        launch(arguments, dry_run=dry_run)
+        launch(arguments, dry_run=dry_run, agent=agent)
     elif command == "secret-check":
         parser = argparse.ArgumentParser()
         parser.add_argument("--path", required=True)

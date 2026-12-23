@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+import test_checker
+
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("GATHERER_PI") != "1", reason="Pi integration gate"
@@ -254,6 +256,9 @@ class Harness:
             root.joinpath("answer-failure.py").write_text(NON_REFUSAL_ANSWER_ERROR)
             env["REAL_GATHERER_SCRIPT"] = env["GATHERER_SCRIPT"]
             env["GATHERER_SCRIPT"] = str(root / "answer-failure.py")
+        self._start_pi(env)
+
+    def _start_pi(self, env):
         self.process = subprocess.Popen(
             [
                 str(PI),
@@ -267,7 +272,7 @@ class Harness:
                 "--no-mcp",
                 "--approve",
             ],
-            cwd=root,
+            cwd=self.root,
             env=env,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -422,6 +427,55 @@ class Harness:
         except subprocess.TimeoutExpired:
             self.process.kill()
         self._server.shutdown()
+
+
+class CheckerHarness(Harness):
+    """Real Pi with the checker's files, a fake model the test can hold, and one row."""
+
+    def __init__(self, root, body):
+        self.root = root
+        self.events = []
+        self.stderr = []
+        self.model = test_checker.Model()
+        self.model.pause = threading.Event()
+        self.requests = self.model.requests
+        root.joinpath("rows.json").write_text(json.dumps([test_checker.row("A", body)]))
+        root.joinpath("calls.jsonl").write_text("")
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        bin_dir.joinpath("rig").write_text(RIG)
+        bin_dir.joinpath("rig").chmod(0o755)
+        agent = root / "agent"
+        shutil.copytree(ROOT / "agents/checker/pi", agent)
+        models = json.loads((agent / "models.json").read_text())
+        models["providers"]["llamaswap"]["baseUrl"] = (
+            f"http://127.0.0.1:{self.model.server.server_port}/v1"
+        )
+        (agent / "models.json").write_text(json.dumps(models))
+        env = dict(os.environ)
+        # The seat runs checker.py by path, so it must import without help.
+        env.pop("PYTHONPATH", None)
+        env.update(
+            PATH=f"{bin_dir}:{env['PATH']}",
+            HOME=str(root),
+            FAKE_RIG_ROOT=str(root),
+            OPENRIG_SESSION_NAME="test-checker@rig-x",
+            PI_CODING_AGENT_DIR=str(agent),
+            PI_OFFLINE="1",
+            PI_SKIP_VERSION_CHECK="1",
+            CHECKER_SCRIPT=str(ROOT / "tools/checker.py"),
+            CHECKER_READS=json.dumps([str(root)]),
+        )
+        self._start_pi(env)
+
+    def close(self):
+        self.model.pause.set()
+        self.process.terminate()
+        try:
+            self.process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+        self.model.close()
 
 
 def row(name, body="Find the line", state="pending", tags=()):
@@ -1384,3 +1438,51 @@ def test_fake_rig_r2_a_failed_call_leaves_rows_json_alone(tmp_path, args):
     assert result.returncode != 0
     assert root.joinpath("rows.json").read_bytes() == old
     assert sorted(p.name for p in root.iterdir()) == ["calls.jsonl", "rows.json"]
+
+
+def test_checker_x1_a_wake_runs_the_checker_and_never_prompts_pis_model(tmp_path):
+    source = tmp_path / "source.txt"
+    source.write_text("the build passed\n")
+    pi = CheckerHarness(tmp_path, f"CHECK log {source}\n1. the build passed")
+    try:
+        pi.send(wake("A"))
+        pi.until(lambda: len(pi.requests) == 1)
+        # The model holds its reply, so the first run is still going.
+        assert pi.response(pi.send(wake("A")))["success"] is True
+        time.sleep(1)
+        assert len(pi.rig("list")) == 1
+        pi.model.pause.set()
+        pi.until(lambda: len(pi.rig("list")) == 3, seconds=20)
+        time.sleep(1)
+        # The first run lists, checks the row and lists again. The one more run lists
+        # once and finds nothing.
+        assert [call[1] for call in pi.calls()] == [
+            "list",
+            "claim",
+            "show",
+            "update",
+            "list",
+            "list",
+        ]
+        assert pi.rows()["A"]["state"] == "done"
+        assert pi.rows()["A"]["resolution"] == (
+            f"CHECKED 1 claims against {source}: 0 flagged, 0 unreadable.\n"
+            f"NO FLAG 1: the build passed\n{test_checker.CAUTION}"
+        )
+        assert pi.requests == [
+            {
+                "model": "gen",
+                "temperature": 0,
+                "max_tokens": 8,
+                "chat_template_kwargs": {"enable_thinking": False},
+                "messages": [
+                    {"role": "system", "content": test_checker.SYSTEM["log"]},
+                    {
+                        "role": "user",
+                        "content": "Log:\n\nthe build passed\n\n\nClaim: the build passed",
+                    },
+                ],
+            }
+        ]
+    finally:
+        pi.close()

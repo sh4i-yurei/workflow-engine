@@ -293,3 +293,49 @@ would select an account home that needs a login. An `escalates_to` edge sends a 
 to `workstation-model-service-owner@workflow-engine` after OpenRig's 30-minute overdue check. Pi is installed
 on the laptop with `npm install -g @earendil-works/pi-coding-agent@1.9.1`, so that `pi` is in
 `~/.npm-global/bin`, which the sandbox binds.
+
+## The checker helper seat
+
+A report can say something its source does not, such as "the tests passed" about a log where one
+failed. The checker is a seat that looks for that on the local model service. A caller names a log or
+a page and lists the claims it is about to make, and the checker asks the `gen` model one fixed
+yes-or-no question for each claim: does this source support it?
+
+It flags claims and never approves them. On 60 test claims every "no" was right, but four of the
+twenty false claims got a "yes", so a flag and its absence mean different things:
+
+- `FLAGGED` means the model found the source does not support the claim. Read that part of the
+  source again before acting on the claim.
+- `NO FLAG` does not mean the claim is true. It never replaces the caller's own reading.
+- `UNREADABLE` means the reply was neither yes nor no, so the claim was not checked.
+
+A caller creates a queue row addressed to the seat, with this body, and parks its own row on it with
+`rig queue block <row> --on <child>`:
+
+```text
+CHECK log /var/home/me/.openrig/workspace/run.log:120-310
+1. All 412 tests passed.
+2. The run took under two minutes.
+```
+
+The kind is `log` or `page`, the path is absolute, and the line range is optional. There can be 1 to
+20 claims, numbered from 1, each at most 500 characters. The source, or the range of it, can be at
+most 24,000 bytes. The file must be in a folder that `agents/gatherer/reads.toml` lets the helpers
+read. The sandbox has its own empty `/tmp`, so save a log from there, or a fetched page, under
+`~/.openrig/workspace` first and name that copy. A row that breaks a rule closes as
+`NOT CHECKED: <reason>`, and none of its claims were checked.
+
+When the model service fails three times on a claim, the row stays in progress with no result and
+the checker moves on to the next row. A later run tries it again, and OpenRig's overdue check can
+send it to the seat's owner. A busy reply (HTTP 429) is waited out for as long as it lasts.
+
+The seat runs Pi with the files in `agents/checker/pi/`, but Pi never prompts its model. The
+extension `extensions/checker.ts` answers each wake by running `tools/checker.py run`, which takes
+the rows and makes the requests itself, with the address and key from the seat's `models.json`. A
+wake that arrives during a run leads to one more run after it. `checker.py launch -- <pi command>`
+starts the seat through `gatherer.py launch --agent checker`, in the same sandbox with the same reads
+and masks as the gatherer. The launcher works out the readable folders outside the sandbox and passes
+them in `CHECKER_READS`, because some of them can't be discovered from inside it.
+
+`tests/test_checker.py` runs in the ordinary Python job. The case that runs real Pi is in
+`tests/test_gatherer_pi.py`, so CI's `pi-extension` job runs it.
