@@ -4,7 +4,11 @@
 # Start it for a project's pod, scoped to the slice, so every packet shows on the slice's queue:
 #   rig workflow instantiate workflows/build.yaml --rig <rig> --pod <pod> \
 #     --root-objective "<slice intent>" --created-by <pod>-owner@<rig> \
-#     --project <project> --mission <mission> --slice <slice>
+#     --project <project> --mission <mission> --slice <slice> \
+#     --tags project:<project>,item:<item> \
+#     --operation-key <project>-<mission>-<slice>-1
+# The key makes OpenRig refuse a project it doesn't know. Without it the build starts with no tags.
+# A second start of the same slice needs a new number.
 # Each role resolves to a seat of that pod at instantiate, so one spec serves every project whose
 # pod has an owner, a builder and a reviewer.
 #
