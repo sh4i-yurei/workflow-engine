@@ -1,0 +1,6 @@
+[Unit]
+Description=Delete the pytest folders that killed test runs left behind
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/bin/pytest-tidy pass
