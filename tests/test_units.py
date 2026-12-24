@@ -129,3 +129,22 @@ def test_seat_handover_timer_runs_thirty_seconds_after_each_pass_and_at_boot():
         "accuracysec": "5s",
     }
     assert config["Install"]["WantedBy"] == "timers.target"
+
+
+def test_pytest_tidy_unit_runs_one_pass_with_the_hosts_python():
+    config = unit("pytest-tidy.service")
+    assert "Requires" not in config["Unit"]
+    assert dict(config["Service"]) == {
+        "type": "oneshot",
+        "execstart": "/usr/bin/python3 %h/.local/bin/pytest-tidy pass",
+    }
+
+
+def test_pytest_tidy_timer_runs_five_minutes_after_each_pass_and_at_boot():
+    config = unit("pytest-tidy.timer")
+    assert dict(config["Timer"]) == {
+        "onbootsec": "5min",
+        "onunitinactivesec": "5min",
+        "accuracysec": "5s",
+    }
+    assert config["Install"]["WantedBy"] == "timers.target"
