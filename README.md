@@ -328,7 +328,7 @@ Install before changing the line: if the program is missing the status line stil
 A language server can work out every place a rename has to change. `tools/safe_rename.py` takes
 that proposal (an LSP `WorkspaceEdit`, as JSON on standard input) and applies all of it or none of
 it. It checks every file and every place before it writes anything, applies an edit the server sent
-twice only once, and puts the files back if a write fails. Nothing calls it yet.
+twice only once, and puts the files back if a write fails. `tools/serena_adapter.py`, described below, calls it.
 
 ```sh
 python3 tools/safe_rename.py --checkout ~/code/app --settings ~/.claude/settings.json \
@@ -350,6 +350,86 @@ a rule matches.
 
 Every failure prints one line on standard error. Exit 0 means the proposal was applied, not that
 the proposal was complete: a place the language server left out can't be seen from here.
+
+## Starting Serena with safe renames
+
+`tools/serena_adapter.py` starts Serena 2.1.0 changed for TypeScript work: a lookup by name opens
+only the files that hold the name, one TypeScript server runs, and a rename goes through
+`tools/safe_rename.py` or is refused. No agent uses it yet. Serena's installed files stay as they are.
+
+Serena's own Python runs it, with Serena's own arguments. The agent that will use it has to be the
+process that starts it, because the deny rules are read from that process:
+
+```sh
+~/.local/share/uv/tools/serena-agent/bin/python -I tools/serena_adapter.py start-mcp-server \
+  --context claude-code --project-from-cwd
+```
+
+It ends without starting Serena when another version is installed. The adapter loads and changes
+Serena's code, so that one file is under the GPL, version 3 or later
+(`tools/serena_adapter.LICENSE`).
+
+A rename answers `Renamed X to Y: N places in M files.` and then lists the lines that still hold the
+old name, as `file:line` without their text. Code that uses the symbol through built files isn't
+renamed, so check each one.
+
+### When a rename is refused
+
+The answer starts `nothing changed:` or gives the message of `git`, the language server or
+`safe_rename.py`, and no file has changed (the one exception is exit 4 above, which names the files
+it couldn't put back). A rename is refused when:
+
+- Serena's project is only a part of its checkout.
+- More than 300 code files hold the name, or one of them can't be read or isn't UTF-8.
+- The language server gives no change for the name.
+- A file is edited while the rename is worked out.
+- Less than 30 seconds of Serena's time limit are left.
+- The program that started Serena isn't Claude Code or Codex, its process can't be read, or it has no
+  home folder.
+- `git` fails, or `safe_rename.py` refuses: for a file a deny rule names, or for a rule it can't read.
+
+### Limits
+
+Time:
+
+- Writing the files and listing the lines left aren't stopped if they take over 30 seconds. The agent
+  would be told the call timed out, and the files would change.
+- The agent's own time limit for a tool can't be seen. It has to be longer than Serena's, and
+  Serena's has to stay well above 30 seconds or every rename is refused.
+- A lookup of a very common name has no limit on files.
+
+What it can't see:
+
+- A file edited between the last comparison and the write is renamed in its new content if the old
+  name is still at the position, and refused if not.
+- Only deny rules are read. A hook that refuses edits isn't asked, and settings that an
+  organisation's server sends aren't seen.
+- The settings flags are those Serena started with. The rules are read from the places Claude Code
+  documents, which may change.
+- `--disallowedTools` followed by a prompt reads the prompt's words as rules, which can only refuse
+  too much.
+- A rule with a relative path, such as `Read(./.env)`, refuses the rename.
+- A `Read` rule keeps a file's text out of a rename's answer. Serena's lookups can still show it.
+
+Where it doesn't work:
+
+- An agent whose working folder isn't in a git repository has its renames refused.
+- Codex hasn't been seen starting it. If its command line doesn't start with `codex`, renames are
+  refused.
+- Someone starting it for an agent, instead of the agent itself, has renames refused.
+- Two renames at once in one server aren't settled; `safe_rename.py` refuses the second.
+
+What a rename or a search leaves out:
+
+- A search without a file won't find a symbol whose name isn't in the text, such as Serena's label
+  for a callback in a test, or a definition in a git-ignored file. A rename still changes such a file
+  when the language server names it.
+- Code that uses the symbol through built files, such as `dist/index.d.ts`, isn't renamed.
+- Repositories inside the checkout, submodules among them, are named and not searched.
+- Symbolic links aren't searched or named.
+- A tracked file that isn't on the disk, as with a sparse checkout, is skipped and not named. This
+  comes from reading the code and hasn't been run.
+- Lines left in ignored files, such as `dist/`, aren't listed.
 
 ## The gatherer helper seat
 
