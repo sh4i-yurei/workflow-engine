@@ -296,6 +296,40 @@ acts as the seat that started it, so tools such as `rig whoami` work in it, and 
 install -D -m 0755 tools/job_pane.py ~/.local/bin/job-pane
 ```
 
+## Clearing up after killed test runs
+
+pytest keeps each run's temporary files in a numbered folder under `/tmp/pytest-of-<user>`, with a
+`.lock` file that holds the run's process id. A run that is killed never removes its lock, and
+pytest then leaves the folder alone for three days. On a busy day that is enough to use up every file
+`/tmp` can hold.
+
+`pytest-tidy pass` deletes a locked folder once the process that locked it has ended. A user timer
+on the host runs it every five minutes, so it doesn't matter who started the tests or how they
+were stopped. Folders without a lock are left to pytest. `pytest-tidy status` lists what a pass
+would delete and changes nothing. Neither does anything inside a sandbox, because a sandbox can't
+see which processes are running outside it.
+
+To look at what a killed run left, stop the timer first, or give the run its own folder with
+`--basetemp`, which this never touches.
+
+Installing it waits for a yes after the merge. Then, from the merged checkout on the host:
+
+```bash
+install -D -m 0755 tools/pytest_tidy.py ~/.local/bin/pytest-tidy
+~/.local/bin/pytest-tidy status
+install -D -m 0644 -t ~/.config/systemd/user/ systemd/pytest-tidy.service systemd/pytest-tidy.timer
+systemctl --user daemon-reload
+systemctl --user enable --now pytest-tidy.timer
+```
+
+To undo it:
+
+```bash
+systemctl --user disable --now pytest-tidy.timer
+rm ~/.local/bin/pytest-tidy ~/.config/systemd/user/pytest-tidy.service ~/.config/systemd/user/pytest-tidy.timer
+systemctl --user daemon-reload
+```
+
 ## Sampling each seat's context size
 
 `tools/context_sample.py` sends each OpenRig Claude seat's context size to OpenRig about once a

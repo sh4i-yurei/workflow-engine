@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for abandoned pytest folders every five minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
