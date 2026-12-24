@@ -269,6 +269,37 @@ def test_a_second_pass_waits_and_then_looks_afresh(proc, root):
     assert names(root) == ["pytest-1"]
 
 
+def test_a_pass_holds_others_off_until_it_has_deleted(proc, root, monkeypatch):
+    run_folder(root, "pytest-1", ENDED)
+    rmtree = pytest_tidy.shutil.rmtree
+    started, release = threading.Event(), threading.Event()
+    deleted = []
+
+    def slow(folder):
+        deleted.append(folder)
+        started.set()
+        release.wait(30)
+        rmtree(folder)
+
+    monkeypatch.setattr(pytest_tidy.shutil, "rmtree", slow)
+    first = threading.Thread(target=tidy, args=(root,))
+    second = threading.Thread(target=tidy, args=(root,))
+    first.start()
+    try:
+        assert started.wait(30)
+        second.start()
+        second.join(0.5)
+        waited = second.is_alive()
+    finally:
+        release.set()
+    first.join(30)
+    second.join(30)
+    assert deleted == [root / "pytest-1"]
+    assert waited
+    assert not first.is_alive()
+    assert not second.is_alive()
+
+
 def test_folders_a_test_locked_down_are_deleted(proc, root):
     folder = run_folder(root, "pytest-1", ENDED)
     deep = folder / "test_x0/deep"
