@@ -65,12 +65,11 @@ def patterns(rule, path):
         raise Refused(f"cannot read the rule {rule}")
     plain = next((at for at, part in enumerate(parts) if "*" in part), len(parts))
     fixed = os.path.join(base, *parts[:plain])
-    wild = [part.replace(" ", "\\ ") for part in parts[plain:]]
     lines = set()
     for start in (fixed, os.path.realpath(fixed)):
         if CONTROL.search(start):
             raise Refused(f"cannot read the rule {rule}")
-        lines.add("/".join([literal(start.rstrip("/")), *wild]))
+        lines.add("/".join([literal(start.rstrip("/")), *parts[plain:]]))
     return lines
 
 
@@ -123,19 +122,19 @@ def denied(rules, paths):
     """Ask git, in an empty repository, which paths the rules match; give each one's rule."""
     if not rules:
         return {}
-    with tempfile.TemporaryDirectory(prefix="safe-rename-") as repo:
-        git(repo, "init", "-q", "--template=")
-        os.makedirs(f"{repo}/.git/info", exist_ok=True)
+    with tempfile.TemporaryDirectory() as repo:
+        # Without a template, the machine's own can't add settings; nor does it make info/.
+        git(repo, "init", "--template=")
+        os.mkdir(f"{repo}/.git/info")
         with open(f"{repo}/.git/info/exclude", "wb") as file:
             file.write(b"".join(os.fsencode(line) + b"\n" for line, _ in rules))
         asked = b"".join(os.fsencode(path[1:]) + b"\0" for path in paths)
-        fields = git(
-            repo, "check-ignore", "--no-index", "-v", "-z", "--stdin", asked=asked
-        ).split(b"\0")
+        fields = git(repo, "check-ignore", "-v", "-z", "--stdin", asked=asked).split(b"\0")
     # Each match is four fields: the ignore file, the line number, the pattern and the path.
+    # zip leaves out the empty field that follows the last separator.
     return {
-        "/" + os.fsdecode(fields[at + 3]): rules[int(fields[at + 1]) - 1][1]
-        for at in range(0, len(fields) - 1, 4)
+        "/" + os.fsdecode(path): rules[int(number) - 1][1]
+        for _, number, _, path in zip(*[iter(fields)] * 4)
     }
 
 

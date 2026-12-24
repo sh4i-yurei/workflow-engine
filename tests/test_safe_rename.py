@@ -228,6 +228,7 @@ def test_10_three_addresses_one_file(box):
         (edit(1, 16, 22), 2, "functi"),
         (edit(0, 16, 6, last=1), 1, ""),
         (edit(9, 0, 6), 10, ""),
+        (edit(3, 0, 6), 4, ""),  # one past the empty last line
         (edit(0, 500, 506), 1, ""),
         (edit(0, 16, 500), 1, ""),
     ],
@@ -261,6 +262,21 @@ def test_11_position_that_is_not_in_the_file(box, edits, line):
         f"{box.root / 'src/o.ts'} line {line} holds '' where 'addTwo' was expected"
     )
     assert box.refusal(edits={"src/o.ts": edits}) == expected
+
+
+@pytest.mark.parametrize("char,units", [("\uffff", 1), ("\U00010000", 2)])
+def test_11_positions_count_utf16_units(box, char, units):
+    box.write({"src/o.ts": f"{char} addTwo\n"})
+    code, _, err = box.run(edits={"src/o.ts": [edit(0, units + 1, units + 7)]})
+    assert code == 0, err
+    assert box.tree()["src/o.ts"] == f"{char} sum\n".encode()
+
+
+def test_11_past_the_end_holds_nothing_whatever_the_name(box):
+    assert (
+        box.refusal(old="XXXX", edits={"src/lib.ts": [edit(9, 0, 4)]})
+        == f"{box.root / 'src/lib.ts'} line 10 holds '' where 'XXXX' was expected"
+    )
 
 
 def test_12_two_changes_in_one_place(box):
@@ -345,6 +361,21 @@ def test_3_protected(box, rule):
     assert f"{box.root / 'src/lib.ts'} ({rule})" in reason
 
 
+@pytest.mark.parametrize(
+    "rule,name",
+    [
+        ("Edit(~/code/app/dirX)", "dirX/x.ts"),
+        ("Edit(~/code/app/my docs/a b*)", "my docs/a b1.ts"),
+        ("Edit(~/code/app/*y docs/x.ts)", "my docs/x.ts"),
+    ],
+)
+def test_3_names_with_spaces_and_capitals(box, rule, name):
+    box.write({name: "addTwo\n"})
+    box.deny(rule)
+    reason = box.refusal(edits={name: [edit(0, 0, 6)]})
+    assert reason == f"protected: {box.root / name} ({rule})"
+
+
 @pytest.mark.parametrize("folder", ["odd [x] ", "st*r", "q?", "back\\slash"])
 def test_3_link_to_a_folder_with_pattern_characters(box, folder):
     box.write({f"{folder}/x.ts": "addTwo\n"})
@@ -366,6 +397,7 @@ def test_3_link_to_a_folder_with_pattern_characters(box, folder):
         "Edit(~/code/app/src/*ib)",
         "Edit(~/code/*/lib.ts)",
         "Edit(//src/lib.ts)",
+        "Edit(//src)",  # only the src at the top of the disk
         "Bash(cat Edit(~/code/**))",
         "mcp__server__*",
     ],
@@ -456,6 +488,14 @@ def test_7_unreadable_settings(box, text):
         assert reason == f"cannot read the settings {path}: deny is not a list of rules"
 
 
+def test_7_settings_with_a_byte_order_mark_are_read(box):
+    rule = "Edit(~/code/app/src/lib.ts)"
+    box.deny(rule)
+    path = box.home / "a.json"
+    path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+    assert box.refusal() == f"protected: {box.root / 'src/lib.ts'} ({rule})"
+
+
 @pytest.mark.parametrize("text", ["{}", '{"permissions": {}}'])
 def test_8_no_rules_is_fine(box, text):
     (box.home / "a.json").write_text(text)
@@ -484,6 +524,14 @@ def test_9_outside_and_git(box, rule):
     )
     box.write({".github/x.ts": "addTwo\n"})
     assert box.run(edits={".github/x.ts": [edit(0, 0, 6)]})[0] == 0
+
+
+def test_9_a_checkout_below_a_git_folder_is_not_inside_git(box):
+    box.root = box.home / ".git/app"
+    box.write(FILES)
+    code, _, err = box.run()
+    assert (code, err) == (0, "")
+    assert box.tree() == encoded(DONE)
 
 
 @pytest.mark.parametrize(
@@ -588,7 +636,7 @@ def test_38_other_git_settings_do_not_count(box):
     box.write({".gitignore": "!*\n!**/lib.ts\n"})
     box.mp.setenv("GIT_DIR", str(box.root / ".git"))
     box.mp.setenv("GIT_WORK_TREE", str(box.root))
-    (box.home / ".gitconfig").write_text("[core]\n\tignoreCase = true\n\tbroken")
+    (box.home / ".gitconfig").write_text("[core\n")
     box.deny("Edit(~/code/app/src/lib.ts)")
     assert (
         box.refusal()
@@ -606,16 +654,35 @@ def test_38_the_users_own_ignore_file_does_not_count(box):
     assert code == 0 and str(box.root / "src/lib.ts") in json.loads(out)["files"]
 
 
-def test_38_the_machines_git_configuration_does_not_count(box, tmp_path):
-    """A git that would read a broken system configuration unless it is told not to."""
-    (box.home / "broken").write_text("[core]\n\tbroken")
+def ignoring_case(box):
+    """A configuration under which git would let a rule for LIB.ts protect lib.ts."""
+    box.deny("Edit(~/code/app/src/LIB.ts)")
+    path = box.home / "any-case"
+    path.write_text("[core]\n\tignoreCase = true\n")
+    return path
+
+
+def test_38_the_users_git_configuration_does_not_count(box):
+    ignoring_case(box).rename(box.home / ".gitconfig")
+    code, _, err = box.run()
+    assert (code, err) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "variable,value",
+    [("GIT_CONFIG_SYSTEM", "any-case"), ("GIT_TEMPLATE_DIR", "template")],
+)
+def test_38_what_the_machine_gives_git_does_not_count(box, tmp_path, variable, value):
+    """A git that brings the machine's own configuration or template unless told not to."""
+    path = ignoring_case(box)
+    (box.home / "template").mkdir()
+    (box.home / "template/config").write_bytes(path.read_bytes())
     real = shutil.which("git")
     fake_git(
         box,
         tmp_path,
-        f': "${{GIT_CONFIG_SYSTEM:=$HOME/broken}}"\nexport GIT_CONFIG_SYSTEM\nexec {real} "$@"',
+        f': "${{{variable}:={box.home / value}}}"\nexport {variable}\nexec {real} "$@"',
     )
-    box.deny("Edit(~/other/**)")
     code, _, err = box.run()
     assert (code, err) == (0, "")
 
@@ -837,6 +904,31 @@ def test_33_asked_to_stop_midway(box, number):
         assert box.tree() == encoded(DONE)
         os.kill(os.getpid(), number)
         assert heard == [number]
+    finally:
+        signal.signal(number, before)
+
+
+class Stopping(io.StringIO):
+    """An output that is asked to stop as the answer is written to it."""
+
+    def __init__(self, number):
+        super().__init__()
+        self.number = number
+
+    def write(self, text):
+        os.kill(os.getpid(), self.number)
+        return super().write(text)
+
+
+@pytest.mark.parametrize("number", safe_rename.STOPS)
+def test_33_asked_to_stop_before_the_answer(box, number):
+    heard = []
+    before = signal.signal(number, lambda *_: heard.append(number))
+    try:
+        answer = Stopping(number)
+        box.mp.setattr(sys, "stdout", answer)
+        assert box.run()[0] == 0 and heard == []
+        assert json.loads(answer.getvalue())["places"] == 5
     finally:
         signal.signal(number, before)
 
