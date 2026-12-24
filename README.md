@@ -1,6 +1,6 @@
 # workflow-engine
 
-The OpenRig team files, the build workflow, and three tools that keep the teams running: a database backup, rigs-up and job-pane.
+The OpenRig team files, the build workflow, and the tools that keep the teams running.
 
 - `rigs/` holds one RigSpec per team: `hq` for Operator, `platform` and `workflow-engine` for the
   two programs, `tooling`, `operations` and `keepbreath-ing` for projects in no program, and
@@ -294,6 +294,33 @@ acts as the seat that started it, so tools such as `rig whoami` work in it, and 
 ```bash
 install -D -m 0755 tools/job_pane.py ~/.local/bin/job-pane
 ```
+
+## Sampling each seat's context size
+
+`tools/context_sample.py` sends each OpenRig Claude seat's context size to OpenRig about once a
+minute. OpenRig normally does this with its own status line command, and it leaves a custom status
+line alone, so this program goes in front of the custom one as a pipe stage. It passes its input
+through unchanged, so the status line looks the same. In an OpenRig seat it then starts `rig
+claude-context-collector` in the background with the same input, at most once per seat every 60
+seconds and for no longer than 35 seconds, and exits without waiting for it. Outside a seat it
+starts nothing. A failure to collect is silent and shows up in OpenRig as a stale sample.
+
+Install the copy first:
+
+```sh
+install -D -m 0755 tools/context_sample.py ~/.local/bin/context-sample
+```
+
+Then put this stage in front of the `statusLine` command in `~/.claude/settings.json`, leaving the
+existing command unchanged after the pipe. Use the full path to the installed copy:
+
+```sh
+{ [ -r /home/you/.local/bin/context-sample ] && /usr/bin/python3 -I /home/you/.local/bin/context-sample || cat; } | <the existing command>
+```
+
+Install before changing the line: if the program is missing the status line still shows, through
+`cat`, but nothing is collected. To undo it, restore the old line first, then remove
+`~/.local/bin/context-sample`.
 
 ## The gatherer helper seat
 
