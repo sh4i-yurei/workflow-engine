@@ -1207,3 +1207,18 @@
     Writes the help text of --new in capitals.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
+- mutant: tools.serena_support.x_apply__mutmut_18
+  reason: >-
+    Codec names are not case-sensitive, so UTF-8 and utf-8 write the same bytes.
+- mutant: tools.serena_support.x_split_rules__mutmut_5
+  reason: >-
+    Bracket depth is only compared with zero, so counting it downwards parts the same rules.
+- mutant: tools.serena_support.x_process__mutmut_2
+  reason: >-
+    Without the NUL stripped there is one more empty last argument or variable, which no rule or home folder is read from.
+- mutant: tools.serena_support.x_process__mutmut_3
+  reason: >-
+    Stripping NULs from the front instead leaves the same one empty last argument or variable, which nothing reads.
+- mutant: tools.serena_support.x_process__mutmut_10
+  reason: >-
+    Codec names are not case-sensitive, so UTF-8 and utf-8 decode the same.

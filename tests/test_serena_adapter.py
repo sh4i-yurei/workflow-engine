@@ -24,6 +24,7 @@ def serena(monkeypatch):
 
     class Retriever:
         def find(self, name_path_pattern, include_kinds=None, exclude_kinds=None, substring_matching=False, within_relative_path=None):
+            assert self.project.project_root  # Serena's search needs the retriever it was called on
             seen.found.append((name_path_pattern, include_kinds, exclude_kinds, substring_matching, within_relative_path))
             return [f"{name_path_pattern}@{within_relative_path}"]
 

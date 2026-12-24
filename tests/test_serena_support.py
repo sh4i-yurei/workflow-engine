@@ -1,6 +1,7 @@
 """The Serena adapter's own work, with real files, real git, a real agent process and the real safe_rename."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -422,3 +423,57 @@ def test_46_a_project_that_is_part_of_a_checkout(box):
 def test_47_one_place(box):
     put(box.root, {"src/use.ts": "\n"})
     assert ask(box) == "Renamed addTwo to sum: 1 place in 1 file. No line still holds the old name."
+
+
+def test_50_a_longer_name_is_not_the_name(box):
+    put(box.root, {"c.md": "addTwo\naddTwos\nxaddTwo\nXaddTwo\n_addTwo\n"})
+    assert ask(box).split("\n")[2:] == ["c.md:1"]
+
+
+def test_51_a_rules_flag_given_first():
+    # a stand-in agent is a shell, which can't be started with such a flag first
+    assert support.launch_rules(["claude", "--settings", "rules.json"], "/work") == ([Path("/work/rules.json")], [])
+
+
+def test_52_inline_settings_are_not_left_behind(box, monkeypatch):
+    here = box.tmp / "here"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    assert "3 places" in ask(box, agent=box.agent("--settings", "{}"))
+    assert list(here.iterdir()) == []
+
+
+def test_53_a_settings_flag_with_no_value(box):
+    refused(box, f"cannot read the settings {re.escape(str(box.root))}: ", agent=box.agent("--settings"))
+
+
+def test_54_rules_are_parted_only_by_commas_and_spaces():
+    assert support.split_rules("mcp__X__y Edit(/a, b),Read") == ["mcp__X__y", "Edit(/a, b)", "Read"]
+
+
+def test_55_an_agent_started_with_bytes_that_are_not_utf_8(box):
+    refused(box, "cannot read the settings .*launch-0.json", agent=box.agent("--settings", '{"a": "\udcff"}'))
+    assert "3 places" in ask(box, agent=box.agent("--model", "\udcff", OTHER="\udcff"))
+
+
+def test_56_a_last_argument_is_read_whole(box):
+    put(box.root, {"rulesX": deny(box.root / "src/use.ts")})
+    refused(box, "protected: .*src/use.ts", agent=box.agent("--settings", "rulesX"))
+
+
+def test_57_inline_settings_under_a_locale_without_utf_8(box):
+    script = (
+        "import json, sys\nfrom pathlib import Path\nfrom tools import serena_support as s\ns.MANAGED = Path(sys.argv[3])\n"
+        "print(s.apply(sys.argv[1], int(sys.argv[2]), json.load(sys.stdin), 'addTwo', 'sum')['places'])"
+    )
+    edit = Server(str(box.root), knows=["src/lib.ts"]).ask()
+    agent = box.agent("--settings", '{"a": "é"}')
+    done = subprocess.run(
+        [sys.executable, "-c", script, str(box.root), str(agent), str(box.tmp / "managed")],
+        cwd=Path(support.__file__).resolve().parents[1],
+        env={**os.environ, "LC_ALL": "POSIX", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"},
+        input=json.dumps(edit),
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode, done.stdout) == (0, "1\n"), done.stderr

@@ -215,7 +215,7 @@ def launch_rules(argv, cwd):
             else:
                 files.append(Path(cwd, value))
         elif flag in ("--disallowedTools", "--disallowed-tools"):
-            values = [value] if has_value else []
+            values = [value]  # empty without an "=", and split_rules drops empty rules
             while not has_value and rest and not rest[0].startswith("-"):
                 values.append(rest.pop(0))
             inline.append(json.dumps({"permissions": {"deny": split_rules(",".join(values))}}))
