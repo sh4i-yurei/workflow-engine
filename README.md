@@ -276,6 +276,34 @@ Install before changing the line: if the program is missing the status line stil
 `cat`, but nothing is collected. To undo it, restore the old line first, then remove
 `~/.local/bin/context-sample`.
 
+## Applying a rename safely
+
+A language server can work out every place a rename has to change. `tools/safe_rename.py` takes
+that proposal (an LSP `WorkspaceEdit`, as JSON on standard input) and applies all of it or none of
+it. It checks every file and every place before it writes anything, applies an edit the server sent
+twice only once, and puts the files back if a write fails. Nothing calls it yet.
+
+```sh
+python3 tools/safe_rename.py --checkout ~/code/app --settings ~/.claude/settings.json \
+  --old addTwo --new sum < proposal.json
+```
+
+`--checkout` is the only folder it may write in. Give `--settings` once for each Claude Code
+settings file whose deny rules apply: a file that a `Read`, `Edit` or `Write` rule names is never
+written. A rule it can't read refuses the rename. It needs `git`, whose ignore matcher decides what
+a rule matches.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Every place in the proposal is changed. It prints the files, the number of places and the number of repeats as one line of JSON. |
+| 1 | Refused, and nothing was changed. |
+| 2 | Wrong arguments. |
+| 3 | Something failed, and every file is as it was. |
+| 4 | Something failed and some files couldn't be put back. Each is named, with the path of its old content. |
+
+Every failure prints one line on standard error. Exit 0 means the proposal was applied, not that
+the proposal was complete: a place the language server left out can't be seen from here.
+
 ## The gatherer helper seat
 
 Most of what Claude and Codex spend on a task is reading files. The gatherer is a seat that does
