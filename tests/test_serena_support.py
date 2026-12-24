@@ -1,6 +1,7 @@
 """The Serena adapter's own work, with real files, real git, a real agent process and the real safe_rename."""
 
 import json
+import locale
 import os
 import re
 import subprocess
@@ -462,18 +463,11 @@ def test_56_a_last_argument_is_read_whole(box):
 
 
 def test_57_inline_settings_under_a_locale_without_utf_8(box):
-    script = (
-        "import json, sys\nfrom pathlib import Path\nfrom tools import serena_support as s\ns.MANAGED = Path(sys.argv[3])\n"
-        "print(s.apply(sys.argv[1], int(sys.argv[2]), json.load(sys.stdin), 'addTwo', 'sum')['places'])"
-    )
-    edit = Server(str(box.root), knows=["src/lib.ts"]).ask()
-    agent = box.agent("--settings", '{"a": "é"}')
-    done = subprocess.run(
-        [sys.executable, "-c", script, str(box.root), str(agent), str(box.tmp / "managed")],
-        cwd=Path(support.__file__).resolve().parents[1],
-        env={**os.environ, "LC_ALL": "POSIX", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"},
-        input=json.dumps(edit),
-        capture_output=True,
-        text=True,
-    )
-    assert (done.returncode, done.stdout) == (0, "1\n"), done.stderr
+    # In this process: mutation testing does not see what a child Python runs.
+    before = locale.setlocale(locale.LC_CTYPE)
+    locale.setlocale(locale.LC_CTYPE, "C")
+    try:
+        said = ask(box, agent=box.agent("--settings", '{"a": "é"}'))
+    finally:
+        locale.setlocale(locale.LC_CTYPE, before)
+    assert "3 places" in said
