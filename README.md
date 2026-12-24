@@ -237,6 +237,52 @@ systemctl --user daemon-reload
 Seats it stopped stay stopped after the undo. Start one with
 `rig launch <rig> <logical id>`.
 
+## Handing full seats over
+
+A Claude seat that fills its context window gets compacted, and what a compaction keeps is
+not chosen by anyone. `seat-handover` replaces the occupant before that happens: at 120,000
+tokens the seat is told to write a recap, and once it has ended its turn a pass starts a
+fresh session in the same seat, which reads the recap and carries on.
+
+It has two halves. `seat-handover notice` is a Claude hook. After a tool call that takes the
+session over the limit it gives the notice once, and it holds a turn that tries to end
+without a recap once. `seat-handover pass` runs from a user timer outside every seat. It
+replaces a marked seat only when the seat is idle at its prompt and asks for no input, its
+session file says nothing is still running, its turn has ended with a recap written since
+the notice, no message came after that turn, and its input box is empty or holds only a
+suggestion. Anything it can't read counts against the handover, and it prints
+`left <seat>: <reason>`. After the handover it types one line to the successor telling it to
+carry on. A handover that fails is recovered, up to four times. A seat that has waited 30
+minutes, or that the tool has given up on, is reported to Operator with one queue row.
+`seat-handover pass --dry-run` says what a pass would do and changes nothing.
+
+Installing it waits for a yes after the merge. Then, from the merged checkout on the host:
+
+```bash
+install -D -m 0755 tools/seat_handover.py ~/.local/bin/seat-handover
+install -D -m 0644 systemd/dev-container.service ~/.config/systemd/user/dev-container.service
+install -D -m 0644 -t ~/.config/systemd/user/ systemd/seat-handover.service systemd/seat-handover.timer
+systemctl --user daemon-reload
+systemctl --user enable dev-container.service
+systemctl --user enable --now seat-handover.timer
+```
+
+The hook lines belong in `claude-config`. Add this command as a `PostToolUse` hook for every
+tool and as a `Stop` hook, each with a 10 second limit:
+
+```bash
+[ -x ~/.local/bin/seat-handover ] && ~/.local/bin/seat-handover notice || true
+```
+
+To undo it, first remove the two hook lines from `claude-config`, then stop the timer, then
+remove the copy:
+
+```bash
+systemctl --user disable --now seat-handover.timer
+rm ~/.local/bin/seat-handover ~/.config/systemd/user/seat-handover.service ~/.config/systemd/user/seat-handover.timer
+systemctl --user daemon-reload
+```
+
 ## Running a job in a pane
 
 A seat runs each job with one line, `job-pane run <item> <job> <log> -- <command>`, from its own

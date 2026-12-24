@@ -108,3 +108,24 @@ def test_idle_stop_timer_runs_every_minute_and_catches_up():
     assert config["Timer"]["OnCalendar"] == "*-*-* *:*:00"
     assert config["Timer"]["Persistent"] == "true"
     assert config["Install"]["WantedBy"] == "timers.target"
+
+
+def test_seat_handover_unit_runs_one_pass_in_the_dev_container():
+    config = unit("seat-handover.service")
+    assert config["Unit"]["Requires"] == "dev-container.service"
+    assert config["Unit"]["After"] == "dev-container.service"
+    assert dict(config["Service"]) == {
+        "type": "oneshot",
+        "environment": "PATH=%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin",
+        "execstart": "%h/.local/bin/seat-handover pass",
+    }
+
+
+def test_seat_handover_timer_runs_thirty_seconds_after_each_pass_and_at_boot():
+    config = unit("seat-handover.timer")
+    assert dict(config["Timer"]) == {
+        "onbootsec": "2min",
+        "onunitinactivesec": "30s",
+        "accuracysec": "5s",
+    }
+    assert config["Install"]["WantedBy"] == "timers.target"
