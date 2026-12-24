@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for seats ready to hand over every 30 seconds
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
