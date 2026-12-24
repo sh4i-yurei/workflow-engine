@@ -271,17 +271,22 @@ The hook lines belong in `claude-config`. Add this command as a `PostToolUse` ho
 tool and as a `Stop` hook, each with a 10 second limit:
 
 ```bash
-[ -x ~/.local/bin/seat-handover ] && ~/.local/bin/seat-handover notice || true
+sh -c '[ -x ~/.local/bin/seat-handover ] && ~/.local/bin/seat-handover notice || true'
 ```
 
-To undo it, first remove the two hook lines from `claude-config`, then stop the timer, then
-remove the copy:
+Keep the `sh -c '…'` around it. The setup in `claude-config` quotes each word of a hook command
+again, so a bare `&&` reaches `[` as text, and the hook fails with exit code 2 on every call.
+
+To undo it, stop the timer and remove the copy. The hook lines do nothing once the copy is gone:
 
 ```bash
 systemctl --user disable --now seat-handover.timer
 rm ~/.local/bin/seat-handover ~/.config/systemd/user/seat-handover.service ~/.config/systemd/user/seat-handover.timer
 systemctl --user daemon-reload
 ```
+
+Then remove the two hook lines from `claude-config` and from `~/.claude/settings.json`. Setup
+leaves a line in the live settings after it is gone from `claude-config`.
 
 ## Running a job in a pane
 
