@@ -110,9 +110,10 @@ same from their side.
 3. **Code goes through the build workflow.** The project's lead writes the slice's `SPEC.md` and
    starts the workflow, whose builder seat writes the code and whose reviewer seat checks it. The
    lead publishes the reviewed branch and watches CI. No build or fix round is started by hand, and
-   nothing new goes into `05_Agents/handoffs/` (Workflow engine decision 52). The last step is the
-   merge gate, which you hold: when a slice is reviewed and CI is green, tell the user its pull
-   request is ready to merge, with the slice's `PROOF.md` as the evidence.
+   nothing new goes into `05_Agents/handoffs/` (Workflow engine decision 52). You hold the merge
+   gate: when a slice is reviewed and CI is green, tell the user its pull request is ready to
+   merge, with the slice's `PROOF.md` as the evidence. After the merge, the workflow opens a
+   clean-up step on the lead's queue, and the build is finished when that step closes.
 4. **Requests between seats go on the queue,** by OpenRig address, tagged `project:` and `item:`,
    and an answer wakes the seat that owns the row, as "What you do" says.
 5. **The user talks only to you.** Seats send what needs the user to you on a row, and you bring it
