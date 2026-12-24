@@ -1900,6 +1900,18 @@ def test_a_refusal_is_said_and_recorded(world):
     assert_left(world, out, "the handover was refused: occupant_changed")
 
 
+def test_the_row_says_what_a_refusal_answered(world):
+    world.good(noticed_at=NOW - 1800)
+    world.answers[f"handover {SEAT}"] = refused("occupant_changed", noEffect=True)
+    world.save()
+
+    world.passes()
+    world.passes()
+
+    (row,) = world.rows()
+    assert 'Last answer: {"ok": false, "code": "occupant_changed"' in row["body"]
+
+
 def test_a_handover_still_running_carries_no_earlier_answer(world):
     """A pass that dies here must not leave a failure behind to recover from."""
     world.good(answer={"ok": False, "code": "occupant_changed", "noEffect": True})
@@ -2332,10 +2344,29 @@ def test_a_hook_waits_for_a_lock_that_is_soon_released(world):
     release = threading.Timer(0.3, lock.close)
     release.start()
 
+    began = time.monotonic()
     out = world.hook(size=121_000)
+    took = time.monotonic() - began
 
     release.join()
     assert noticed(out)
+    # Soon after the release, not a whole wait later.
+    assert took < 0.8
+
+
+def test_a_hook_marks_when_another_made_the_folder_first(world, monkeypatch):
+    real = os.makedirs
+
+    def beaten_to_it(path, *args, **kwargs):
+        real(path, mode=0o700)
+        real(path, *args, **kwargs)
+
+    monkeypatch.setattr(seat_handover.os, "makedirs", beaten_to_it)
+
+    out = world.hook(size=121_000)
+
+    assert noticed(out)
+    assert world.marker_path().exists()
 
 
 @pytest.mark.parametrize(
