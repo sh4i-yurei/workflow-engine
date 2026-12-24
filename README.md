@@ -12,7 +12,8 @@ The OpenRig team files, the build workflow, and the tools that keep the teams ru
   it has been replaced, because a restored seat reads its spec from here. `agents/gatherer` is
   the gatherer, a helper seat that runs on Pi against the local model service (see below).
 - `workflows/` holds OpenRig workflow specs. `build.yaml` takes one slice from its spec through
-  build, review and publish to a merge gate. Check one with `rig workflow validate <file>`.
+  build, review, publish and a merge gate to the removal of its worktree and branch. Check one with
+  `rig workflow validate <file>`.
 
 Check a team file with `rig spec validate rigs/<team>.yaml`. How the pieces fit is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
