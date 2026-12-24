@@ -8,6 +8,8 @@ runs from a timer outside the seat. It hands a marked seat over only when the
 seat is idle, its recap is fresh, nothing runs in the background and its input
 box is clear, then tells the successor to carry on.
 
+Both change a marker only under that marker's lock, after reading it again.
+
 The hook runs after every tool call, so it imports only what it needs and says
 nothing when anything goes wrong.
 """
@@ -25,6 +27,7 @@ RECAP_AGE_SECONDS = 15 * 60
 RECOVER_AFTER_SECONDS = 5 * 60
 ROW_AFTER_SECONDS = 30 * 60
 LIMIT_SECONDS = 180
+LOCK_WAIT_SECONDS = 1
 MAX_TRIES = 4
 MAX_STARTS = 2
 PROMPT_CUT = 300
@@ -102,11 +105,35 @@ def read_marker(path):
         return None
 
 
-def write_marker(path, marker):
+def lock_marker(path):
+    """Take one marker's lock. Closing what this returns releases it.
+
+    Raises BlockingIOError when another process has held it for
+    LOCK_WAIT_SECONDS. The lock is a file of its own that is never removed, so
+    replacing or removing the marker can't leave two processes holding
+    different locks.
+    """
+    import fcntl
+
     folder = os.path.dirname(path)
     if not os.path.isdir(folder):
-        os.makedirs(folder, mode=0o700)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
         os.chmod(folder, 0o700)
+    lock = open(f"{path}.lock", "a")
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                lock.close()
+                raise
+            time.sleep(0.01)
+
+
+def write_marker(path, marker):
+    """Replace the marker in one step. The caller holds its lock."""
     temporary = f"{path}.{os.getpid()}.tmp"
     with open(temporary, "w", encoding="utf-8") as stream:
         json.dump(marker, stream)
@@ -174,8 +201,18 @@ def answer_hook(seat, event):
     size = context_size(event["transcript_path"])
     if size is None:
         return None
-    session_id = event["session_id"]
-    path = marker_path(seat, session_id)
+    path = marker_path(seat, event["session_id"])
+    if size < TOKEN_LIMIT and not os.path.exists(path):
+        return None
+    # The recap is looked at before the lock is taken, so that nothing slow
+    # happens while it is held.
+    written = recap_time(seat) if name == "Stop" else None
+    with lock_marker(path):
+        return change_marker(path, seat, event, size, written)
+
+
+def change_marker(path, seat, event, size, written):
+    """The hook's part under the marker's lock: what it prints, or None."""
     marker = read_marker(path)
     if marker is not None and marker["phase"] == "started":
         return None
@@ -187,7 +224,7 @@ def answer_hook(seat, event):
     if fresh_marker:
         marker = {
             "seat": seat,
-            "session_id": session_id,
+            "session_id": event["session_id"],
             "transcript_path": event["transcript_path"],
             "size": size,
             "noticed_at": now(),
@@ -197,7 +234,7 @@ def answer_hook(seat, event):
     elif marker["phase"] == "given_up":
         return None
 
-    if name == "PostToolUse":
+    if event["hook_event_name"] == "PostToolUse":
         if fresh_marker:
             write_marker(path, marker)
             return {
@@ -214,7 +251,6 @@ def answer_hook(seat, event):
     if fresh_marker:
         reason = NOTICE
     else:
-        written = recap_time(seat)
         fresh = (
             written is not None
             and written > marker["noticed_at"]
@@ -465,13 +501,35 @@ def follow_up(marker):
     return line + CUT_SENTENCE if cut else line
 
 
+def update_marker(path, seen, **changes):
+    """Set the pass's own fields on the marker as it is now.
+
+    None means the marker ``seen`` was read from is gone, and nothing is
+    written.
+    """
+    with lock_marker(path):
+        marker = load(path)
+        if marker is None or marker["noticed_at"] != seen["noticed_at"]:
+            return None
+        marker.update(changes)
+        write_marker(path, marker)
+    return marker
+
+
+def remove_marker(path):
+    with lock_marker(path):
+        if os.path.exists(path):
+            os.remove(path)
+
+
 def send_follow_up(path, marker):
-    marker["line_tries"] = marker.get("line_tries", 0) + 1
-    write_marker(path, marker)
+    marker = update_marker(path, marker, line_tries=marker.get("line_tries", 0) + 1)
+    if marker is None:
+        return
     result = rig("send", "--verify", marker["seat"], follow_up(marker))
     # A printed verification line means the text reached the pane.
     if result is not None and "Verified:" in result.stdout + result.stderr:
-        os.remove(path)
+        remove_marker(path)
         return
     print(f"{marker['seat']}: the follow-up line wasn't sent")
     if marker["line_tries"] >= MAX_TRIES:
@@ -479,9 +537,7 @@ def send_follow_up(path, marker):
 
 
 def give_up(path, marker, reason):
-    marker["phase"] = "given_up"
-    marker["reason"] = reason
-    write_marker(path, marker)
+    update_marker(path, marker, phase="given_up", reason=reason)
     print(f"{marker['seat']}: given up, {reason}")
 
 
@@ -504,14 +560,18 @@ def recover(path, marker):
     if marker.get("recover_tries", 0) >= MAX_TRIES:
         give_up(path, marker, "every recovery try failed")
         return
-    marker["recover_tries"] = marker.get("recover_tries", 0) + 1
-    write_marker(path, marker)
+    marker = update_marker(
+        path, marker, recover_tries=marker.get("recover_tries", 0) + 1
+    )
+    if marker is None:
+        return
     answer = rig_answer(
         rig("seat", "handover", seat, "--recover", "--reason", REASON, "--json")
     )
     if answer is not None:
-        marker["answer"] = answer
-        write_marker(path, marker)
+        marker = update_marker(path, marker, answer=answer)
+        if marker is None:
+            return
     if answer is not None and answer["code"] == "no_handover_to_recover":
         home = rig_json("seat", "runtime-home", seat, "--json")
         if not isinstance(home, dict) or "home" not in home:
@@ -520,8 +580,7 @@ def recover(path, marker):
             session_statuses(home["home"], marker["session_id"])
             and marker["starts"] < MAX_STARTS
         ):
-            marker["phase"] = "noticed"
-            write_marker(path, marker)
+            update_marker(path, marker, phase="noticed")
         else:
             give_up(path, marker, "the handover left nothing to recover")
         return
@@ -533,16 +592,22 @@ def recover(path, marker):
         give_up(path, marker, "every recovery try failed")
 
 
-def hand_over(path, marker, generation):
-    seat = marker["seat"]
-    marker.update(
-        phase="started",
-        started_at=now(),
-        starts=marker.get("starts", 0) + 1,
-        answer=None,
-    )
-    # An unrecorded handover is never started: this write raises instead.
-    write_marker(path, marker)
+def hand_over(path, checked, generation):
+    seat = checked["seat"]
+    with lock_marker(path):
+        # A handover starts only from the state that was checked.
+        if load(path) != checked:
+            print(f"left {seat}: its marker changed during the checks")
+            return
+        marker = dict(
+            checked,
+            phase="started",
+            started_at=now(),
+            starts=checked.get("starts", 0) + 1,
+            answer=None,
+        )
+        # An unrecorded handover is never started: this write raises instead.
+        write_marker(path, marker)
     answer = rig_answer(
         rig(
             "seat",
@@ -559,15 +624,21 @@ def hand_over(path, marker, generation):
             "--json",
         )
     )
-    marker["answer"] = answer
     if answer is not None and answer["noEffect"]:
-        marker["phase"] = "noticed"
-        marker["starts"] -= 1
-        marker["reason"] = f"the handover was refused: {answer['code']}"
-        write_marker(path, marker)
-        print(f"left {seat}: {marker['reason']}")
+        reason = f"the handover was refused: {answer['code']}"
+        update_marker(
+            path,
+            marker,
+            answer=answer,
+            phase="noticed",
+            starts=marker["starts"] - 1,
+            reason=reason,
+        )
+        print(f"left {seat}: {reason}")
         return
-    write_marker(path, marker)
+    marker = update_marker(path, marker, answer=answer)
+    if marker is None:
+        return
     print(f"{seat}: handover started")
     nodes = seat_list()
     node = (nodes or {}).get(seat)
@@ -616,8 +687,7 @@ def report(path, marker, node):
     if result is None or result.returncode != 0:
         print(f"{seat}: the row couldn't be created")
         return
-    marker["row_sent"] = True
-    write_marker(path, marker)
+    update_marker(path, marker, row_sent=True)
 
 
 def stale(marker, node):
@@ -650,7 +720,7 @@ def tend(path, nodes, dry_run):
     if marker is None:
         print(f"{os.path.basename(path)}: not a marker")
         if not dry_run:
-            os.remove(path)
+            remove_marker(path)
         return
     seat = marker["seat"]
     node = nodes.get(seat)
@@ -659,7 +729,7 @@ def tend(path, nodes, dry_run):
         if dry_run:
             print(f"{seat}: would remove its marker, {gone}")
         else:
-            os.remove(path)
+            remove_marker(path)
         return
     phase = marker["phase"]
     if phase == "started":
@@ -678,14 +748,16 @@ def tend(path, nodes, dry_run):
             return
         if reason:
             print(f"left {seat}: {reason}")
-            marker["reason"] = reason
-            write_marker(path, marker)
+            update_marker(path, marker, reason=reason)
         else:
             hand_over(path, marker, generation)
     elif dry_run:
         print(f"{seat}: given up")
-    if not dry_run and os.path.exists(path):
-        report(path, load(path), node)
+    if dry_run:
+        return
+    marker = load(path)
+    if marker is not None:
+        report(path, marker, node)
 
 
 def run_pass(dry_run):

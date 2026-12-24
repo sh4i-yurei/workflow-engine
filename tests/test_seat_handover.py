@@ -9,6 +9,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -212,6 +213,21 @@ class World:
 
     def rows(self):
         return [c for c in self.calls() if c["args"][:2] == ["queue", "create"]]
+
+    def during(self, prefix, action):
+        """Run ``action`` once, inside the first rig call that starts ``prefix``."""
+        real = seat_handover.rig
+        ran = []
+
+        def rig(*args):
+            result = real(*args)
+            if not ran and args[: len(prefix)] == prefix:
+                ran.append(True)
+                action()
+            return result
+
+        self.monkeypatch.setattr(seat_handover, "rig", rig)
+        return ran
 
     # the notice
 
@@ -668,7 +684,12 @@ def test_a_seat_name_cannot_leave_the_marker_folder(world):
     assert noticed(world.hook())
 
     created = set(world.root.rglob("*")) - before
-    assert created == {world.markers, world.markers / f".._x@y.{SID}.json"}
+    name = f".._x@y.{SID}.json"
+    assert created == {
+        world.markers,
+        world.markers / name,
+        world.markers / f"{name}.lock",
+    }
 
 
 def test_the_marker_folder_is_found_without_a_runtime_dir(world):
@@ -2172,3 +2193,248 @@ def test_a_command_is_required(world):
 
     assert code == 2
     assert "the following arguments are required: command" in lines[-1]
+
+
+# The hook and the pass share the marker
+
+
+def end_a_turn(world, prompt="new"):
+    """A turn that writes its recap and ends, through the real Stop hook."""
+    world.write_transcript(user(when=NOW - 9), assistant(121_000, when=NOW - 5))
+    world.recap(NOW - 2)
+    assert world.stop(session_crons=[{"schedule": "* * * * *", "prompt": prompt}]) == ""
+
+
+def test_a_turn_that_ends_during_a_pass_is_kept_and_handed_over_later(world):
+    world.good(turn_ended_at=None, held=True)
+    ran = world.during(("seat", "status"), lambda: end_a_turn(world))
+
+    world.passes()
+
+    assert ran
+    marker = world.marker()
+    assert marker["turn_ended_at"] == NOW
+    assert marker["session_crons"] == [{"schedule": "* * * * *", "prompt": "new"}]
+    assert marker["held"] is True
+    assert marker["reason"] == "its turn hasn't ended since the notice"
+    assert world.handovers() == []
+
+    world.passes()
+
+    assert len(world.handovers()) == 1
+    assert '"prompt": "new"' in world.sends()[0][-1]
+
+
+def test_a_turn_that_starts_during_the_last_check_stops_the_handover(world):
+    world.good()
+    ran = world.during(("capture",), lambda: world.hook())
+
+    out = world.passes()
+
+    assert ran
+    assert world.handovers() == []
+    assert "turn_ended_at" not in world.marker()
+    assert "starts" not in world.marker()
+    assert f"left {SEAT}: its marker changed during the checks\n" in out
+
+
+@pytest.mark.parametrize(
+    "call, marker",
+    [
+        (("seat", "status"), {"turn_ended_at": None}),
+        (("capture",), {}),
+        (("queue",), {"turn_ended_at": None, "noticed_at": NOW - 31 * 60}),
+    ],
+)
+def test_a_marker_the_hook_removes_during_a_pass_stays_gone(world, call, marker):
+    world.good(**marker)
+    ran = world.during(call, lambda: world.hook(size=40_000))
+
+    out = world.passes()
+
+    assert ran
+    assert not world.marker_path().exists()
+    assert world.handovers() == []
+    assert "Error" not in out
+
+
+def test_what_the_hook_writes_while_the_row_is_created_is_kept(world):
+    world.good(turn_ended_at=None, noticed_at=NOW - 31 * 60)
+    ran = world.during(("queue",), lambda: end_a_turn(world))
+
+    world.passes()
+
+    assert ran
+    marker = world.marker()
+    assert marker["row_sent"] is True
+    assert marker["turn_ended_at"] == NOW
+    assert marker["session_crons"] == [{"schedule": "* * * * *", "prompt": "new"}]
+
+    world.passes()
+
+    assert len(world.rows()) == 1
+
+
+def test_a_new_notice_given_while_the_row_is_created_has_no_row_yet(world):
+    world.good(turn_ended_at=None, noticed_at=NOW - 31 * 60)
+
+    def compact_and_fill_again():
+        world.hook(size=40_000)
+        assert noticed(world.hook(size=121_000))
+
+    ran = world.during(("queue",), compact_and_fill_again)
+
+    world.passes()
+
+    assert ran
+    assert world.marker()["noticed_at"] == NOW
+    assert "row_sent" not in world.marker()
+
+
+def marker_lock(world):
+    world.markers.mkdir(mode=0o700, exist_ok=True)
+    return open(f"{world.marker_path()}.lock", "a")
+
+
+@pytest.mark.parametrize(
+    "event, size, marked",
+    [
+        ("PostToolUse", 121_000, False),
+        ("PostToolUse", 40_000, True),
+        ("PostToolUse", 121_000, True),
+        ("Stop", 121_000, False),
+        ("Stop", 121_000, True),
+    ],
+)
+def test_a_hook_that_cannot_lock_within_a_second_does_nothing(
+    world, event, size, marked
+):
+    if marked:
+        world.put_marker(turn_ended_at=NOW - 10)
+    before = world.marker() if marked else None
+
+    with marker_lock(world) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        began = time.monotonic()
+        out = world.stop(size=size) if event == "Stop" else world.hook(size=size)
+        took = time.monotonic() - began
+
+    assert out == ""
+    assert 1 <= took < 3
+    assert world.marker_path().exists() is marked
+    if marked:
+        assert world.marker() == before
+
+
+def test_a_hook_waits_for_a_lock_that_is_soon_released(world):
+    lock = marker_lock(world)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    release = threading.Timer(0.3, lock.close)
+    release.start()
+
+    out = world.hook(size=121_000)
+
+    release.join()
+    assert noticed(out)
+
+
+@pytest.mark.parametrize(
+    "marker, ps",
+    [
+        ({}, None),
+        ({"turn_ended_at": None}, None),
+        ({}, []),
+    ],
+)
+def test_a_pass_changes_no_marker_it_cannot_lock(world, marker, ps):
+    world.good(**marker)
+    if ps is not None:
+        world.ps(ps)
+    before = world.marker()
+
+    with marker_lock(world) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        out = world.passes()
+
+    assert world.handovers() == []
+    assert world.marker() == before
+    assert f"{world.marker_path().name}: BlockingIOError" in out
+
+
+def test_removing_a_marker_keeps_its_lock_file(world):
+    world.hook(size=121_000)
+    lock = world.markers / f"{SEAT}.{SID}.json.lock"
+    first = lock.stat().st_ino
+
+    world.hook(size=40_000)
+
+    assert not world.marker_path().exists()
+    assert lock.stat().st_ino == first
+
+
+def remove_while_the_lock_is_wanted(world):
+    """Hold the marker's lock, then take the marker away before releasing it."""
+    lock = marker_lock(world)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def remove():
+        world.marker_path().unlink()
+        lock.close()
+
+    timer = threading.Timer(0.3, remove)
+    timer.start()
+    return timer
+
+
+def test_a_hook_finds_the_marker_removed_while_it_waited(world):
+    world.put_marker()
+    timer = remove_while_the_lock_is_wanted(world)
+
+    assert world.hook(size=40_000) == ""
+
+    timer.join()
+    assert not world.marker_path().exists()
+
+
+STARTED = {"phase": "started", "started_at": NOW - 3600, "starts": 1}
+
+
+@pytest.mark.parametrize(
+    "token, answer",
+    [(NEW_SID, None), (SID, {"ok": False, "code": "x"})],
+    ids=["send", "recover"],
+)
+def test_a_marker_removed_while_the_pass_waits_stays_gone(world, token, answer):
+    world.good(**STARTED, answer=answer)
+    world.ps([world.node(resumeToken=token)])
+    timer = remove_while_the_lock_is_wanted(world)
+
+    out = world.passes()
+
+    timer.join()
+    assert not world.marker_path().exists()
+    assert world.sends() == world.recoveries() == []
+    assert "Error" not in out
+
+
+@pytest.mark.parametrize(
+    "call, marker",
+    [
+        (("seat", "handover"), {}),
+        (("seat", "handover"), {**STARTED, "answer": {"ok": False, "code": "x"}}),
+        (("send",), {}),
+    ],
+    ids=["handover", "recovery", "follow-up line"],
+)
+def test_a_marker_removed_during_a_handover_stays_gone(world, call, marker):
+    world.good(**marker)
+    world.answers[f"recover {SEAT}"] = [{"out": {"ok": True}}]
+    world.save()
+    ran = world.during(call, lambda: world.marker_path().unlink())
+
+    out = world.passes()
+
+    assert ran
+    assert not world.marker_path().exists()
+    assert len(world.sends()) == (call == ("send",))
+    assert "Error" not in out
