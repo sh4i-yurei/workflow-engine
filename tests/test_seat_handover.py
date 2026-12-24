@@ -94,6 +94,9 @@ answer = queue.pop(0) if len(queue) > 1 else queue[0]
 world["answers"].update(answer.get("set", {{}}))
 (root / "world.json").write_text(json.dumps(world))
 time.sleep(answer.get("sleep", 0))
+if call["args"][:1] == ["ps"]:
+    with (root / "stdin").open("a") as stream:
+        stream.write(sys.stdin.read())
 out = answer.get("out", "")
 sys.stdout.write(out if isinstance(out, str) else json.dumps(out))
 sys.exit(answer.get("exit", 0))
@@ -539,7 +542,9 @@ def test_a_turn_that_ends_over_the_limit_is_held_with_the_notice(world):
 @pytest.mark.parametrize("age", [None, 301, 16 * 60])
 def test_a_turn_without_a_fresh_recap_is_held(world, age):
     world.write_transcript(assistant(121_000))
-    world.put_marker(noticed_at=NOW - (300 if age != 16 * 60 else 3600))
+    world.put_marker(
+        noticed_at=NOW - (300 if age != 16 * 60 else 3600), turn_ended_at=NOW - 30
+    )
     if age:
         world.recap(NOW - age)
 
@@ -558,6 +563,28 @@ def test_a_turn_with_a_fresh_recap_ends(world):
     marker = world.marker()
     assert marker["turn_ended_at"] == NOW
     assert marker["session_crons"] == crons
+
+
+@pytest.mark.parametrize(
+    "noticed_at, recap, ends",
+    [(NOW - 120, NOW - 120, False), (NOW - 3600, NOW - 15 * 60, True)],
+)
+def test_the_hook_takes_a_recap_up_to_its_limits(world, noticed_at, recap, ends):
+    """Written after the notice, and 15 minutes old at most."""
+    world.write_transcript(assistant(121_000))
+    world.put_marker(noticed_at=noticed_at)
+    world.recap(recap)
+
+    out = world.stop()
+
+    assert (out == "") is ends
+
+
+def test_a_notice_given_after_a_tool_call_still_holds_a_continued_turn(world):
+    assert noticed(world.hook(size=121_000))
+
+    assert held(world.stop(stop_hook_active=True))
+    assert world.stop(stop_hook_active=True) == ""
 
 
 def test_a_turn_is_held_once_per_stop_and_again_later(world):
@@ -832,6 +859,64 @@ FALSE_CONDITIONS = {
 }
 
 
+RUNTIME = "its runtime isn't claude-code"
+NOT_RUNNING = "it isn't running"
+NOT_STARTED = "its startup isn't ready"
+NOT_IDLE = "it isn't idle at its prompt"
+NEEDS_INPUT = "it needs input"
+NO_HOME = "its runtime home can't be read"
+NO_STATUS = "its status can't be read"
+SWITCHING = "a runtime switch is open"
+NO_LIVE_FILE = "it has 0 live session files, not one"
+NO_RECAP = "it has no recap written since the notice"
+LATER_TURN = "its transcript shows a later turn, or can't be read"
+UNSENT = "unsent text in its input box"
+UNREADABLE_BOX = "its input box can't be read"
+
+REASONS = {
+    "codex runtime": RUNTIME,
+    "no runtime": RUNTIME,
+    "no token": "it runs another session",
+    "stopped": NOT_RUNNING,
+    "no session status": NOT_RUNNING,
+    "not ready": NOT_STARTED,
+    "no startup status": NOT_STARTED,
+    "working": NOT_IDLE,
+    "no activity": NOT_IDLE,
+    "needs input": NEEDS_INPUT,
+    "needs input unknown": NEEDS_INPUT,
+    "no count": NEEDS_INPUT,
+    "arbitrated": NEEDS_INPUT,
+    "no arbitration": NEEDS_INPUT,
+    "no runtime home": NO_HOME,
+    "home not json": NO_HOME,
+    "no home field": NO_HOME,
+    "no generation": NO_HOME,
+    "no status": NO_STATUS,
+    "status not json": NO_STATUS,
+    "switch preparing": SWITCHING,
+    "switch confirmed": SWITCHING,
+    "switch committed": SWITCHING,
+    "switch attention": SWITCHING,
+    "switch without attention": SWITCHING,
+    "switch without phase": SWITCHING,
+    "shell": "its session file says shell, not idle",
+    "busy": "its session file says busy, not idle",
+    "waiting": "its session file says waiting, not idle",
+    "new status": "its session file says thinking, not idle",
+    "no session status in file": "its session file says None, not idle",
+    "no session file": NO_LIVE_FILE,
+    "dead pid": NO_LIVE_FILE,
+    "two session files": "it has 2 live session files, not one",
+}
+
+
+def assert_left(world, out, reason, seat=SEAT):
+    """The pass says why it left the seat, and keeps the reason for its row."""
+    assert out == f"left {seat}: {reason}\n"
+    assert world.marker(seat)["reason"] == reason
+
+
 @pytest.mark.parametrize("condition", FALSE_CONDITIONS)
 def test_one_false_condition_prevents_the_handover(world, condition):
     world.good()
@@ -842,7 +927,7 @@ def test_one_false_condition_prevents_the_handover(world, condition):
     assert world.handovers() == []
     assert world.sends() == []
     assert world.marker()["phase"] == "noticed"
-    assert out.startswith(f"left {SEAT}: ")
+    assert_left(world, out, REASONS[condition])
 
 
 def extra_broken_file(world):
@@ -889,8 +974,16 @@ def test_only_the_configured_homes_session_files_count(world):
     assert world.handovers() == []
 
 
-@pytest.mark.parametrize("recap", [None, NOW - 301, NOW - 60 - 15 * 60 - 1, NOW - 59])
-def test_the_recap_must_be_fresh_at_the_turns_end(world, recap):
+@pytest.mark.parametrize(
+    "recap, reason",
+    [
+        (None, NO_RECAP),
+        (NOW - 301, NO_RECAP),
+        (NOW - 60 - 15 * 60 - 1, "its recap was old when its turn ended"),
+        (NOW - 59, "its recap is newer than its turn's end"),
+    ],
+)
+def test_the_recap_must_be_fresh_at_the_turns_end(world, recap, reason):
     world.good(noticed_at=NOW - (300 if recap == NOW - 301 else 3600))
     path = world.recap(recap or NOW)
     if recap is None:
@@ -899,7 +992,25 @@ def test_the_recap_must_be_fresh_at_the_turns_end(world, recap):
     out = world.passes()
 
     assert world.handovers() == []
-    assert out.startswith(f"left {SEAT}: ")
+    assert_left(world, out, reason)
+
+
+@pytest.mark.parametrize(
+    "noticed_at, recap, runs",
+    [
+        (NOW - 120, NOW - 120, False),
+        (NOW - 3600, NOW - 60, True),
+        (NOW - 3600, NOW - 60 - 15 * 60, True),
+    ],
+)
+def test_the_pass_takes_a_recap_up_to_its_limits(world, noticed_at, recap, runs):
+    """Written after the notice, no later than the turn's end, 15 minutes at most."""
+    world.good(noticed_at=noticed_at)
+    world.recap(recap)
+
+    world.passes()
+
+    assert bool(world.handovers()) is runs
 
 
 def test_a_turn_that_has_not_ended_prevents_the_handover(world):
@@ -908,9 +1019,10 @@ def test_a_turn_that_has_not_ended_prevents_the_handover(world):
     del marker["turn_ended_at"]
     world.marker_path().write_text(json.dumps(marker))
 
-    world.passes()
+    out = world.passes()
 
     assert world.handovers() == []
+    assert_left(world, out, "its turn hasn't ended since the notice")
 
 
 def later(entry_type, side=False):
@@ -927,6 +1039,7 @@ def later(entry_type, side=False):
     [
         (user(when=NOW - 30), False),
         (assistant(121_000, when=NOW - 30), False),
+        (user(when=NOW - 60), True),
         (later("system"), True),
         (later("queue-operation"), True),
         (user(side=True, when=NOW - 30), True),
@@ -937,9 +1050,11 @@ def test_a_later_message_means_another_turn(world, entry, runs):
     with world.transcript.open("ab") as stream:
         stream.write(encode(entry))
 
-    world.passes()
+    out = world.passes()
 
     assert bool(world.handovers()) is runs
+    if not runs:
+        assert_left(world, out, LATER_TURN)
 
 
 @pytest.mark.parametrize("content", [None, b"", encode(later("system"))])
@@ -950,9 +1065,10 @@ def test_a_transcript_that_shows_no_message_prevents_the_handover(world, content
     else:
         world.transcript.write_bytes(content)
 
-    world.passes()
+    out = world.passes()
 
     assert world.handovers() == []
+    assert_left(world, out, LATER_TURN)
 
 
 @pytest.mark.parametrize("phase", ["noticed", "given_up"])
@@ -1153,6 +1269,23 @@ def test_a_recovery_with_no_answer_counts_as_a_try(world):
     assert world.marker()["phase"] == "given_up"
 
 
+def test_a_try_is_on_record_when_the_recovery_never_answers(world):
+    world.monkeypatch.setattr(seat_handover, "LIMIT_SECONDS", 1)
+    world.good(
+        phase="started",
+        started_at=NOW - 3600,
+        starts=1,
+        answer={"ok": False, "code": "x"},
+    )
+    world.answers[f"recover {SEAT}"] = [{"sleep": 3}]
+    world.save()
+
+    world.passes()
+
+    marker = world.marker()
+    assert (marker["phase"], marker["recover_tries"]) == ("started", 1)
+
+
 def test_nothing_to_recover_with_the_old_session_alive_starts_once_more(world):
     world.good(after=[{"out": [world.node()]}])
     world.answers[f"handover {SEAT}"][0].update(out={"ok": False, "code": "x"}, exit=1)
@@ -1331,7 +1464,7 @@ def test_an_unexpected_error_for_one_seat_is_printed(world):
 
     out = world.passes()
 
-    assert f"{SEAT}.{SID}.json" in out
+    assert f"{SEAT}.{SID}.json: TypeError: " in out
     assert [a[2] for a in world.handovers()] == ["second@demo"]
 
 
@@ -1356,9 +1489,12 @@ def test_a_pass_without_the_seat_list_changes_nothing(world, ps):
     world.save()
     before = world.marker_path().read_bytes()
 
-    code, _ = world.run()
+    world.capsys.readouterr()
+    code = seat_handover.main(["pass"])
+    said = world.capsys.readouterr()
 
-    assert code == 1
+    assert (code, said.out) == (1, "")
+    assert said.err == "rig ps failed; nothing changed\n"
     assert world.marker_path().read_bytes() == before
     assert len(world.calls()) == 1
 
@@ -1413,6 +1549,8 @@ def test_outside_dev_the_pass_runs_itself_inside(world):
 
     def run(command, check):
         calls.append(command)
+        if check:
+            raise subprocess.CalledProcessError(7, command)
         return subprocess.CompletedProcess(command, 7)
 
     world.monkeypatch.setattr(seat_handover, "_inside_dev", lambda: False)
@@ -1479,27 +1617,29 @@ def box(status, confidence="high"):
 
 
 @pytest.mark.parametrize(
-    "out, runs",
+    "out, reason",
     [
-        (box("typed"), False),
-        (box("typed-with-suggestion"), False),
-        (box("text"), False),
-        (box("something-new"), False),
-        (box("likely-suggestion", "medium"), False),
-        (box("likely-suggestion"), True),
-        (box("empty"), True),
-        ({"ok": True}, False),
-        ("oops", False),
+        (box("typed"), UNSENT),
+        (box("typed-with-suggestion"), UNSENT),
+        (box("text"), UNSENT),
+        (box("something-new"), UNREADABLE_BOX),
+        (box("likely-suggestion", "medium"), UNSENT),
+        (box("likely-suggestion"), None),
+        (box("empty"), None),
+        ({"ok": True}, UNREADABLE_BOX),
+        ("oops", UNREADABLE_BOX),
     ],
 )
-def test_only_a_clear_input_box_allows_the_handover(world, out, runs):
+def test_only_a_clear_input_box_allows_the_handover(world, out, reason):
     world.good()
     answer("capture", out)(world)
 
-    world.passes()
+    said = world.passes()
 
-    assert bool(world.handovers()) is runs
+    assert bool(world.handovers()) is (reason is None)
     assert world.args("capture", SEAT, "--readable") == []
+    if reason:
+        assert_left(world, said, reason)
 
 
 def test_a_failed_capture_prevents_the_handover(world):
@@ -1641,11 +1781,11 @@ def test_a_marker_in_an_unknown_phase_is_removed(world):
     [('name="dev"\n', True), ('name="other"\n', False), (None, False)],
 )
 def test_dev_is_known_by_the_container_file(monkeypatch, content, expected):
-    def fake_open(path, *args, **kwargs):
+    def fake_open(path, **kwargs):
         assert path == "/run/.containerenv"
         if content is None:
             raise OSError("unreadable")
-        return io.StringIO(content)
+        return io.TextIOWrapper(io.BytesIO(content.encode()), **kwargs)
 
     monkeypatch.setattr(seat_handover, "open", fake_open, raising=False)
 
@@ -1666,3 +1806,369 @@ def test_a_later_tool_call_with_nothing_to_drop_leaves_the_marker_alone(world):
 
     assert world.hook(size=122_000) == ""
     assert world.marker_path().stat().st_ino == before
+
+
+# Reading the transcript
+
+
+def test_a_last_line_without_its_newline_is_still_read(world):
+    world.transcript.write_bytes(
+        encode(user()) + encode(assistant(121_000)).rstrip(b"\n")
+    )
+
+    assert noticed(world.hook())
+
+
+def test_a_line_that_starts_at_the_read_limit_is_found(world):
+    wanted, after = encode(assistant(121_000)), encode(user("x" * 500))
+    world.transcript.write_bytes(encode(user()) + wanted + after)
+    # The newline before the wanted line is the first byte inside the limit.
+    world.monkeypatch.setattr(seat_handover, "MAX_READ", len(wanted + after) + 1)
+
+    assert noticed(world.hook())
+
+
+def test_an_answer_at_the_end_is_found_without_reading_the_whole_window(world):
+    world.write_transcript(*[user("x" * 100_000)] * 40, assistant(121_000))
+    before = bytes_read()
+
+    assert noticed(world.hook())
+
+    assert bytes_read() - before < 1024 * 1024
+
+
+# What the pass says and records
+
+
+def test_a_recap_is_found_for_the_rig_after_the_last_at_sign(world):
+    seat = "a@b@demo"
+    world.monkeypatch.setenv("OPENRIG_SESSION_NAME", seat)
+    world.write_transcript(assistant(121_000))
+    world.put_marker(seat)
+    path = world.home / ".openrig/topology/rigs/demo/seats/a@b/RECAP.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("recap")
+    os.utime(path, (NOW - 60, NOW - 60))
+
+    assert world.stop() == ""
+
+
+def test_a_seat_busy_in_the_first_list_is_left_even_if_it_is_idle_in_the_next(world):
+    world.good()
+    world.ps([world.node(activityState=activity("working"))], [world.node()])
+
+    out = world.passes()
+
+    assert world.handovers() == []
+    assert_left(world, out, NOT_IDLE)
+
+
+def test_a_handover_that_starts_is_said(world):
+    world.good()
+
+    assert world.passes() == f"{SEAT}: handover started\n"
+
+
+def test_a_refusal_is_said_and_recorded(world):
+    world.good()
+    world.answers[f"handover {SEAT}"] = refused("occupant_changed", noEffect=True)
+    world.save()
+
+    out = world.passes()
+
+    assert_left(world, out, "the handover was refused: occupant_changed")
+
+
+def test_a_handover_still_running_carries_no_earlier_answer(world):
+    """A pass that dies here must not leave a failure behind to recover from."""
+    world.good(answer={"ok": False, "code": "occupant_changed", "noEffect": True})
+
+    world.passes()
+
+    (call,) = [c for c in world.calls() if "markers" in c]
+    assert call["markers"][0]["answer"] is None
+
+
+@pytest.mark.parametrize(
+    "out, exit, recovers",
+    [
+        ({"ok": True}, 0, False),
+        ({"ok": True}, 1, True),
+        ({"ok": True}, 2, True),
+        ({"ok": False, "code": "x"}, 0, True),
+        ({"ok": "yes"}, 0, True),
+        ("Traceback", 1, True),
+        ("[1]", 0, True),
+    ],
+)
+def test_only_a_clean_success_is_waited_on(world, out, exit, recovers):
+    world.good(after=[{"out": [world.node()]}])
+    world.answers[f"handover {SEAT}"][0].update(out=out, exit=exit)
+    world.answers[f"recover {SEAT}"] = refused("still_broken")
+    world.save()
+
+    world.passes()
+    world.passes()
+
+    assert bool(world.recoveries()) is recovers
+
+
+def test_an_answer_that_cannot_be_read_is_reported_as_that(world):
+    world.good(after=[{"out": [world.node()]}], noticed_at=NOW - 1800)
+    world.answers[f"handover {SEAT}"][0].update(out="Traceback", exit=1)
+    world.save()
+
+    world.passes()
+
+    (row,) = world.rows()
+    assert (
+        'Last answer: {"ok": false, "code": "unreadable_answer", "noEffect": false}\n'
+        in row["body"]
+    )
+
+
+def stuck(world, **marker):
+    """A started handover whose old session is still the seat's."""
+    world.good(
+        phase="started",
+        started_at=NOW - 600,
+        starts=1,
+        answer={"ok": False, "code": "boom", "noEffect": False},
+        **marker,
+    )
+
+
+def test_a_failed_recovery_keeps_the_marker(world):
+    stuck(world)
+    world.answers[f"recover {SEAT}"] = refused("still_broken")
+    world.save()
+
+    assert world.passes() == ""
+
+    marker = world.marker()
+    assert (marker["phase"], marker["recover_tries"]) == ("started", 1)
+    assert marker["answer"]["code"] == "still_broken"
+
+
+@pytest.mark.parametrize("tries", [3, 4])
+def test_the_fourth_failed_recovery_gives_up_and_says_why(world, tries):
+    stuck(world, recover_tries=tries)
+    world.answers[f"recover {SEAT}"] = refused("still_broken")
+    world.save()
+
+    out = world.passes()
+
+    assert out == f"{SEAT}: given up, every recovery try failed\n"
+    marker = world.marker()
+    assert marker["phase"] == "given_up"
+    assert marker["reason"] == "every recovery try failed"
+
+
+def test_a_fourth_recovery_that_succeeds_is_waited_on(world):
+    stuck(world, recover_tries=3)
+    world.answers[f"recover {SEAT}"] = [{"out": {"ok": True}}]
+    world.save()
+
+    world.passes()
+
+    assert world.marker()["phase"] == "started"
+
+
+def nothing_to_recover(world):
+    world.answers[f"recover {SEAT}"] = refused("no_handover_to_recover")
+    world.save()
+
+
+def test_nothing_to_recover_and_no_old_session_is_said(world):
+    stuck(world)
+    nothing_to_recover(world)
+    no_session_file(world)
+
+    out = world.passes()
+
+    assert out == f"{SEAT}: given up, the handover left nothing to recover\n"
+    assert world.marker()["reason"] == "the handover left nothing to recover"
+
+
+def test_the_old_session_is_looked_for_in_the_seats_runtime_home(world):
+    stuck(world)
+    nothing_to_recover(world)
+    no_session_file(world)
+    other = world.root / "other-claude"
+    world.session_file(home=other)
+    runtime_home(home=str(other))(world)
+
+    world.passes()
+
+    assert world.marker()["phase"] == "noticed"
+    assert world.args("seat", "runtime-home") == [
+        ["seat", "runtime-home", SEAT, "--json"]
+    ]
+
+
+def test_a_line_that_cannot_be_sent_is_said_and_then_given_up(world):
+    world.good()
+    world.answers["send"] = [{"out": "Error: no pane\n", "exit": 1}]
+    world.save()
+
+    assert world.passes() == (
+        f"{SEAT}: handover started\n{SEAT}: the follow-up line wasn't sent\n"
+    )
+    for _ in range(2):
+        assert world.passes() == f"{SEAT}: the follow-up line wasn't sent\n"
+
+    assert world.passes() == (
+        f"{SEAT}: the follow-up line wasn't sent\n"
+        f"{SEAT}: given up, the follow-up line couldn't be sent\n"
+    )
+    assert world.marker()["reason"] == "the follow-up line couldn't be sent"
+
+
+def test_the_follow_up_keeps_a_prompt_as_written(world):
+    crons = [{"schedule": "0 9 * * *", "prompt": "café"}, {"schedule": "1 * * * *"}]
+    world.good(session_crons=crons)
+
+    world.passes()
+
+    listed = world.sends()[0][3].removeprefix(FOLLOW_UP + SCHEDULED)
+    assert "café" in listed
+    assert json.loads(listed)[1] == {"schedule": "1 * * * *", "prompt": ""}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"resumeToken": None}, {"resumeToken": NEW_SID, "startupStatus": "pending"}],
+)
+def test_a_dry_run_says_it_would_wait_for_the_successor(world, changes):
+    world.good(phase="started", started_at=NOW - 3600, starts=1)
+    world.ps([world.node(**changes)])
+
+    _, out = world.run("--dry-run")
+
+    assert out == f"{SEAT}: handover started, would wait\n"
+
+
+def test_the_row_is_addressed_titled_and_tagged(world):
+    world.good(phase="started", noticed_at=NOW - 1800, started_at=NOW - 60)
+    world.ps([world.node(resumeToken=None)])
+
+    world.passes()
+
+    (row,) = world.rows()
+    args = row["args"]
+    assert args[: args.index("--body-file")] == [
+        "queue",
+        "create",
+        "--source",
+        "seat-handover",
+        "--destination",
+        OPERATOR,
+        "--summary",
+        f"{SEAT} is over its context limit and wasn't handed over",
+        "--tags",
+        "seat-handover",
+    ]
+    assert "Last reason: none recorded\n" in row["body"]
+
+
+def test_a_row_that_cannot_be_created_is_said(world):
+    world.good(noticed_at=NOW - 1800)
+    busy_nodes(world)
+    world.answers["queue"] = [{"exit": 1}]
+    world.save()
+
+    out = world.passes()
+
+    assert out.endswith(f"{SEAT}: the row couldn't be created\n")
+
+
+@pytest.mark.parametrize(
+    "ps, says",
+    [
+        ({"canonicalSessionName": "other@demo"}, "the seat is gone"),
+        ({"resumeToken": NEW_SID}, "its session was replaced"),
+    ],
+)
+def test_a_dry_run_says_why_a_marker_would_go(world, ps, says):
+    world.good()
+    world.ps([world.node(**ps)])
+
+    _, out = world.run("--dry-run")
+
+    assert out == f"{SEAT}: would remove its marker, {says}\n"
+
+
+def test_a_marker_missing_a_field_is_removed(world):
+    world.good()
+    marker = world.marker()
+    del marker["size"]
+    world.marker_path().write_text(json.dumps(marker))
+
+    out = world.passes()
+
+    assert out == f"{SEAT}.{SID}.json: not a marker\n"
+    assert not world.marker_path().exists()
+
+
+def test_rig_is_given_no_input(world):
+    world.good()
+    typed = world.root / "typed"
+    typed.write_text("yes\n")
+    kept = os.dup(0)
+    try:
+        with typed.open() as stream:
+            os.dup2(stream.fileno(), 0)
+            world.passes()
+    finally:
+        os.dup2(kept, 0)
+        os.close(kept)
+
+    assert (world.root / "stdin").read_text() == ""
+
+
+def test_the_command_line_is_read_from_the_process(world):
+    world.write_transcript(assistant(121_000))
+    event = {
+        "session_id": SID,
+        "transcript_path": str(world.transcript),
+        "hook_event_name": "PostToolUse",
+    }
+    world.monkeypatch.setattr(sys, "argv", ["seat-handover", "notice"])
+    world.monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
+    world.capsys.readouterr()
+
+    assert seat_handover.main() == 0
+
+    assert noticed(world.capsys.readouterr().out)
+
+
+def helped(world, *argv):
+    """The help text, and the exit code that goes with it."""
+    world.monkeypatch.setenv("COLUMNS", "200")
+    world.capsys.readouterr()
+    with pytest.raises(SystemExit) as stopped:
+        seat_handover.main([*argv])
+    out, err = world.capsys.readouterr()
+    lines = [" ".join(line.split()) for line in (out + err).splitlines()]
+    return stopped.value.code, lines
+
+
+def test_the_help_names_the_commands(world):
+    code, lines = helped(world, "--help")
+
+    assert code == 0
+    assert lines[0].startswith("usage: seat-handover ")
+    for line in (
+        "Hand full seats over.",
+        "notice answer a Claude Code hook",
+        "pass hand over the seats that are ready",
+    ):
+        assert line in lines
+    assert "--dry-run change nothing" in helped(world, "pass", "--help")[1]
+
+
+def test_a_command_is_required(world):
+    code, lines = helped(world)
+
+    assert code == 2
+    assert "the following arguments are required: command" in lines[-1]

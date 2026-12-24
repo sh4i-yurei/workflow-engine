@@ -956,3 +956,144 @@
     wake_cause asks for the newest stop only after deciding_stop_reason has read
     a stop of the same seat from the same table, so a row always comes back and
     the None branch is not taken.
+- mutant: tools.seat_handover.x_marker_path__mutmut_2
+  reason: >-
+    The extra character it keeps, X, is an ASCII letter, which is kept anyway,
+    so every name comes out the same.
+- mutant: tools.seat_handover.x_read_marker__mutmut_2
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tool, the tests and CI run (Python's UTF-8 mode and
+    locale coercion), so the same text is read or written.
+- mutant: tools.seat_handover.x_read_marker__mutmut_4
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tool, the tests and CI run (Python's UTF-8 mode and
+    locale coercion), so the same text is read or written.
+- mutant: tools.seat_handover.x_session_statuses__mutmut_21
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tool, the tests and CI run (Python's UTF-8 mode and
+    locale coercion), so the same text is read or written.
+- mutant: tools.seat_handover.x_session_statuses__mutmut_23
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tool, the tests and CI run (Python's UTF-8 mode and
+    locale coercion), so the same text is read or written.
+- mutant: tools.seat_handover.x_write_marker__mutmut_18
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tool, the tests and CI run (Python's UTF-8 mode and
+    locale coercion), so the same text is read or written.
+- mutant: tools.seat_handover.x_write_marker__mutmut_21
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tool, the tests and CI run (Python's UTF-8 mode and
+    locale coercion), so the same text is read or written.
+- mutant: tools.seat_handover.x__inside_dev__mutmut_2
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tool, the tests and CI run (Python's UTF-8 mode and
+    locale coercion), so the same text is read or written.
+- mutant: tools.seat_handover.x__inside_dev__mutmut_4
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tool, the tests and CI run (Python's UTF-8 mode and
+    locale coercion), so the same text is read or written.
+- mutant: tools.seat_handover.x_read_marker__mutmut_6
+  reason: >-
+    UTF-8 and utf-8 name the same codec.
+- mutant: tools.seat_handover.x_session_statuses__mutmut_29
+  reason: >-
+    UTF-8 and utf-8 name the same codec.
+- mutant: tools.seat_handover.x_write_marker__mutmut_25
+  reason: >-
+    UTF-8 and utf-8 name the same codec.
+- mutant: tools.seat_handover.x__inside_dev__mutmut_8
+  reason: >-
+    UTF-8 and utf-8 name the same codec.
+- mutant: tools.seat_handover.x_write_marker__mutmut_8
+  reason: >-
+    The chmod on the next line sets the new folder's mode to 0o700 whatever mode
+    makedirs gave it.
+- mutant: tools.seat_handover.x_write_marker__mutmut_9
+  reason: >-
+    The chmod on the next line sets the new folder's mode to 0o700 whatever mode
+    makedirs gave it.
+- mutant: tools.seat_handover.x_entries_from_end__mutmut_6
+  reason: >-
+    Every read follows its own seek and asks for the whole piece, and a regular
+    file answers in full with or without buffering.
+- mutant: tools.seat_handover.x_entries_from_end__mutmut_9
+  reason: >-
+    A buffer size of 1 means line buffering, which binary mode does not support,
+    so Python warns and uses the default buffer. The bytes read are the same.
+- mutant: tools.seat_handover.x_entries_from_end__mutmut_50
+  reason: >-
+    The value changes only once the whole file has been read, and then the loop
+    ends without using it.
+- mutant: tools.seat_handover.x_entries_from_end__mutmut_57
+  reason: >-
+    Pieces grow threefold instead of twofold. The same lines come out in the
+    same order within the same read limit; only the number of reads differs.
+- mutant: tools.seat_handover.x_answer_hook__mutmut_89
+  reason: >-
+    Without a default, pop raises when the marker has no turn_ended_at. The
+    hook's wrapper swallows it at a point where there was nothing to write or
+    print, so the event leaves the same result.
+- mutant: tools.seat_handover.x_rig__mutmut_5
+  reason: >-
+    subprocess.run treats check=None as False.
+- mutant: tools.seat_handover.x_main__mutmut_72
+  reason: >-
+    subprocess.run treats check=None as False.
+- mutant: tools.seat_handover.x_rig__mutmut_11
+  reason: >-
+    check=False is the default of subprocess.run.
+- mutant: tools.seat_handover.x_follow_up__mutmut_8
+  reason: >-
+    The flag is only tested for truth, and None is as false as False.
+- mutant: tools.seat_handover.x_follow_up__mutmut_38
+  reason: >-
+    json.dumps treats ensure_ascii=None as False.
+- mutant: tools.seat_handover.x_recover__mutmut_10
+  reason: >-
+    The default is only compared with MAX_TRIES, which is 4, so 0 and 1 give the
+    same answer.
+- mutant: tools.seat_handover.x_report__mutmut_41
+  reason: >-
+    The age is positive here, and int of a positive quotient equals int of its
+    floor.
+- mutant: tools.seat_handover.x_report__mutmut_50
+  reason: >-
+    Only the suffix of a temporary file changes. rig is given the path and reads
+    the same body.
+- mutant: tools.seat_handover.x_report__mutmut_53
+  reason: >-
+    Only the suffix of a temporary file changes. rig is given the path and reads
+    the same body.
+- mutant: tools.seat_handover.x_report__mutmut_57
+  reason: >-
+    Only the suffix of a temporary file changes. rig is given the path and reads
+    the same body.
+- mutant: tools.seat_handover.x_report__mutmut_58
+  reason: >-
+    Only the suffix of a temporary file changes. rig is given the path and reads
+    the same body.
+- mutant: tools.seat_handover.x_report__mutmut_51
+  reason: >-
+    Without an encoding, the temporary file uses the locale's preferred
+    encoding, which is UTF-8 wherever the tool, the tests and CI run, so the
+    same bytes are written.
+- mutant: tools.seat_handover.x_report__mutmut_54
+  reason: >-
+    Without an encoding, the temporary file uses the locale's preferred
+    encoding, which is UTF-8 wherever the tool, the tests and CI run, so the
+    same bytes are written.
+- mutant: tools.seat_handover.x_report__mutmut_60
+  reason: >-
+    UTF-8 and utf-8 name the same codec.
+- mutant: tools.seat_handover.x_run_pass__mutmut_37
+  reason: >-
+    dry_run is only tested for truth, and this path is reached only when it is
+    false, so None behaves as False.
