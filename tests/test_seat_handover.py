@@ -1292,7 +1292,7 @@ def test_no_handover_without_recording_it_first(world):
     world.markers.joinpath("lock").touch()
     world.markers.chmod(0o500)
     try:
-        code, out = world.run()
+        _code, out = world.run()
     finally:
         world.markers.chmod(0o700)
 
@@ -1650,3 +1650,19 @@ def test_dev_is_known_by_the_container_file(monkeypatch, content, expected):
     monkeypatch.setattr(seat_handover, "open", fake_open, raising=False)
 
     assert real_inside_dev() is expected
+
+
+def test_a_line_that_is_json_but_not_an_entry_is_skipped(world):
+    world.write_transcript(user(), assistant(121_000))
+    with world.transcript.open("ab") as stream:
+        stream.write(b"[1, 2]\n")
+
+    assert noticed(world.hook())
+
+
+def test_a_later_tool_call_with_nothing_to_drop_leaves_the_marker_alone(world):
+    world.hook(size=121_000)
+    before = world.marker_path().stat().st_ino
+
+    assert world.hook(size=122_000) == ""
+    assert world.marker_path().stat().st_ino == before
