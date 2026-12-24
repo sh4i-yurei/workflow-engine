@@ -956,3 +956,17 @@
     wake_cause asks for the newest stop only after deciding_stop_reason has read
     a stop of the same seat from the same table, so a row always comes back and
     the None branch is not taken.
+- mutant: tools.context_sample.x_start_collector__mutmut_7
+  reason: >-
+    The string only labels the anonymous file that holds the input, as seen
+    under /proc. The collector reads the same bytes whatever the label is, and
+    nothing looks the file up by it.
+- mutant: tools.context_sample.x_start_collector__mutmut_8
+  reason: >-
+    The string only labels the anonymous file that holds the input, as seen
+    under /proc. The collector reads the same bytes whatever the label is, and
+    nothing looks the file up by it.
+- mutant: tools.context_sample.x_main__mutmut_4
+  reason: >-
+    open reads closefd as true or false, and None is as false as False, so
+    standard output is left open either way.
