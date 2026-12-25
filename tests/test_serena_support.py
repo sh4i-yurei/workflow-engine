@@ -98,7 +98,14 @@ def box(tmp_path, monkeypatch):
 
 
 def ask(box, agent=None, server=None, name="addTwo", file="src/lib.ts", new="sum"):
-    return support.rename(server or Server(str(box.root)), str(box.root), agent or box.agent(), name, file, new)
+    return support.rename(server or Server(str(box.root)), str(box.root), asker(agent or box.agent()), name, file, new)
+
+
+def asker(pid):
+    """An agent's rules as the front sends them."""
+    sent = json.loads(json.dumps(support.meta(support.asking(pid))))
+    assert support.ASKER in sent, f"the agent's rules aren't sent: {sent}"
+    return sent[support.ASKER]
 
 
 def content(box):
@@ -253,19 +260,42 @@ def test_15_rules_that_cannot_be_read(box):
     refused(box, "^nothing changed: the asking agent has no home folder$", agent=box.agent(HOME=""))
     refused(box, "no home folder", agent=box.agent(HOME=None))
     refused(box, "no home folder", agent=box.agent(HOME="home"))
-    refused(box, "^git rev-parse failed: fatal: not a git repository", agent=box.agent(cwd=box.tmp))
     refused(box, "^nothing changed: can't read how the asking agent was started: .*No such", agent=2**22 + 1)
-    refused(box, "refused, nothing changed: .*gone.json", agent=box.agent("--settings", "gone.json"))
-    refused(box, "refused, nothing changed: .*", agent=box.agent("--settings"))
+    refused(box, "^nothing changed: cannot read the settings .*gone.json", agent=box.agent("--settings", "gone.json"))
+    refused(box, "^nothing changed: ", agent=box.agent("--settings"))
     put(box.root, {".claude/settings.json": "{ not json"})
-    refused(box, "refused, nothing changed: .*settings.json")
+    refused(box, "^nothing changed: .*settings.json")
     (box.root / ".claude/settings.json").unlink()
     (box.home / ".claude/settings.json").unlink()
-    refused(box, "refused, nothing changed: .*home/.claude/settings.json")
+    refused(box, "^nothing changed: .*home/.claude/settings.json")
 
 
 def test_16_a_rule_with_no_file_does_not_stop_it(box):
     assert "3 places" in ask(box, agent=box.agent("--disallowedTools", "Bash(rm *)", "mcp__x__y", "--settings", '{"a": "é"}'))
+
+
+def test_66_an_agent_that_works_outside_a_repository(box, monkeypatch):
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    work = box.tmp / "work"
+    work.mkdir()
+    assert "3 places" in ask(box, agent=box.agent(cwd=work))
+    git(box.root, "checkout", "-q", ".")
+    put(work, {".claude/settings.json": deny(box.root / "src/use.ts")})
+    refused(box, "protected: .*src/use.ts", agent=box.agent(cwd=work))
+
+
+def test_67_an_agent_in_a_broken_repository(box):
+    git(box.tmp, "init", "-q", "bad")
+    (box.tmp / "bad/.git/config").write_text("[core\n")
+    refused(box, "^git rev-parse failed: fatal: bad config", agent=box.agent(cwd=box.tmp / "bad"))
+
+
+@pytest.mark.parametrize("none", [None, {}])
+def test_68_a_call_without_the_agents_rules(box, none):
+    before = content(box)
+    with pytest.raises(support.RenameError, match="^nothing changed: the call came without the asking agent's rules$"):
+        support.rename(Server(str(box.root)), str(box.root), none, "addTwo", "src/lib.ts", "sum")
+    assert content(box) == before
 
 
 def test_17_the_lines_left(box):
@@ -419,11 +449,11 @@ def test_46_a_project_that_is_part_of_a_checkout(box):
     root = str(box.root / "src")
     before = content(box)
     with pytest.raises(support.RenameError, match=f"^nothing changed: Serena's project is only a part of its checkout, {box.root}, so uses elsewhere"):
-        support.rename(Server(root), root, box.agent(), "addTwo", "lib.ts", "sum")
+        support.rename(Server(root), root, asker(box.agent()), "addTwo", "lib.ts", "sum")
     assert content(box) == before
     (box.tmp / "link").symlink_to(box.root)
     linked = str(box.tmp / "link")
-    assert "3 places" in support.rename(Server(str(box.root)), linked, box.agent(), "addTwo", "src/lib.ts", "sum")
+    assert "3 places" in support.rename(Server(str(box.root)), linked, asker(box.agent()), "addTwo", "src/lib.ts", "sum")
 
 
 def test_47_one_place(box):

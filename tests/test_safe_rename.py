@@ -361,6 +361,22 @@ def test_3_protected(box, rule):
     assert f"{box.root / 'src/lib.ts'} ({rule})" in reason
 
 
+def test_104_rules_already_read(box):
+    file = box.home / "rules.json"
+    box.args = lambda old, new: [
+        *("--checkout", str(box.root), "--rules", str(file)),
+        *("--old", old, "--new", new),
+    ]
+    file.write_text(json.dumps([[f"{box.root}/src/lib.ts", "Edit(~/gone/lib.ts)"]]))
+    try:
+        reason = box.refusal()
+    except SystemExit:
+        pytest.fail(f"--rules isn't taken: {box.cap.readouterr().err}")
+    assert f"{box.root / 'src/lib.ts'} (Edit(~/gone/lib.ts))" in reason
+    file.write_text("[]")
+    assert box.run()[0] == 0
+
+
 @pytest.mark.parametrize(
     "rule,name",
     [
@@ -1025,9 +1041,10 @@ def test_23_every_argument_is_needed(box, missing):
     with pytest.raises(SystemExit) as stop:
         safe_rename.main(args)
     assert stop.value.code == 2
-    assert (
-        f"the following arguments are required: {missing}\n" in box.cap.readouterr().err
-    )
+    said = f"the following arguments are required: {missing}\n"
+    if missing == "--settings":
+        said = "one of the arguments --settings --rules is required\n"
+    assert said in box.cap.readouterr().err
 
 
 def test_23_help_says_what_it_does(box):

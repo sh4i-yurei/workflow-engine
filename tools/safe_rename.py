@@ -258,9 +258,8 @@ def rewrite(path, edits, old, new):
     return Rewrite(before, text.encode(), len(places), len(edits) - len(places))
 
 
-def plan(change, root, settings, old, new):
+def plan(change, root, rules, old, new):
     """Work out every file's new content, or refuse, before anything is written."""
-    rules = protections(settings)
     files = proposed(change)
     if not files:
         raise Refused("the language server returned no changes")
@@ -390,11 +389,12 @@ def main(argv=None):
     parser.add_argument(
         "--checkout", required=True, help="the only folder whose files may be written"
     )
-    parser.add_argument(
-        "--settings",
-        required=True,
-        action="append",
-        help="a settings file with deny rules",
+    given = parser.add_mutually_exclusive_group(required=True)
+    given.add_argument(
+        "--settings", action="append", help="a settings file with deny rules"
+    )
+    given.add_argument(
+        "--rules", help="a JSON list of [ignore line, rule], as protections() gives it"
     )
     parser.add_argument("--old", required=True, help="the name the proposal changes")
     parser.add_argument("--new", required=True, help="the name it changes to")
@@ -405,9 +405,12 @@ def main(argv=None):
                 raise Refused(f"not a single name: {name!r}")
         with alone(args.checkout) as root:
             try:
-                planned = plan(
-                    json.load(sys.stdin), root, args.settings, args.old, args.new
-                )
+                if args.settings:
+                    rules = protections(args.settings)
+                else:
+                    with open(args.rules, encoding="utf-8") as file:
+                        rules = json.load(file)
+                planned = plan(json.load(sys.stdin), root, rules, args.old, args.new)
             except Refused:
                 raise
             except Exception as error:

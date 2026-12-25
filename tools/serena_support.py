@@ -11,9 +11,13 @@ import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import safe_rename  # noqa: E402
+
 MOST_FILES = 300
 MOST_LINES = 60
 WRITING = 30
+ASKER = "workflow-engine/asker"
 MANAGED = Path("/etc/claude-code")
 
 
@@ -30,8 +34,10 @@ def clean(text):
 
 
 def git(root, *args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    done = subprocess.run(["git", *args], cwd=root, env=env, capture_output=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"LC_ALL": "C"}
+    # A checkout's settings can name programs for git to run when it lists files: one that watches the folder, and one that
+    # fetches an object a partial clone lacks. This also runs outside Serena's view, so git is told to use neither.
+    done = subprocess.run(["git", "--no-lazy-fetch", "-c", "core.fsmonitor=false", *args], cwd=root, env=env, capture_output=True)
     if done.returncode:
         raise RenameError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
     return done.stdout.decode("utf-8", "surrogateescape")
@@ -96,7 +102,7 @@ def read(root, file):
         raise RenameError(f"nothing changed: can't read {file}: {e.strerror}") from e
 
 
-def rename(server, root, agent, name_path, file, new):
+def rename(server, root, asker, name_path, file, new):
     """Rename a symbol in every file that holds its name, or raise. SERVER has covers(file), open(file), ask() and left()."""
     old = last_name(name_path)
     top = git(root, "rev-parse", "--show-toplevel").rstrip("\n")
@@ -129,7 +135,7 @@ def rename(server, root, agent, name_path, file, new):
                 raise RenameError(f"nothing changed: edited while the rename was worked out: {', '.join(moved)}. Ask again")
             if server.left() < WRITING:
                 raise RenameError(f"nothing changed: under {WRITING} seconds of Serena's time limit were left, too few to write safely. Ask again")
-            done = apply(root, agent, edit, old, new)
+            done = apply(root, asker, edit, old, new)
     except Exception:
         # Once the files are written, trouble closing them in the server must not read as a failed rename.
         if done is None:
@@ -137,16 +143,14 @@ def rename(server, root, agent, name_path, file, new):
     return report(root, done, old, new, server.covers)
 
 
-def apply(root, agent, edit, old, new):
-    home, files, inline = rules_of(agent)
+def apply(root, asker, edit, old, new):
+    if not asker:
+        raise RenameError("nothing changed: the call came without the asking agent's rules")
     with tempfile.TemporaryDirectory() as folder:
-        for n, text in enumerate(inline):
-            files.append(Path(folder, f"launch-{n}.json"))
-            files[-1].write_text(text, "utf-8", "surrogateescape")
-        command = [sys.executable, "-I", Path(__file__).with_name("safe_rename.py"), "--checkout", root]
-        for f in files:
-            command += ["--settings", f]
-        run = subprocess.run([*command, f"--old={old}", f"--new={new}"], input=json.dumps(edit).encode(), capture_output=True, env={**os.environ, "HOME": home})
+        rules = Path(folder, "rules.json")
+        rules.write_text(json.dumps(asker["rules"]))
+        command = [sys.executable, "-I", Path(__file__).with_name("safe_rename.py"), "--checkout", root, "--rules", rules]
+        run = subprocess.run([*command, f"--old={old}", f"--new={new}"], input=json.dumps(edit).encode(), capture_output=True)
     if run.returncode:
         raise RenameError(run.stderr.decode(errors="replace").strip() or f"safe-rename ended with {run.returncode} and said nothing")
     return json.loads(run.stdout)
@@ -195,12 +199,36 @@ def rules_of(pid):
     if not os.path.isabs(home):
         raise RenameError("nothing changed: the asking agent has no home folder")
     user = Path(env.get("CLAUDE_CONFIG_DIR") or Path(home, ".claude"), "settings.json")
-    top, common = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").splitlines()
+    try:
+        top, common = git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir").splitlines()
+    except RenameError as e:
+        if "fatal: not a git repository" not in str(e):
+            raise
+        top, common = cwd, os.path.join(cwd, ".git")
     may = [MANAGED / "managed-settings.json", *sorted((MANAGED / "managed-settings.d").glob("*.json"))]
     for folder in sorted({cwd, top, os.path.dirname(common)}):
         may += [Path(folder, ".claude", name) for name in ("settings.json", "settings.local.json")]
     files, inline = launch_rules(argv, cwd)
     return home, [user, *(p for p in may if os.path.lexists(p)), *files], inline
+
+
+def asking(pid):
+    """The agent's rules about files, as (ignore line, rule). Read outside Serena's view, where a rule's links can't be followed."""
+    home, files, inline = rules_of(pid)
+    os.environ["HOME"] = home  # safe_rename reads ~ in a rule from here
+    with tempfile.TemporaryDirectory() as folder:
+        for n, given in enumerate(inline):
+            files.append(Path(folder, f"launch-{n}.json"))
+            files[-1].write_text(given, "utf-8", "surrogateescape")
+        try:
+            return safe_rename.protections(files)
+        except safe_rename.Refused as e:
+            raise RenameError(f"nothing changed: {e}") from e
+
+
+def meta(rules):
+    """What goes with a call, so that the adapter knows the asking agent's rules."""
+    return {ASKER: {"rules": list(dict.fromkeys(rules))}}
 
 
 def launch_rules(argv, cwd):

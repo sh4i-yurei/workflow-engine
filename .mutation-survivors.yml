@@ -1168,12 +1168,12 @@
     Writes the help text of --checkout in capitals.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_17
+- mutant: tools.safe_rename.x_main__mutmut_19
   reason: >-
     Sets the help text of --settings to None.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_21
+- mutant: tools.safe_rename.x_main__mutmut_22
   reason: >-
     Leaves the help argument of --settings out.
     Only the wording that --help prints changes; the arguments accepted, the exit
@@ -1188,47 +1188,72 @@
     Writes the help text of --settings in capitals.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_31
+- mutant: tools.safe_rename.x_main__mutmut_30
+  reason: >-
+    Sets the help text of --rules to None.
+    Only the wording that --help prints changes; the arguments accepted, the exit
+    codes and every rename are the same. A test would pin that wording.
+- mutant: tools.safe_rename.x_main__mutmut_32
+  reason: >-
+    Leaves the help argument of --rules out.
+    Only the wording that --help prints changes; the arguments accepted, the exit
+    codes and every rename are the same. A test would pin that wording.
+- mutant: tools.safe_rename.x_main__mutmut_35
+  reason: >-
+    Adds filler around the help text of --rules.
+    Only the wording that --help prints changes; the arguments accepted, the exit
+    codes and every rename are the same. A test would pin that wording.
+- mutant: tools.safe_rename.x_main__mutmut_36
+  reason: >-
+    Writes the help text of --rules in lower case.
+    Only the wording that --help prints changes; the arguments accepted, the exit
+    codes and every rename are the same. A test would pin that wording.
+- mutant: tools.safe_rename.x_main__mutmut_37
+  reason: >-
+    Writes the help text of --rules in capitals.
+    Only the wording that --help prints changes; the arguments accepted, the exit
+    codes and every rename are the same. A test would pin that wording.
+- mutant: tools.safe_rename.x_main__mutmut_40
   reason: >-
     Sets the help text of --old to None.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_34
+- mutant: tools.safe_rename.x_main__mutmut_43
   reason: >-
     Leaves the help argument of --old out.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_38
+- mutant: tools.safe_rename.x_main__mutmut_47
   reason: >-
     Adds filler around the help text of --old.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_39
+- mutant: tools.safe_rename.x_main__mutmut_48
   reason: >-
     Writes the help text of --old in capitals.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_42
+- mutant: tools.safe_rename.x_main__mutmut_51
   reason: >-
     Sets the help text of --new to None.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_45
+- mutant: tools.safe_rename.x_main__mutmut_54
   reason: >-
     Leaves the help argument of --new out.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_49
+- mutant: tools.safe_rename.x_main__mutmut_58
   reason: >-
     Adds filler around the help text of --new.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.safe_rename.x_main__mutmut_50
+- mutant: tools.safe_rename.x_main__mutmut_59
   reason: >-
     Writes the help text of --new in capitals.
     Only the wording that --help prints changes; the arguments accepted, the exit
     codes and every rename are the same. A test would pin that wording.
-- mutant: tools.serena_support.x_apply__mutmut_18
+- mutant: tools.serena_support.x_asking__mutmut_21
   reason: >-
     Codec names are not case-sensitive, so UTF-8 and utf-8 write the same bytes.
 - mutant: tools.serena_support.x_split_rules__mutmut_5
@@ -1246,7 +1271,7 @@
 - mutant: tools.serena_support.x_clean__mutmut_7
   reason: >-
     Codec names are not case-sensitive, so UTF-8 and utf-8 encode the same bytes.
-- mutant: tools.serena_support.x_git__mutmut_28
+- mutant: tools.serena_support.x_git__mutmut_39
   reason: >-
     Codec names are not case-sensitive, so UTF-8 and utf-8 decode the same text.
 - mutant: tools.serena_support.x_rules_of__mutmut_41
