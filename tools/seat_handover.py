@@ -8,6 +8,10 @@ runs from a timer outside the seat. It hands a marked seat over only when the
 seat is idle, its recap is fresh, nothing runs in the background and its input
 box is clear, then tells the successor to carry on.
 
+A seat is never replaced twice within an hour, and is told to stop only when a
+replacement will follow: the timer is running and the seat wasn't replaced in the
+last hour. Otherwise it carries on, with compaction as its backstop.
+
 Both change a marker only under that marker's lock, after reading it again.
 
 The hook runs after every tool call, so it imports only what it needs and says
@@ -30,6 +34,11 @@ LIMIT_SECONDS = 180
 LOCK_WAIT_SECONDS = 1
 MAX_TRIES = 4
 MAX_STARTS = 2
+WINDOW_SECONDS = 60 * 60
+ASK_AGAIN_SECONDS = 5 * 60
+TIMER_LIMIT_SECONDS = 2
+STATUS_LIMIT_SECONDS = 5
+TIMER_NAME = "seat-handover.timer"
 PROMPT_CUT = 300
 OPERATOR_SEAT = "main-lead@hq"
 OWNER_SEAT = "openrig-team-owner@workflow-engine"
@@ -66,6 +75,11 @@ FOLLOW_UP = (
 SCHEDULED = (
     " These scheduled prompts ended with your predecessor's session. Create again the "
     "ones still needed: "
+)
+CARRY_ON = (
+    "OpenRig isn't replacing this session after all, so the notice to stop at 120K "
+    "tokens no longer applies. If you stopped only because of that notice, carry on "
+    "with your next step now. Otherwise end your turn."
 )
 CUT_SENTENCE = (
     " A prompt ending in [cut] is shortened here. Take its full text from the recap, "
@@ -151,6 +165,31 @@ def recap_time(seat):
         return None
 
 
+def old(marker):
+    """True when a notice or a wait has run out. No other marker ever does."""
+    if marker["phase"] == "noticed":
+        return now() - marker["noticed_at"] > WINDOW_SECONDS
+    return marker["phase"] == "waiting" and now() >= marker["until"]
+
+
+def identity(marker):
+    """What makes two reads the same marker, or None when there is none."""
+    if marker is None:
+        return None
+    return marker.get("phase"), marker.get("noticed_at")
+
+
+def moment(value):
+    """A time with a zone, as OpenRig writes it, in seconds; otherwise None."""
+    from datetime import datetime
+
+    try:
+        read = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return read.timestamp() if read.tzinfo else None
+
+
 def entries_from_end(path):
     """The transcript's lines, newest first, reading no more than MAX_READ bytes.
 
@@ -193,6 +232,55 @@ def context_size(path):
     return None
 
 
+def timer_running():
+    import subprocess
+
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-active", TIMER_NAME],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            timeout=TIMER_LIMIT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def last_replaced(seat):
+    """Whether OpenRig said, and when it last replaced the seat (None for never)."""
+    try:
+        status = rig_json("seat", "status", seat, "--json", limit=STATUS_LIMIT_SECONDS)
+        value = status["handover_at"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False, None
+    if value is None:
+        return True, None
+    when = moment(value)
+    return when is not None, when
+
+
+def crossing(seat, event, size):
+    """The marker for a seat that has just been found over the limit."""
+    marker = {
+        "seat": seat,
+        "session_id": event["session_id"],
+        "transcript_path": event["transcript_path"],
+        "size": size,
+        "noticed_at": now(),
+        "phase": "noticed",
+        "held": False,
+    }
+    known, replaced_at = last_replaced(seat)
+    if not known:
+        marker.update(phase="waiting", until=now() + ASK_AGAIN_SECONDS)
+    elif replaced_at is not None and now() - replaced_at < WINDOW_SECONDS:
+        until = replaced_at + WINDOW_SECONDS
+        marker.update(phase="waiting", replaced_at=replaced_at, until=until)
+    return marker
+
+
 def answer_hook(seat, event):
     """What the hook prints for one event, or None."""
     name = event["hook_event_name"]
@@ -202,35 +290,51 @@ def answer_hook(seat, event):
     if size is None:
         return None
     path = marker_path(seat, event["session_id"])
-    if size < TOKEN_LIMIT and not os.path.exists(path):
+    # The programs are asked and the recap is looked at before the lock is
+    # taken, so that nothing slow happens while it is held.
+    seen = read_marker(path)
+    if seen is None and size < TOKEN_LIMIT:
         return None
-    # The recap is looked at before the lock is taken, so that nothing slow
-    # happens while it is held.
+    if seen is not None and seen["phase"] == "waiting" and not old(seen):
+        return None
+    new = None
+    release = False
+    if size >= TOKEN_LIMIT and (seen is None or old(seen)):
+        if not timer_running():
+            return None
+        new = crossing(seat, event, size)
+    elif name == "Stop" and seen is not None:
+        # A seat told to stop is let go when nothing will replace it.
+        told = seen["phase"] == "noticed" and not old(seen)
+        release = told and not timer_running()
     written = recap_time(seat) if name == "Stop" else None
     with lock_marker(path):
-        return change_marker(path, seat, event, size, written)
+        marker = read_marker(path)
+        if identity(marker) != identity(seen):
+            return None
+        if release:
+            # A marker that stays would hold the turn again, so this raises.
+            os.remove(path)
+            return {"decision": "block", "reason": CARRY_ON}
+        return change_marker(path, event, size, written, marker, new)
 
 
-def change_marker(path, seat, event, size, written):
-    """The hook's part under the marker's lock: what it prints, or None."""
-    marker = read_marker(path)
+def change_marker(path, event, size, written, marker, new):
+    """The hook's part under the marker's lock: what it prints, or None.
+
+    ``new`` is the marker to start over with, when the seat was just asked about.
+    """
     if marker is not None and marker["phase"] == "started":
         return None
     if size < TOKEN_LIMIT:
-        if marker is not None:
-            os.remove(path)
+        os.remove(path)
         return None
-    fresh_marker = marker is None
+    fresh_marker = new is not None
     if fresh_marker:
-        marker = {
-            "seat": seat,
-            "session_id": event["session_id"],
-            "transcript_path": event["transcript_path"],
-            "size": size,
-            "noticed_at": now(),
-            "phase": "noticed",
-            "held": False,
-        }
+        marker = new
+        if marker["phase"] == "waiting":
+            write_marker(path, marker)
+            return None
     elif marker["phase"] == "given_up":
         return None
 
@@ -287,7 +391,7 @@ def notice():
 # The pass
 
 
-def rig(*args):
+def rig(*args, limit=None):
     """Run one rig command. None means it didn't finish within the limit."""
     import subprocess
 
@@ -298,15 +402,15 @@ def rig(*args):
             capture_output=True,
             text=True,
             check=False,
-            timeout=LIMIT_SECONDS,
+            timeout=LIMIT_SECONDS if limit is None else limit,
         )
     except subprocess.TimeoutExpired:
         return None
 
 
-def rig_json(*args):
+def rig_json(*args, **limit):
     """A read command's JSON answer, or None when it failed."""
-    result = rig(*args)
+    result = rig(*args, **limit)
     if result is None or result.returncode != 0:
         return None
     try:
@@ -341,6 +445,19 @@ def not_ready(node, session_id):
         return "it needs input"
     if "arbitratedNeedsInput" not in node or node["arbitratedNeedsInput"] is True:
         return "it needs input"
+    return window_reason(node)
+
+
+def window_reason(node):
+    """Why the seat's last replacement rules another one out, or None."""
+    value = node.get("handoverAt", "")
+    if value is None:
+        return None
+    replaced_at = moment(value)
+    if replaced_at is None:
+        return "when it was last replaced can't be read"
+    if now() - replaced_at < WINDOW_SECONDS:
+        return "it was replaced within the last 60 minutes"
     return None
 
 
@@ -426,6 +543,16 @@ def input_box_reason(seat):
     return unreadable
 
 
+def busy_reason(home, session_id):
+    """Why the session's own file doesn't say it is idle, or None."""
+    statuses = session_statuses(home, session_id)
+    if len(statuses) != 1:
+        return f"it has {len(statuses)} live session files, not one"
+    if statuses[0] != "idle":
+        return f"its session file says {statuses[0]}, not idle"
+    return None
+
+
 def check(marker, node):
     """Whether a marked seat may be handed over: (reason it may not, generation)."""
     seat, session_id = marker["seat"], marker["session_id"]
@@ -450,11 +577,9 @@ def check(marker, node):
     reason = not_ready(nodes[seat], session_id)
     if reason:
         return reason, None
-    statuses = session_statuses(home["home"], session_id)
-    if len(statuses) != 1:
-        return f"it has {len(statuses)} live session files, not one", None
-    if statuses[0] != "idle":
-        return f"its session file says {statuses[0]}, not idle", None
+    reason = busy_reason(home["home"], session_id)
+    if reason:
+        return reason, None
     ended = marker.get("turn_ended_at")
     if ended is None:
         return "its turn hasn't ended since the notice", None
@@ -468,6 +593,44 @@ def check(marker, node):
     if message_after(marker["transcript_path"], ended):
         return "its transcript shows a later turn, or can't be read", None
     return input_box_reason(seat), home["occupantGeneration"]
+
+
+def reached(result):
+    """True when the text of a verified send reached the seat's pane."""
+    # A printed verification line means the text reached the pane.
+    return result is not None and "Verified:" in result.stdout + result.stderr
+
+
+def untellable(marker, node):
+    """Why the carry-on text can't be typed into the seat now, or None."""
+    if node.get("sessionStatus") != "running":
+        return "it isn't running"
+    seat = marker["seat"]
+    home = rig_json("seat", "runtime-home", seat, "--json")
+    if not isinstance(home, dict) or "home" not in home:
+        return "its runtime home can't be read"
+    return busy_reason(home["home"], marker["session_id"]) or input_box_reason(seat)
+
+
+def carry_on(path, marker, node, dry_run):
+    """Tell a seat with an old notice to carry on; its marker replaces nothing."""
+    seat = marker["seat"]
+    reason = untellable(marker, node)
+    if dry_run:
+        print(
+            f"{seat}: old marker, would not send the carry-on text yet: {reason}"
+            if reason
+            else f"{seat}: old marker, would send the carry-on text"
+        )
+        return
+    if reason is None:
+        if reached(rig("send", "--verify", seat, CARRY_ON)):
+            remove_marker(path, marker)
+            print(f"{seat}: old marker, told to carry on")
+            return
+        reason = "the carry-on text wasn't confirmed"
+    print(f"left {seat}: old marker, {reason}")
+    update_marker(path, marker, reason=reason)
 
 
 def rig_answer(result):
@@ -516,8 +679,11 @@ def update_marker(path, seen, **changes):
     return marker
 
 
-def remove_marker(path):
+def remove_marker(path, seen=None):
+    """Remove the marker; with ``seen``, only while it is still that one."""
     with lock_marker(path):
+        if seen is not None and identity(load(path)) != identity(seen):
+            return
         if os.path.exists(path):
             os.remove(path)
 
@@ -527,8 +693,7 @@ def send_follow_up(path, marker):
     if marker is None:
         return
     result = rig("send", "--verify", marker["seat"], follow_up(marker))
-    # A printed verification line means the text reached the pane.
-    if result is not None and "Verified:" in result.stdout + result.stderr:
+    if reached(result):
         remove_marker(path)
         return
     print(f"{marker['seat']}: the follow-up line wasn't sent")
@@ -646,18 +811,14 @@ def hand_over(path, checked, generation):
         send_follow_up(path, marker)
 
 
-def report(path, marker, node):
-    """Put one row on the queue about a seat that has been waiting too long."""
-    import tempfile
-
-    if marker.get("row_sent"):
-        return
+def waited_too_long(marker, node):
+    """The row about a seat that has waited too long, or None when it is early."""
     age = now() - marker["noticed_at"]
     if marker["phase"] != "given_up":
         if age < ROW_AFTER_SECONDS:
-            return
+            return None
         if marker["phase"] == "noticed" and node.get("sessionStatus") != "running":
-            return
+            return None
     seat = marker["seat"]
     reason = marker.get("reason") or "none recorded"
     body = (
@@ -667,6 +828,43 @@ def report(path, marker, node):
         f"Last reason: {reason}\n"
         f"Last answer: {json.dumps(marker.get('answer'))}\n"
     )
+    return f"{seat} is over its context limit and wasn't handed over", body
+
+
+def clock(when):
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(when))
+
+
+def filled_again(marker):
+    """The row about a seat that filled again inside the window, or None."""
+    replaced_at = marker.get("replaced_at")
+    if replaced_at is None:
+        return None
+    seat = marker["seat"]
+    minutes = int((marker["noticed_at"] - replaced_at) // 60)
+    body = (
+        f"The seat {seat} reached {marker['size']} tokens again. It was replaced at "
+        f"{clock(replaced_at)} and filled {minutes} minutes later.\n\n"
+        "It wasn't told to stop. It carries on, with compaction as its backstop.\n"
+        f"The window ends at {clock(marker['until'])}.\n"
+    )
+    return f"{seat} filled its context again within an hour of being replaced", body
+
+
+def report(path, marker, node):
+    """Put one row on the queue about a seat that someone should know about."""
+    import tempfile
+
+    if marker.get("row_sent"):
+        return
+    if marker["phase"] == "waiting":
+        row = filled_again(marker)
+    else:
+        row = waited_too_long(marker, node)
+    if row is None:
+        return
+    summary, body = row
+    seat = marker["seat"]
     with tempfile.NamedTemporaryFile("w", suffix=".md", encoding="utf-8") as stream:
         stream.write(body)
         stream.flush()
@@ -678,7 +876,7 @@ def report(path, marker, node):
             "--destination",
             OWNER_SEAT if seat == OPERATOR_SEAT else OPERATOR_SEAT,
             "--summary",
-            f"{seat} is over its context limit and wasn't handed over",
+            summary,
             "--tags",
             SOURCE,
             "--body-file",
@@ -709,7 +907,7 @@ def load(path):
     needed = ("seat", "session_id", "transcript_path", "size", "noticed_at")
     if not isinstance(marker, dict) or not all(key in marker for key in needed):
         return None
-    if marker.get("phase") not in ("noticed", "started", "given_up"):
+    if marker.get("phase") not in ("noticed", "started", "given_up", "waiting"):
         return None
     return marker
 
@@ -732,7 +930,16 @@ def tend(path, nodes, dry_run):
             remove_marker(path)
         return
     phase = marker["phase"]
-    if phase == "started":
+    if old(marker):
+        if phase == "noticed":
+            carry_on(path, marker, node, dry_run)
+        elif dry_run:
+            print(f"{seat}: would remove its marker, its wait is over")
+            return
+        else:
+            remove_marker(path, marker)
+            print(f"{seat}: its wait is over, marker removed")
+    elif phase == "started":
         step = next_step(marker, node)
         if dry_run:
             print(f"{seat}: handover started, would {step}")
@@ -751,6 +958,9 @@ def tend(path, nodes, dry_run):
             update_marker(path, marker, reason=reason)
         else:
             hand_over(path, marker, generation)
+    elif phase == "waiting" and dry_run:
+        row_due = "replaced_at" in marker and not marker.get("row_sent")
+        print(f"{seat}: waiting, {'would create its row' if row_due else 'nothing to do'}")
     elif dry_run:
         print(f"{seat}: given up")
     if dry_run:
