@@ -1034,48 +1034,48 @@
   reason: >-
     The default is only compared with MAX_TRIES, which is 4, so 0 and 1 give the
     same answer.
-- mutant: tools.seat_handover.x_report__mutmut_41
+- mutant: tools.seat_handover.x_waited_too_long__mutmut_38
   reason: >-
     The age is positive here, and int of a positive quotient equals int of its
     floor.
-- mutant: tools.seat_handover.x_report__mutmut_50
+- mutant: tools.seat_handover.x_report__mutmut_22
   reason: >-
     Only the suffix of a temporary file changes. rig is given the path and reads
     the same body.
-- mutant: tools.seat_handover.x_report__mutmut_53
+- mutant: tools.seat_handover.x_report__mutmut_25
   reason: >-
     Only the suffix of a temporary file changes. rig is given the path and reads
     the same body.
-- mutant: tools.seat_handover.x_report__mutmut_57
+- mutant: tools.seat_handover.x_report__mutmut_29
   reason: >-
     Only the suffix of a temporary file changes. rig is given the path and reads
     the same body.
-- mutant: tools.seat_handover.x_report__mutmut_58
+- mutant: tools.seat_handover.x_report__mutmut_30
   reason: >-
     Only the suffix of a temporary file changes. rig is given the path and reads
     the same body.
-- mutant: tools.seat_handover.x_report__mutmut_51
+- mutant: tools.seat_handover.x_report__mutmut_23
   reason: >-
     Without an encoding, the temporary file uses the locale's preferred
     encoding, which is UTF-8 wherever the tool, the tests and CI run, so the
     same bytes are written.
-- mutant: tools.seat_handover.x_report__mutmut_54
+- mutant: tools.seat_handover.x_report__mutmut_26
   reason: >-
     Without an encoding, the temporary file uses the locale's preferred
     encoding, which is UTF-8 wherever the tool, the tests and CI run, so the
     same bytes are written.
-- mutant: tools.seat_handover.x_report__mutmut_60
+- mutant: tools.seat_handover.x_report__mutmut_32
   reason: >-
     UTF-8 and utf-8 name the same codec.
 - mutant: tools.seat_handover.x_run_pass__mutmut_37
   reason: >-
     dry_run is only tested for truth, and this path is reached only when it is
     false, so None behaves as False.
-- mutant: tools.seat_handover.x_answer_hook__mutmut_33
+- mutant: tools.seat_handover.x_answer_hook__mutmut_78
   reason: >-
     It reads the recap's time for a PostToolUse event too, and only the Stop
     path uses that time.
-- mutant: tools.seat_handover.x_change_marker__mutmut_66
+- mutant: tools.seat_handover.x_change_marker__mutmut_51
   reason: >-
     Without a default, pop raises when the marker has no turn_ended_at. The
     hook's wrapper swallows it at a point where there was nothing to write or
@@ -1105,6 +1105,27 @@
     Without an encoding, open uses the locale's preferred encoding, which is
     UTF-8 wherever the tool, the tests and CI run (Python's UTF-8 mode and
     locale coercion), so the same text is read or written.
+- mutant: tools.seat_handover.x_timer_running__mutmut_5
+  reason: >-
+    subprocess.run treats check=None as False.
+- mutant: tools.seat_handover.x_timer_running__mutmut_10
+  reason: >-
+    check=False is the default of subprocess.run.
+- mutant: tools.seat_handover.x_main__mutmut_74
+  reason: >-
+    check=False is the default of subprocess.run.
+- mutant: tools.seat_handover.x_answer_hook__mutmut_43
+  reason: >-
+    The flag is only tested for truth, and None is as false as False.
+- mutant: tools.seat_handover.x_window_reason__mutmut_9
+  reason: >-
+    The default is only used for a seat row with no time, and neither the
+    empty string nor XXXX can be read as one, so the reason is the same.
+- mutant: tools.seat_handover.x_filled_again__mutmut_11
+  reason: >-
+    The seat is found full after it was replaced, both times read from one
+    machine's clock, so the difference is positive, and int of a positive
+    quotient equals int of its floor.
 - mutant: tools.context_sample.x_start_collector__mutmut_7
   reason: >-
     The string only labels the anonymous file that holds the input, as seen

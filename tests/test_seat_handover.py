@@ -54,6 +54,26 @@ CUT_SENTENCE = (
     "and don't create it again from the shortened text."
 )
 
+CARRY_ON = (
+    "OpenRig isn't replacing this session after all, so the notice to stop at 120K "
+    "tokens no longer applies. If you stopped only because of that notice, carry on "
+    "with your next step now. Otherwise end your turn."
+)
+
+FAKE_SYSTEMCTL = """#!{python}
+import json, sys, time
+from pathlib import Path
+
+root = Path({root!r})
+with (root / "systemctl.jsonl").open("a") as stream:
+    stream.write(json.dumps(sys.argv[1:]) + "\\n")
+answer = json.loads((root / "timer.json").read_text())
+time.sleep(answer.get("sleep", 0))
+sys.stdout.write(answer["out"] + "\\n")
+sys.stderr.write(answer.get("err", ""))
+sys.exit(answer["exit"])
+"""
+
 FAKE_RIG = """#!{python}
 import json, sys, time
 from pathlib import Path
@@ -90,7 +110,9 @@ if key().startswith("handover "):
     ]
 with (root / "calls.jsonl").open("a") as stream:
     stream.write(json.dumps(call) + "\\n")
-queue = world["answers"].get(key(), [{{"exit": 9}}])
+never_replaced = [{{"out": {{"handover_at": None}}}}]
+missing = never_replaced if key().startswith("status ") else [{{"exit": 9}}]
+queue = world["answers"].get(key(), missing)
 answer = queue.pop(0) if len(queue) > 1 else queue[0]
 world["answers"].update(answer.get("set", {{}}))
 (root / "world.json").write_text(json.dumps(world))
@@ -100,6 +122,7 @@ if call["args"][:1] == ["ps"]:
         stream.write(sys.stdin.read())
 out = answer.get("out", "")
 sys.stdout.write(out if isinstance(out, str) else json.dumps(out))
+sys.stderr.write(answer.get("err", ""))
 sys.exit(answer.get("exit", 0))
 """
 
@@ -172,6 +195,12 @@ class World:
         fake = bin_dir / "rig"
         fake.write_text(FAKE_RIG.format(python=sys.executable, root=str(tmp_path)))
         fake.chmod(0o755)
+        ctl = bin_dir / "systemctl"
+        ctl.write_text(FAKE_SYSTEMCTL.format(python=sys.executable, root=str(tmp_path)))
+        ctl.chmod(0o755)
+        self.timer()
+        for log in ("calls.jsonl", "systemctl.jsonl"):
+            (tmp_path / log).touch()
         monkeypatch.setenv("HOME", str(self.home))
         monkeypatch.setenv("PATH", str(bin_dir))
         monkeypatch.setenv("XDG_RUNTIME_DIR", str(self.runtime))
@@ -182,6 +211,19 @@ class World:
         monkeypatch.setattr(seat_handover, "_inside_dev", lambda: True)
         self.answers = {}
         self.save()
+
+    # the fake systemctl
+
+    def timer(self, out="active", code=0, **more):
+        (self.root / "timer.json").write_text(
+            json.dumps({"out": out, "exit": code, **more})
+        )
+
+    def timer_calls(self):
+        path = self.root / "systemctl.jsonl"
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text().splitlines()]
 
     # the fake rig
 
@@ -317,6 +359,7 @@ class World:
                 "needsInput": {"count": 0, "reason": None},
             },
             "arbitratedNeedsInput": False,
+            "handoverAt": None,
         }
         node.update(changes)
         return node
@@ -350,7 +393,9 @@ class World:
                         }
                     }
                 ],
-                f"status {seat}": [{"out": {"logical_id": "x"}}],
+                f"status {seat}": [
+                    {"out": {"logical_id": "x", "handover_at": None}}
+                ],
                 f"capture {seat}": [
                     {"out": {"inputBox": {"status": "empty", "confidence": "high"}}}
                 ],
@@ -1567,8 +1612,11 @@ def test_a_dry_run_leaves_a_broken_marker(world):
 
 def test_outside_dev_the_pass_runs_itself_inside(world):
     calls = []
+    real = subprocess.run
 
-    def run(command, check):
+    def run(command, check=False, **options):
+        if command[0] != "distrobox":
+            return real(command, check=check, **options)
         calls.append(command)
         if check:
             raise subprocess.CalledProcessError(7, command)
@@ -1743,6 +1791,22 @@ def test_other_files_beside_the_session_files_are_ignored(world):
     assert len(world.handovers()) == 1
 
 
+@pytest.mark.parametrize(
+    "name, content",
+    [("!notes.txt", "{"), ("0.json", "{")],
+    ids=["not a session file", "unreadable session file"],
+)
+def test_a_file_listed_first_does_not_hide_the_session(world, name, content):
+    world.good()
+    (world.home / ".claude" / "sessions" / name).write_text(content)
+    listdir = os.listdir
+    world.monkeypatch.setattr(os, "listdir", lambda path: sorted(listdir(path)))
+
+    world.passes()
+
+    assert len(world.handovers()) == 1
+
+
 def test_a_second_seat_list_that_fails_prevents_the_handover(world):
     world.good()
     world.answers["ps"] = [{"out": [world.node()]}, {"exit": 1}]
@@ -1851,6 +1915,9 @@ def test_a_line_that_starts_at_the_read_limit_is_found(world):
 
 def test_an_answer_at_the_end_is_found_without_reading_the_whole_window(world):
     world.write_transcript(*[user("x" * 100_000)] * 40, assistant(121_000))
+    # What the fake programs read as they start would be counted with the tool's.
+    world.monkeypatch.setattr(seat_handover, "timer_running", lambda: True)
+    world.monkeypatch.setattr(seat_handover, "last_replaced", lambda seat: (True, None))
     before = bytes_read()
 
     assert noticed(world.hook())
@@ -2469,3 +2536,798 @@ def test_a_marker_removed_during_a_handover_stays_gone(world, call, marker):
     assert not world.marker_path().exists()
     assert len(world.sends()) == (call == ("send",))
     assert "Error" not in out
+
+
+# The guard: a seat is not replaced twice within an hour, and is told to stop
+# only when a replacement will follow
+
+HOUR = 3600
+TIMER_ASKED = ["--user", "is-active", "seat-handover.timer"]
+EVENTS = ["PostToolUse", "Stop"]
+
+
+def at(world, when):
+    world.monkeypatch.setattr(seat_handover, "now", lambda: when)
+
+
+def replaced(world, when, seat=SEAT):
+    value = stamp(when) if when is not None else None
+    status_answers(world, {"out": {"handover_at": value}}, seat=seat)
+
+
+def status_answers(world, *answers, seat=SEAT):
+    world.answers[f"status {seat}"] = list(answers)
+    world.save()
+
+
+def forget(world):
+    world.forget_calls()
+    (world.root / "systemctl.jsonl").unlink(missing_ok=True)
+
+
+def asked_nothing(world):
+    return world.timer_calls() == [] and world.calls() == []
+
+
+def waiting(seat=SEAT, sid=SID, **fields):
+    return {
+        "seat": seat,
+        "session_id": sid,
+        "size": 121_000,
+        "noticed_at": NOW,
+        "phase": "waiting",
+        "held": False,
+        **fields,
+    }
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize(
+    "state", [("inactive", 3), ("inactive", 4), ("failed", 3), ("", 1), "gone", "slow"]
+)
+def test_a_timer_that_is_not_running_means_no_notice(world, event, state):
+    if state == "gone":
+        (world.root / "bin" / "systemctl").unlink()
+    elif state == "slow":
+        world.monkeypatch.setattr(seat_handover, "TIMER_LIMIT_SECONDS", 0.5)
+        world.timer(sleep=5)
+    else:
+        world.timer(*state)
+
+    began = time.monotonic()
+    assert world.hook(event, size=121_000) == ""
+
+    assert time.monotonic() - began < 3
+    assert not world.marker_path().exists()
+    assert world.calls() == []
+
+
+@pytest.mark.parametrize("ago", [None, HOUR, HOUR + 1])
+def test_a_seat_not_replaced_in_the_last_hour_gets_the_notice(world, ago):
+    replaced(world, None if ago is None else NOW - ago)
+
+    assert world.hook(size=119_999) == ""
+    assert asked_nothing(world)
+    assert noticed(world.hook(size=121_000))
+
+    assert world.timer_calls() == [TIMER_ASKED]
+    assert [c["args"] for c in world.calls()] == [["seat", "status", SEAT, "--json"]]
+    assert world.marker()["phase"] == "noticed"
+
+
+def test_the_timer_that_is_asked_about_can_be_named(world):
+    world.monkeypatch.setattr(seat_handover, "TIMER_NAME", "other.timer")
+
+    world.hook(size=121_000)
+
+    assert world.timer_calls() == [["--user", "is-active", "other.timer"]]
+
+
+@pytest.mark.parametrize("seat", [SEAT, OPERATOR])
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize("ago", [1, HOUR - 1, -300])
+def test_a_seat_replaced_within_the_hour_is_not_told(world, seat, event, ago):
+    world.monkeypatch.setenv("OPENRIG_SESSION_NAME", seat)
+    replaced(world, NOW - ago, seat=seat)
+
+    assert world.hook(event, size=121_000) == ""
+
+    assert world.marker(seat) == waiting(
+        seat,
+        transcript_path=str(world.transcript),
+        replaced_at=NOW - ago,
+        until=NOW - ago + HOUR,
+    )
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_a_waiting_seat_is_left_alone_until_the_window_ends(world, event):
+    replaced(world, NOW - 600)
+    world.hook(size=121_000)
+    until = world.marker()["until"]
+    before = world.marker_path().read_bytes()
+    forget(world)
+
+    at(world, until - 60)
+    assert world.hook(event, size=130_000) == ""
+    assert asked_nothing(world)
+    assert world.marker_path().read_bytes() == before
+
+    at(world, until)
+    out = world.hook(event, size=130_000)
+
+    assert noticed(out) if event == "PostToolUse" else held(out, NOTICE)
+    assert len(world.timer_calls()) == len(world.calls()) == 1
+    marker = world.marker()
+    assert (marker["phase"], marker["noticed_at"]) == ("noticed", until)
+    assert "until" not in marker and "replaced_at" not in marker
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"exit": 1},
+        {"sleep": 5},
+        {"out": "not json"},
+        {"out": ""},
+        {"out": []},
+        {"out": {"logical_id": "x"}},
+        {"out": {"handover_at": "soon"}},
+        {"out": {"handover_at": 5}},
+        {"out": {"handover_at": "2027-01-01T00:00:00"}},
+        "gone",
+    ],
+)
+def test_no_usable_answer_means_waiting_five_minutes(world, answer):
+    rig_program = world.root / "bin" / "rig"
+    kept = rig_program.read_text()
+    if answer == "gone":
+        rig_program.unlink()
+    else:
+        world.monkeypatch.setattr(seat_handover, "STATUS_LIMIT_SECONDS", 0.5)
+        status_answers(world, answer)
+
+    began = time.monotonic()
+    assert world.hook(size=121_000) == ""
+
+    assert time.monotonic() - began < 3
+    assert world.marker() == waiting(
+        transcript_path=str(world.transcript), until=NOW + 300
+    )
+    rig_program.write_text(kept)
+    rig_program.chmod(0o755)
+    replaced(world, None)
+    forget(world)
+    at(world, NOW + 240)
+    assert world.hook(size=121_000) == ""
+    assert asked_nothing(world)
+    at(world, NOW + 300)
+    assert noticed(world.hook(size=121_000))
+
+
+def test_a_compaction_inside_the_window_keeps_the_waiting_marker(world):
+    replaced(world, NOW - 600)
+    world.hook(size=121_000)
+    until = world.marker()["until"]
+    before = world.marker_path().read_bytes()
+    forget(world)
+
+    assert world.hook(size=40_000) == ""
+    assert world.marker_path().read_bytes() == before
+
+    at(world, until)
+    assert world.hook(size=40_000) == ""
+    assert not world.marker_path().exists()
+    assert asked_nothing(world)
+
+
+@pytest.mark.parametrize(
+    "recap, extra, size",
+    [
+        (None, {}, 121_000),
+        (NOW - 120, {}, 121_000),
+        (None, {"stop_hook_active": True}, 121_000),
+        (None, {}, 40_000),
+    ],
+    ids=["no recap", "fresh recap", "after a hold", "under the limit"],
+)
+def test_a_told_seat_is_let_go_when_the_timer_has_stopped(world, recap, extra, size):
+    world.put_marker(held=True)
+    if recap:
+        world.recap(recap)
+    world.timer("inactive", 3)
+
+    assert held(world.stop(size=size, **extra), CARRY_ON)
+
+    assert not world.marker_path().exists()
+    assert world.calls() == []
+    forget(world)
+    out = world.stop(size=40_000)
+    assert out == ""
+
+
+def test_a_told_seat_is_not_held_when_its_marker_cannot_be_removed(world):
+    world.put_marker()
+    marker_lock(world).close()
+    before = world.marker()
+    world.timer("inactive", 3)
+    world.markers.chmod(0o500)
+    try:
+        assert world.stop(size=121_000) == ""
+    finally:
+        world.markers.chmod(0o700)
+
+    assert world.marker() == before
+
+
+def test_a_turn_ends_as_before_while_the_timer_runs(world):
+    world.put_marker()
+    world.recap(NOW - 120)
+
+    assert world.stop(size=121_000) == ""
+
+    assert world.marker()["turn_ended_at"] == NOW
+    assert world.timer_calls() == [TIMER_ASKED]
+    assert world.calls() == []
+
+
+OLD_FIELDS = {
+    "noticed_at": NOW - HOUR - 1,
+    "row_sent": True,
+    "turn_ended_at": NOW - HOUR,
+    "reason": "it isn't running",
+    "held": True,
+}
+
+
+@pytest.mark.parametrize("event", EVENTS)
+def test_an_old_notice_is_given_again_in_a_new_marker(world, event):
+    world.put_marker(**OLD_FIELDS)
+
+    out = world.hook(event, size=121_000)
+
+    assert noticed(out) if event == "PostToolUse" else held(out, NOTICE)
+    marker = world.marker()
+    assert marker["noticed_at"] == NOW
+    assert marker["held"] is (event == "Stop")
+    assert not {"row_sent", "turn_ended_at", "reason"} & set(marker)
+
+
+def test_a_notice_an_hour_old_exactly_is_not_old(world):
+    world.put_marker(noticed_at=NOW - HOUR)
+
+    assert world.hook(size=121_000) == ""
+    assert asked_nothing(world)
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize("phase", ["noticed", "waiting"])
+def test_an_old_marker_stays_as_it_is_while_the_timer_is_off(world, event, phase):
+    world.put_marker(**OLD_FIELDS, phase=phase, until=NOW - 1)
+    before = world.marker_path().read_bytes()
+    world.timer("inactive", 3)
+
+    assert world.hook(event, size=121_000) == ""
+
+    assert world.marker_path().read_bytes() == before
+    assert world.calls() == []
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize("phase", ["started", "given_up"])
+@pytest.mark.parametrize("age", [300, 10_000])
+def test_a_started_or_given_up_marker_is_never_asked_about(world, event, phase, age):
+    world.put_marker(phase=phase, noticed_at=NOW - age)
+    world.timer("inactive", 3)
+
+    assert world.hook(event, size=121_000) == ""
+    assert asked_nothing(world)
+
+
+def around_programs(world, action):
+    """Run ``action`` with the command inside each run of either program."""
+    real = subprocess.run
+    ran = []
+
+    def run(command, **options):
+        result = real(command, **options)
+        ran.append(command[0])
+        action(command[0])
+        return result
+
+    world.monkeypatch.setattr(subprocess, "run", run)
+    return ran
+
+
+@pytest.mark.parametrize("event", EVENTS)
+@pytest.mark.parametrize("during", ["systemctl", "rig"])
+def test_a_marker_written_while_the_hook_asks_is_left_alone(world, event, during):
+    written = []
+
+    def parallel_call(program):
+        if program == during:
+            world.put_marker(noticed_at=NOW - 1)
+            written.append(world.marker_path().read_bytes())
+
+    around_programs(world, parallel_call)
+
+    assert world.hook(event, size=121_000) == ""
+
+    assert [world.marker_path().read_bytes()] == written
+
+
+def test_what_the_pass_writes_while_a_turns_end_is_asked_about_stays(world):
+    world.put_marker()
+    world.recap(NOW - 120)
+    around_programs(
+        world, lambda program: world.put_marker(reason="busy", row_sent=True)
+    )
+
+    assert world.stop(size=121_000) == ""
+
+    marker = world.marker()
+    assert marker["turn_ended_at"] == NOW
+    assert (marker["reason"], marker["row_sent"]) == ("busy", True)
+
+
+def test_a_handover_that_starts_while_the_timer_is_asked_about_is_left(world):
+    world.put_marker()
+    world.timer("inactive", 3)
+    around_programs(world, lambda program: world.put_marker(phase="started"))
+
+    assert world.stop(size=121_000) == ""
+
+    assert world.marker()["phase"] == "started"
+
+
+def test_neither_program_runs_under_the_markers_lock(world):
+    def free(program):
+        with marker_lock(world) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    ran = around_programs(world, free)
+
+    assert noticed(world.hook(size=121_000))
+    assert world.stop(size=121_000)
+
+    assert ran == ["systemctl", "rig", "systemctl"]
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_nothing_the_programs_print_comes_out(tmp_path, monkeypatch, capfd, code):
+    world = World(tmp_path, monkeypatch, capfd)
+    world.timer("noise", code, err="noise")
+    status_answers(
+        world, {"out": {"handover_at": None}, "err": "noise"}, {"out": "noise"}
+    )
+
+    out = world.hook(size=121_000)
+
+    assert noticed(out) if code == 0 else out == ""
+
+
+def test_the_hooks_programs_are_given_no_input(world):
+    real = subprocess.run
+    typed = world.root / "typed"
+    typed.write_text("yes\n")
+    ctl = world.root / "bin" / "systemctl"
+    ctl.write_text(
+        ctl.read_text().replace(
+            "answer = json", '(root / "typed-ctl").write_text(sys.stdin.read())\nanswer = json'
+        )
+    )
+    kept = os.dup(0)
+    try:
+        with typed.open() as stream:
+            os.dup2(stream.fileno(), 0)
+            world.hook(size=121_000)
+    finally:
+        os.dup2(kept, 0)
+        os.close(kept)
+
+    assert real is subprocess.run
+    assert (world.root / "typed-ctl").read_text() == ""
+
+
+# The pass and the window
+
+
+@pytest.mark.parametrize("ago", [1, HOUR - 1, -300])
+@pytest.mark.parametrize("which", [0, 1])
+def test_a_seat_replaced_within_the_hour_is_not_replaced(world, which, ago):
+    world.good()
+    lists = [[world.node()], [world.node()]]
+    lists[which] = [world.node(handoverAt=stamp(NOW - ago))]
+    world.ps(*lists)
+
+    out = world.passes()
+
+    assert_left(world, out, "it was replaced within the last 60 minutes")
+
+
+@pytest.mark.parametrize("at_", [None, NOW - HOUR])
+def test_a_seat_replaced_an_hour_ago_or_never_is_replaced(world, at_):
+    world.good()
+    world.ps([world.node(handoverAt=at_ and stamp(at_))])
+
+    world.passes()
+
+    assert len(world.handovers()) == 1
+
+
+@pytest.mark.parametrize("value", ["missing", "soon", 5, "2027-01-01T00:00:00"])
+def test_an_unreadable_replacement_time_prevents_the_handover(world, value):
+    world.good()
+    node = world.node(handoverAt=value)
+    if value == "missing":
+        del node["handoverAt"]
+    world.ps([node])
+
+    out = world.passes()
+
+    assert_left(world, out, "when it was last replaced can't be read")
+
+
+OLD_NOTICE = {"noticed_at": NOW - HOUR - 1}
+
+
+@pytest.mark.parametrize(
+    "marker, recap, node",
+    [
+        ({}, True, {}),
+        ({}, False, {}),
+        ({"turn_ended_at": None}, True, {}),
+        ({}, True, {"handoverAt": stamp(NOW - 600)}),
+    ],
+    ids=["ready", "no recap", "turn not ended", "replaced lately"],
+)
+def test_an_old_notice_replaces_nothing_and_the_seat_is_told(
+    world, marker, recap, node
+):
+    world.good(**OLD_NOTICE, **marker)
+    if not recap:
+        world.recap(NOW - 2 * HOUR)
+    world.ps([world.node(**node)])
+
+    out = world.passes()
+
+    assert world.sends() == [["send", "--verify", SEAT, CARRY_ON]]
+    assert world.handovers() == world.recoveries() == world.rows() == []
+    assert not world.marker_path().exists()
+    assert out == f"{SEAT}: old marker, told to carry on\n"
+
+
+def not_tellable(world, why):
+    if why == "typed":
+        text = {"status": "typed", "confidence": "high"}
+        world.answers[f"capture {SEAT}"] = [{"out": {"inputBox": text}}]
+    elif why == "busy":
+        world.session_file(status="busy")
+    elif why == "stopped":
+        world.ps([world.node(sessionStatus="exited")])
+    elif why == "unverified":
+        world.answers["send"] = [{"out": "Sent.\n"}]
+    elif why == "slow":
+        world.monkeypatch.setattr(seat_handover, "LIMIT_SECONDS", 1)
+        world.answers["send"] = [{"sleep": 5}]
+    elif why == "home":
+        world.answers[f"runtime-home {SEAT}"] = [{"exit": 1}]
+    world.save()
+
+
+WINDOW_REASONS = {
+    "typed": "unsent text in its input box",
+    "busy": "its session file says busy, not idle",
+    "stopped": "it isn't running",
+    "unverified": "the carry-on text wasn't confirmed",
+    "slow": "the carry-on text wasn't confirmed",
+    "home": "its runtime home can't be read",
+}
+
+
+@pytest.mark.parametrize("row_sent", [False, True])
+@pytest.mark.parametrize("why", WINDOW_REASONS)
+def test_a_seat_that_cannot_be_told_keeps_its_marker(world, why, row_sent):
+    world.good(**OLD_NOTICE, **({"row_sent": True} if row_sent else {}))
+    not_tellable(world, why)
+
+    out = world.passes()
+    world.passes()
+
+    assert f"left {SEAT}: old marker, {WINDOW_REASONS[why]}\n" in out
+    assert world.marker()["reason"] == WINDOW_REASONS[why]
+    assert world.handovers() == world.recoveries() == []
+    assert len(world.rows()) == (0 if row_sent or why == "stopped" else 1)
+    if why not in ("unverified", "slow"):
+        assert world.sends() == []
+
+    world.monkeypatch.setattr(seat_handover, "LIMIT_SECONDS", 180)
+    world.good(**OLD_NOTICE)
+    world.session_file()
+    forget(world)
+    world.passes()
+
+    assert world.sends() == [["send", "--verify", SEAT, CARRY_ON]]
+    assert not world.marker_path().exists()
+
+
+def test_a_marker_written_while_the_text_is_sent_stays(world):
+    world.good(**OLD_NOTICE)
+    ran = world.during(("send",), lambda: world.put_marker(noticed_at=NOW))
+
+    world.passes()
+
+    assert ran
+    assert world.marker()["noticed_at"] == NOW
+    assert world.rows() == []
+
+
+def test_the_carry_on_asks_for_the_runtime_home_as_json(world):
+    world.good(**OLD_NOTICE)
+
+    world.passes()
+
+    assert world.args("seat", "runtime-home") == [
+        ["seat", "runtime-home", SEAT, "--json"]
+    ]
+
+
+def test_the_carry_on_reads_the_seats_own_runtime_home(world):
+    world.good(**OLD_NOTICE)
+    other = world.root / "other-claude"
+    world.session_file(status="busy", home=other)
+    runtime_home(home=str(other))(world)
+
+    out = world.passes()
+
+    assert f"left {SEAT}: old marker, its session file says busy, not idle\n" in out
+    assert world.sends() == []
+
+
+def test_a_notice_an_hour_old_exactly_is_still_acted_on(world):
+    world.good(noticed_at=NOW - HOUR)
+
+    world.passes()
+
+    assert len(world.handovers()) == 1
+
+
+def test_an_old_given_up_marker_still_gets_its_row_and_stays(world):
+    world.good(phase="given_up", noticed_at=NOW - 2 * HOUR)
+
+    world.passes()
+
+    assert len(world.rows()) == 1
+    assert world.sends() == []
+    assert world.marker()["phase"] == "given_up"
+
+
+@pytest.mark.parametrize("ago", [10, 2 * HOUR])
+def test_a_started_handover_is_told_inside_the_window(world, ago):
+    world.good(phase="started", started_at=NOW - ago, noticed_at=NOW - ago, starts=1)
+    lately = stamp(NOW - 10)
+    world.ps([world.node(resumeToken=NEW_SID, handoverAt=lately)])
+
+    world.passes()
+
+    assert [send[:3] for send in world.sends()] == [["send", "--verify", SEAT]]
+    assert world.sends()[0][3] != CARRY_ON
+
+
+@pytest.mark.parametrize("status", ["running", "exited"])
+@pytest.mark.parametrize("ago", [10, 2 * HOUR])
+def test_a_failed_handover_is_recovered_at_any_age(world, ago, status):
+    world.good(
+        phase="started",
+        started_at=NOW - ago,
+        noticed_at=NOW - ago - 60,
+        starts=1,
+        answer={"ok": False, "code": "x", "noEffect": False},
+    )
+    world.ps([world.node(handoverAt=stamp(NOW - 10), sessionStatus=status)])
+
+    world.passes()
+
+    assert len(world.recoveries()) == 1
+
+
+def full_again(world, seat=SEAT, **fields):
+    """A seat that filled again ten minutes after it was replaced."""
+    world.good(seat=seat)
+    fields = {
+        "phase": "waiting",
+        "noticed_at": NOW,
+        "replaced_at": NOW - 600,
+        "until": NOW + 3000,
+        **fields,
+    }
+    world.put_marker(seat, **{k: v for k, v in fields.items() if v is not None})
+
+
+@pytest.mark.parametrize("seat, to", [(SEAT, OPERATOR), (OPERATOR, OWNER)])
+def test_a_seat_that_fills_again_gives_one_row(world, seat, to):
+    full_again(world, seat)
+
+    world.passes()
+    world.passes()
+
+    (row,) = world.rows()
+    args = row["args"]
+    assert args[:-1] == [
+        "queue",
+        "create",
+        "--source",
+        "seat-handover",
+        "--destination",
+        to,
+        "--summary",
+        f"{seat} filled its context again within an hour of being replaced",
+        "--tags",
+        "seat-handover",
+        "--body-file",
+    ]
+    assert row["body"] == (
+        f"The seat {seat} reached 121000 tokens again. It was replaced at "
+        "2027-01-15 07:50 UTC and filled 10 minutes later.\n\n"
+        "It wasn't told to stop. It carries on, with compaction as its backstop.\n"
+        "The window ends at 2027-01-15 08:50 UTC.\n"
+    )
+    assert world.handovers() == world.sends() == []
+    assert world.marker(seat)["row_sent"] is True
+
+
+def test_a_row_about_a_seat_that_filled_again_is_tried_again(world):
+    full_again(world)
+    world.answers["queue"] = [{"exit": 1}, {"out": "qitem-1"}]
+    world.save()
+
+    for _ in range(3):
+        world.passes()
+
+    assert len(world.rows()) == 2
+
+
+def test_a_waiting_marker_with_no_replacement_time_gives_no_row(world):
+    full_again(world, replaced_at=None, noticed_at=NOW - 1800, until=NOW + 60)
+
+    world.passes()
+
+    assert world.calls()[1:] == []
+    assert world.marker()["phase"] == "waiting"
+
+
+def test_an_old_waiting_marker_is_removed_with_no_row(world):
+    full_again(world, until=NOW)
+
+    out = world.passes()
+
+    assert out == f"{SEAT}: its wait is over, marker removed\n"
+    assert not world.marker_path().exists()
+    assert world.rows() == world.sends() == world.handovers() == []
+
+
+def test_a_notice_written_while_a_wait_is_removed_stays(world):
+    full_again(world, until=NOW)
+    lock = marker_lock(world)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def write_a_notice():
+        world.put_marker(noticed_at=NOW)
+        lock.close()
+
+    timer = threading.Timer(0.3, write_a_notice)
+    timer.start()
+
+    world.passes()
+
+    timer.join()
+    assert world.marker()["phase"] == "noticed"
+
+
+@pytest.mark.parametrize("nodes", [[{"resumeToken": NEW_SID}], []])
+def test_a_waiting_marker_goes_with_its_session(world, nodes):
+    full_again(world)
+    world.ps([world.node(**changes) for changes in nodes])
+
+    world.passes()
+
+    assert not world.marker_path().exists()
+    assert world.rows() == world.sends() == []
+
+
+@pytest.mark.parametrize(
+    "marker, why, says",
+    [
+        (
+            {"phase": "noticed", "noticed_at": NOW - HOUR - 1},
+            None,
+            "old marker, would send the carry-on text",
+        ),
+        (
+            {"phase": "noticed", "noticed_at": NOW - HOUR - 1},
+            "busy",
+            "old marker, would not send the carry-on text yet: "
+            "its session file says busy, not idle",
+        ),
+        (
+            {"phase": "waiting", "until": NOW},
+            None,
+            "would remove its marker, its wait is over",
+        ),
+        (
+            {"phase": "waiting", "until": NOW + 60, "replaced_at": NOW - 3540},
+            None,
+            "waiting, would create its row",
+        ),
+        (
+            {"phase": "waiting", "until": NOW + 60},
+            None,
+            "waiting, nothing to do",
+        ),
+        (
+            {
+                "phase": "waiting",
+                "until": NOW + 60,
+                "replaced_at": NOW - 3540,
+                "row_sent": True,
+            },
+            None,
+            "waiting, nothing to do",
+        ),
+    ],
+)
+def test_a_dry_run_says_what_the_guard_would_do(world, marker, why, says):
+    world.good(**marker)
+    if why:
+        not_tellable(world, why)
+    before = world.marker_path().read_bytes()
+
+    _, out = world.run("--dry-run")
+
+    assert out == f"{SEAT}: {says}\n"
+    assert world.marker_path().read_bytes() == before
+    assert world.sends() == world.rows() == world.handovers() == []
+
+
+def test_a_dry_run_names_the_window_for_a_ready_seat(world):
+    world.good()
+    world.ps([world.node(handoverAt=stamp(NOW - 600))])
+
+    _, out = world.run("--dry-run")
+
+    assert out == f"left {SEAT}: it was replaced within the last 60 minutes\n"
+
+
+def test_the_successor_of_a_replaced_seat_is_left_to_compaction_for_an_hour(world):
+    world.good(turn_ended_at=None)
+    world.marker_path().unlink()
+    assert noticed(world.hook(size=121_000))
+    world.recap(NOW + 10)
+    at(world, NOW + 20)
+    assert world.stop(size=121_000) == ""
+    world.write_transcript(user(when=NOW - 500), assistant(121_000, when=NOW - 60))
+    at(world, NOW + 30)
+    world.passes()
+    assert len(world.handovers()) == 1
+
+    lately = NOW + 30
+    later = NOW + 630
+    at(world, later)
+    replaced(world, lately)
+    successor = world.node(resumeToken=NEW_SID, handoverAt=stamp(lately))
+    world.ps([successor])
+    assert world.hook(size=121_000, sid=NEW_SID) == ""
+    world.passes()
+    world.passes()
+    assert len(world.handovers()) == 1
+    assert len(world.rows()) == 1
+
+    at(world, lately + HOUR)
+    assert noticed(world.hook(size=121_000, sid=NEW_SID))
+    world.recap(lately + HOUR + 10)
+    at(world, lately + HOUR + 20)
+    assert world.stop(size=121_000, sid=NEW_SID) == ""
+    world.write_transcript(user(when=NOW - 500), assistant(121_000, when=NOW - 60))
+    world.session_file(sid=NEW_SID)
+    world.passes()
+    assert len(world.handovers()) == 2

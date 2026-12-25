@@ -256,6 +256,14 @@ carry on. A handover that fails is recovered, up to four times. A seat that has 
 minutes, or that the tool has given up on, is reported to Operator with one queue row.
 `seat-handover pass --dry-run` says what a pass would do and changes nothing.
 
+A seat is never replaced twice within 60 minutes, and is told to stop only when a replacement
+will follow. Before the notice, the hook asks two questions: is `seat-handover.timer` running,
+and was this seat replaced in the last 60 minutes? Only "running" and "no" give the notice. A
+seat told to stop is let go at the end of a turn if the timer has stopped since. A seat that
+fills again inside the 60 minutes carries on, with compaction as its backstop, and Operator
+gets one row about it. A notice more than 60 minutes old replaces nothing: the pass tells the
+seat to carry on and removes its marker.
+
 Installing it waits for a yes after the merge. Then, from the merged checkout on the host:
 
 ```bash
@@ -277,16 +285,24 @@ sh -c '[ -x ~/.local/bin/seat-handover ] && ~/.local/bin/seat-handover notice ||
 Keep the `sh -c '…'` around it. The setup in `claude-config` quotes each word of a hook command
 again, so a bare `&&` reaches `[` as text, and the hook fails with exit code 2 on every call.
 
-To undo it, stop the timer and remove the copy. The hook lines do nothing once the copy is gone:
+Stopping the timer is enough to switch all of it off. To undo it, stop the timer first. From
+then on no seat is told to stop, and a seat told earlier is let go when its turn ends:
 
 ```bash
 systemctl --user disable --now seat-handover.timer
+seat-handover pass --dry-run
+```
+
+The dry run names each seat that had already ended its turn. Send each of those a line with
+`rig send`, telling it to carry on. Then remove the two hook lines from `claude-config` and from
+`~/.claude/settings.json`. Setup leaves a line in the live settings after it is gone from
+`claude-config`. Remove the units and the copy last, because a told seat would be left idle if
+the hook lines or the copy went first:
+
+```bash
 rm ~/.local/bin/seat-handover ~/.config/systemd/user/seat-handover.service ~/.config/systemd/user/seat-handover.timer
 systemctl --user daemon-reload
 ```
-
-Then remove the two hook lines from `claude-config` and from `~/.claude/settings.json`. Setup
-leaves a line in the live settings after it is gone from `claude-config`.
 
 ## Running a job in a pane
 
