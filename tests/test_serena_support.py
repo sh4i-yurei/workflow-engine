@@ -2,7 +2,6 @@
 
 import json
 import locale
-import os
 import re
 import subprocess
 import sys
@@ -81,7 +80,12 @@ def box(tmp_path, monkeypatch):
     def agent(*flags, cwd=root, program="claude", **env):
         # a shell that waits, under the name an agent runs by
         p = subprocess.Popen(
-            [program, "-c", "echo; read x", program, *flags], executable="/bin/sh", cwd=cwd, env={"HOME": str(home), **env}, stdin=-1, stdout=-1
+            [program, "-c", "echo; read x", program, *flags],
+            executable="/bin/sh",
+            cwd=cwd,
+            env={k: v for k, v in {"HOME": str(home), **env}.items() if v is not None},  # None leaves a variable out
+            stdin=-1,
+            stdout=-1,
         )
         p.stdout.readline()
         started.append(p)
@@ -246,7 +250,8 @@ def test_14_home_is_the_agents_own(box):
 
 
 def test_15_rules_that_cannot_be_read(box):
-    refused(box, "no home folder", agent=box.agent(HOME=""))
+    refused(box, "^nothing changed: the asking agent has no home folder$", agent=box.agent(HOME=""))
+    refused(box, "no home folder", agent=box.agent(HOME=None))
     refused(box, "no home folder", agent=box.agent(HOME="home"))
     refused(box, "^git rev-parse failed: fatal: not a git repository", agent=box.agent(cwd=box.tmp))
     refused(box, "^nothing changed: can't read how the asking agent was started: .*No such", agent=2**22 + 1)
@@ -471,3 +476,54 @@ def test_57_inline_settings_under_a_locale_without_utf_8(box):
     finally:
         locale.setlocale(locale.LC_CTYPE, before)
     assert "3 places" in said
+
+
+def test_58_a_file_that_holds_only_a_longer_name_is_not_checked(box):
+    (box.root / "src/more.ts").write_bytes(b"addTwos(); // caf\xe9\n")
+    assert "3 places in 2 files" in ask(box)
+
+
+def test_59_a_repository_of_its_own_is_named_in_full(box):
+    git(box.root, "init", "-q", "vendorX")
+    put(box.root, {"vendorX/a.ts": USE})
+    assert ask(box).endswith("\nNot searched, so look there for the old name: vendorX (a repository of its own)")
+
+
+def test_60_the_last_part_of_a_name_path(box):
+    put(box.root, {"x.ts": "addTwoX\n"})
+    root = str(box.root)
+    assert support.candidates(root, "Some/addTwo/", None, True) == ["src/lib.ts", "src/use.ts"]
+    assert support.candidates(root, "Some/addTwoX", None, True) == ["x.ts"]
+
+
+@pytest.mark.parametrize("name", ["co ", "coX"])
+def test_61_a_checkout_whose_folder_name_ends_oddly(box, name):
+    box.root = box.root.rename(box.tmp / name)
+    assert "3 places" in ask(box, agent=box.agent(cwd=box.root))
+
+
+def test_62_a_home_folder_with_an_equals_sign_in_its_path(box):
+    home = box.tmp / "a=b"
+    put(home, {".claude/settings.json": deny(box.root / "src/use.ts")})
+    refused(box, "protected: .*src/use.ts", agent=box.agent(HOME=str(home)))
+
+
+def test_63_the_rules_of_the_folder_serena_runs_in_do_not_apply(box, monkeypatch):
+    put(box.tmp / "serena", {".claude/settings.json": deny(box.root / "src/use.ts")})
+    monkeypatch.chdir(box.tmp / "serena")
+    assert "3 places" in ask(box)
+
+
+def test_64_error_text_from_git_that_is_not_utf_8(box):
+    with (box.root / ".git/config").open("ab") as config:
+        config.write(b"[core]\n\tignorecase = caf\xe9\n")
+    refused(box, "^git rev-parse failed: .*caf\ufffd")
+
+
+def test_65_error_text_from_safe_rename_that_is_not_utf_8(box, monkeypatch):
+    stand_in = box.tmp / "python"
+    stand_in.write_text("#!/bin/sh\nprintf 'caf\\351\\n' >&2\nexit 1\n")
+    stand_in.chmod(0o755)
+    agent = box.agent()
+    monkeypatch.setattr(sys, "executable", str(stand_in))
+    refused(box, "^caf\ufffd$", agent=agent)

@@ -1222,3 +1222,12 @@
 - mutant: tools.serena_support.x_process__mutmut_10
   reason: >-
     Codec names are not case-sensitive, so UTF-8 and utf-8 decode the same.
+- mutant: tools.serena_support.x_clean__mutmut_7
+  reason: >-
+    Codec names are not case-sensitive, so UTF-8 and utf-8 encode the same bytes.
+- mutant: tools.serena_support.x_git__mutmut_28
+  reason: >-
+    Codec names are not case-sensitive, so UTF-8 and utf-8 decode the same text.
+- mutant: tools.serena_support.x_rules_of__mutmut_41
+  reason: >-
+    The default for a missing HOME is only tested for being an absolute path, which neither the empty text nor XXXX is.
