@@ -212,3 +212,8 @@ def test_48_the_time_limit_counts_from_when_the_call_was_queued(editor, root, mo
     in_time = rename_in_a_task(editor, timeout=60)
     now[0] += 30
     assert in_time.run().startswith("Renamed addTwo to sum: 2 places in 2 files.")
+
+
+def test_120_a_task_that_no_tool_call_queued(serena):
+    # Serena queues tasks of its own as it starts, on a thread no call has passed through.
+    assert serena.load().TaskExecutor.Task(lambda: "ran", "startup").run() == "ran"

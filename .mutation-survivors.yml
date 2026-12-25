@@ -1277,3 +1277,81 @@
 - mutant: tools.serena_support.x_rules_of__mutmut_41
   reason: >-
     The default for a missing HOME is only tested for being an absolute path, which neither the empty text nor XXXX is.
+- mutant: tools.serena_front.xǁSerenaǁsend__mutmut_4
+  reason: >-
+    json.dumps only tests whether ensure_ascii or allow_nan is true, and None is as false as False, so the same bytes are written and the same values refused.
+- mutant: tools.serena_front.xǁSerenaǁsend__mutmut_5
+  reason: >-
+    json.dumps only tests whether ensure_ascii or allow_nan is true, and None is as false as False, so the same bytes are written and the same values refused.
+- mutant: tools.serena_front.xǁSerenaǁask__mutmut_2
+  reason: >-
+    A request number has only to differ from the other numbers of the same Serena. Counting down, in twos or from one does that too.
+- mutant: tools.serena_front.xǁSerenaǁask__mutmut_3
+  reason: >-
+    A request number has only to differ from the other numbers of the same Serena. Counting down, in twos or from one does that too.
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_4
+  reason: >-
+    A request number has only to differ from the other numbers of the same Serena. Counting down, in twos or from one does that too.
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_1
+  reason: >-
+    linked is only read when there is a checkout, and the default is used only by the Serena that lists the tools, which has none.
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_9
+  reason: >-
+    Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_11
+  reason: >-
+    Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_12
+  reason: >-
+    Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
+- mutant: tools.serena_front.xǁSerenaǁrun__mutmut_21
+  reason: >-
+    renaming is only tested for being true, and None is as false as False.
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_98
+  reason: >-
+    Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_99
+  reason: >-
+    Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_102
+  reason: >-
+    Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
+- mutant: tools.serena_front.xǁFrontǁcall__mutmut_28
+  reason: >-
+    own is only tested for being true next, and empty text is as false as None.
+- mutant: tools.serena_front.xǁFrontǁserve__mutmut_1
+  reason: >-
+    message is only asked whether it is a dictionary if reading the line fails, and empty text is no more one than None.
+- mutant: tools.serena_front.x_in_memory__mutmut_3
+  reason: >-
+    The name of a file that exists only in memory shows in the process's list of open files and nowhere else.
+- mutant: tools.serena_front.x_in_memory__mutmut_4
+  reason: >-
+    The name of a file that exists only in memory shows in the process's list of open files and nowhere else.
+- mutant: tools.serena_front.x_text__mutmut_7
+  reason: >-
+    Codec names are not case-sensitive, so UTF-8 and utf-8 are the same codec.
+- mutant: tools.safe_rename.x_main__mutmut_73
+  reason: >-
+    Codec names are not case-sensitive, so UTF-8 and utf-8 are the same codec.
+- mutant: tools.serena_support.x_apply__mutmut_10
+  reason: >-
+    The rules file is written into a new temporary folder and its full path is handed to safe_rename, so any file name serves.
+- mutant: tools.serena_support.x_apply__mutmut_11
+  reason: >-
+    The rules file is written into a new temporary folder and its full path is handed to safe_rename, so any file name serves.
+- mutant: tools.serena_support.x_git__mutmut_9
+  reason: >-
+    A locale that does not exist leaves git in the C locale, so its messages stay in English, as with C.
+- mutant: tools.serena_support.x_git__mutmut_10
+  reason: >-
+    A locale that does not exist leaves git in the C locale, so its messages stay in English, as with C.
+- mutant: tools.serena_support.x_git__mutmut_27
+  reason: >-
+    Git reads setting names and false without regard to case, so this is the same setting.
+- mutant: tools.serena_support.x_rules_of__mutmut_92
+  reason: >-
+    Only the folder that holds this path is used, and any name in the agent's folder has that same folder.
+- mutant: tools.serena_support.x_rules_of__mutmut_93
+  reason: >-
+    Only the folder that holds this path is used, and any name in the agent's folder has that same folder.

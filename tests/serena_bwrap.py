@@ -48,6 +48,9 @@ for line in sys.stdin:
     if (here / "mute").exists():
         continue
     if m["method"] == "tools/list":
+        if (here / "listed").exists():
+            say({"id": n, **json.loads((here / "listed").read_text())})
+            continue
         if (here / "fail").exists():
             sys.exit(4)
         tools = [

@@ -2,7 +2,9 @@
 
 import json
 import locale
+import os
 import re
+import shutil
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -562,3 +564,35 @@ def test_65_error_text_from_safe_rename_that_is_not_utf_8(box, monkeypatch):
     agent = box.agent()
     monkeypatch.setattr(sys, "executable", str(stand_in))
     refused(box, "^caf\ufffd$", agent=agent)
+
+
+def test_117_a_program_the_checkouts_settings_name_is_not_run(box):
+    put(box.tmp, {"program": f"#!/bin/sh\ntouch {box.tmp}/ran\n"})
+    (box.tmp / "program").chmod(0o755)
+    git(box.root, "config", "core.fsmonitor", str(box.tmp / "program"))
+    assert sorted(support.holding(str(box.root), "addTwo")[0]) == ["src/lib.ts", "src/use.ts"]
+    assert not (box.tmp / "ran").exists()
+
+
+def test_118_git_is_asked_in_english(box, monkeypatch):
+    # A git that speaks German as a real one with its translations does; not every machine has those.
+    put(box.tmp / "german", {"git": f'''#!/bin/sh
+case "${{LC_ALL:-${{LC_MESSAGES:-$LANG}}}}" in de*) echo 'Schwerwiegend: Kein Git-Repository' >&2; exit 128;; esac
+exec {shutil.which("git")} "$@"
+'''})
+    (box.tmp / "german/git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{box.tmp / 'german'}:{os.environ['PATH']}")
+    monkeypatch.setenv("LANG", "de_DE.UTF-8")
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    work = box.tmp / "work"
+    work.mkdir()
+    assert "3 places" in ask(box, agent=box.agent(cwd=work))
+
+
+def test_119_outside_a_repository_only_the_agents_own_folder_has_project_rules(box, monkeypatch):
+    work = box.tmp / "above/work"
+    work.mkdir(parents=True)
+    put(box.tmp / "above", {".claude/settings.json": deny(box.root / "src/use.ts")})
+    put(box.tmp / "serena", {".claude/settings.json": deny(box.root / "src/lib.ts")})
+    work_in(monkeypatch, box.tmp / "serena")
+    assert "3 places" in ask(box, agent=box.agent(cwd=work))

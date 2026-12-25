@@ -10,6 +10,7 @@ nor that timing can be arranged safely.
 import importlib
 import io
 import json
+import locale
 import os
 import runpy
 import shutil
@@ -375,6 +376,23 @@ def test_104_rules_already_read(box):
     assert f"{box.root / 'src/lib.ts'} (Edit(~/gone/lib.ts))" in reason
     file.write_text("[]")
     assert box.run()[0] == 0
+
+
+def test_121_rules_read_under_a_locale_without_utf_8(box):
+    file = box.home / "rules.json"
+    box.args = lambda old, new: [
+        *("--checkout", str(box.root), "--rules", str(file)),
+        *("--old", old, "--new", new),
+    ]
+    rules = [[f"{box.root}/src/lib.ts", "Edit(~/é/lib.ts)"]]
+    file.write_text(json.dumps(rules, ensure_ascii=False), encoding="utf-8")
+    before = locale.setlocale(locale.LC_CTYPE)
+    locale.setlocale(locale.LC_CTYPE, "C")
+    try:
+        reason = box.refusal()
+    finally:
+        locale.setlocale(locale.LC_CTYPE, before)
+    assert reason.startswith("protected: ")
 
 
 @pytest.mark.parametrize(

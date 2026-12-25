@@ -109,8 +109,8 @@ class Seat:
             [message if isinstance(message, bytes) else json.dumps(message).encode()]
         )
 
-    def reply(self):
-        assert select.select([self.replies], [], [], 20)[0], "no answer"
+    def reply(self, within=20):
+        assert select.select([self.replies], [], [], within)[0], "no answer"
         return json.loads(self.replies.readline())
 
     def ask(self, method, params=None):
@@ -218,6 +218,7 @@ def test_71_every_tool_asks_for_the_checkout(seat):
     )
     until(lambda: all(gone(s["pid"]) for s in seat.starts()))
     assert ["--project" in s["command"] for s in seat.starts()] == [False, False]
+    assert [s["flags"][s["flags"].index("--chdir") + 1] for s in seat.starts()] == ["/tmp", "/tmp"]
     (seat.bin / "fail").touch()
     assert seat.ask("tools/list")["error"] == {
         "code": -32603,
@@ -253,7 +254,7 @@ def test_72_a_checkout_that_is_not_named_well(seat):
 
 def test_73_a_checkout_with_no_code(seat):
     git(seat.tmp, "init", "-q", "notes")
-    put(seat.tmp / "notes", {"a.md": "x", "src.ts/a.txt": "x"})
+    put(seat.tmp / "notes", {"a.md": "x", "src.ts/a.txt": "x", ".gitignore": "built.js\n", "built.js": "x"})
     refused(
         seat,
         f"{seat.tmp}/notes has no TypeScript, JavaScript or Python file, so there is nothing to look up",
@@ -517,13 +518,72 @@ def test_83_serena_says_nothing_more(seat, monkeypatch):
     )
 
 
-def test_109_the_limit_ends_with_the_answer(seat, monkeypatch):
+def test_110_the_limit_ends_with_the_answer(seat, monkeypatch):
     seat.call(checkout=seat.wt)
     monkeypatch.setattr(module, "LIMIT", 2)
     assert seat.call(checkout=seat.wt) == "did None é"
     time.sleep(2.5)
     assert seat.call(checkout=seat.wt) == "did None é"
     assert len(seat.starts()) == 1
+
+
+def test_111_how_serena_is_greeted(seat):
+    for _ in range(2):
+        seat.call(checkout=seat.wt)
+    said = seat.lines("heard")
+    assert [m["jsonrpc"] for m in said] == ["2.0"] * 4
+    greeting, ready, *calls = said
+    assert greeting["method"] == "initialize"
+    assert (greeting["params"]["protocolVersion"], greeting["params"]["capabilities"]) == ("2025-06-18", {})
+    assert sorted(greeting["params"]["clientInfo"]) == ["name", "version"]
+    assert ready == {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    assert len({m["id"] for m in (greeting, *calls)}) == 3  # an answer is told apart by its number
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_112_the_end_while_serena_has_not_greeted_back(seat, again):
+    def greetings():
+        return [m["method"] for m in seat.lines("heard")].count("initialize")
+
+    if again:  # one that has answered a call, stopped, and is being started anew
+        seat.call(checkout=seat.wt)
+        assert "exit code 3" in seat.call(checkout=seat.wt, do="stop")
+    before = greetings()
+    (seat.bin / "mute").touch()
+    seat.request(checkout=seat.wt)
+    until(lambda: greetings() > before)
+    ends = end_in_the_background(seat)
+    ends.join(10)
+    stuck = ends.is_alive()
+    if stuck:
+        os.kill(seat.starts()[-1]["pid"], signal.SIGKILL)
+    assert not stuck
+
+
+@pytest.mark.parametrize("said", [{"error": {"code": -1, "message": "no"}}, {"result": {}}])
+def test_113_a_list_of_tools_that_holds_none(seat, said):
+    (seat.bin / "listed").write_text(json.dumps(said))
+    asked = seat.send("tools/list")
+    # The stand-in answers at once, so a list that never arrives fails here.
+    assert seat.reply(within=5) == {"jsonrpc": "2.0", "id": asked, **said}
+
+
+def test_114_a_call_without_arguments(seat):
+    assert seat.ask("tools/call", {"name": "find_symbol"})["result"] == {
+        "content": [{"type": "text", "text": "name the checkout by its full path, such as /home/me/project"}],
+        "isError": True,
+    }
+
+
+def test_115_a_refusal_that_names_bytes_that_are_not_utf_8(seat):
+    assert seat.call(checkout=f"{seat.tmp}/\udcff") == f"there is no folder {seat.tmp}/?"
+
+
+@pytest.mark.parametrize("name", ["odd ", "oddX"])
+def test_116_a_checkout_whose_folder_name_ends_oddly(seat, name):
+    git(seat.tmp, "init", "-q", name)
+    put(seat.tmp / name, {"a.ts": "x\n"})
+    assert seat.call(checkout=seat.tmp / name) == "did None é"
 
 
 def test_95_serena_reads_nothing_more(seat, monkeypatch):
@@ -556,22 +616,22 @@ def test_85_a_value_serena_could_not_read(seat, bad):
 
 
 def test_86_messages_that_are_not_the_protocols(seat):
-    for line, asked, code in [
-        (b"{", None, -32700),
-        (b"\xff", None, -32700),
-        (b"[]", None, -32600),
-        (b'{"id": [1], "method": "ping"}', [1], -32600),
-        (b'{"id": 1, "method": "ping", "params": []}', 1, -32600),
-        (b'{"id": 2, "method": "tools/call", "params": {"arguments": {}}}', 2, -32600),
-        (
-            b'{"id": 3, "method": "tools/call", "params": {"name": "x", "arguments": []}}',
-            3,
-            -32600,
-        ),
+    one, call = "a message is one JSON object", "a call needs a name and an object of arguments"
+    for line, asked, code, said in [
+        (b"[]", None, -32600, one),
+        (b'{"id": [1], "method": "ping"}', [1], -32600, "the id is not a string or a number"),
+        (b'{"id": 1, "method": "ping", "params": []}', 1, -32600, "params is not an object"),
+        (b'{"id": 2, "method": "tools/call", "params": {"arguments": {}}}', 2, -32600, call),
+        (b'{"id": 3, "method": "tools/call", "params": {"name": "x", "arguments": []}}', 3, -32600, call),
     ]:
         seat.raw(line)
         got = seat.reply()
-        assert (got["id"], got.get("error", {}).get("code")) == (asked, code), got
+        assert (got["id"], got["error"]) == (asked, {"code": code, "message": said}), got
+    for line in (b"{", b"\xff"):
+        seat.raw(line)
+        got = seat.reply()
+        assert (got["id"], got["error"]["code"]) == (None, -32700), got
+        assert got["error"]["message"].startswith("this isn't JSON: "), got
     for quiet in (
         {"id": 4, "result": {}},
         {"method": "notifications/cancelled", "params": []},
