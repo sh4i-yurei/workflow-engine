@@ -517,6 +517,15 @@ def test_83_serena_says_nothing_more(seat, monkeypatch):
     )
 
 
+def test_109_the_limit_ends_with_the_answer(seat, monkeypatch):
+    seat.call(checkout=seat.wt)
+    monkeypatch.setattr(module, "LIMIT", 2)
+    assert seat.call(checkout=seat.wt) == "did None é"
+    time.sleep(2.5)
+    assert seat.call(checkout=seat.wt) == "did None é"
+    assert len(seat.starts()) == 1
+
+
 def test_95_serena_reads_nothing_more(seat, monkeypatch):
     monkeypatch.setattr(module, "ENDS", 0.1)
     assert seat.call(checkout=seat.wt, do="deaf") == "last words"

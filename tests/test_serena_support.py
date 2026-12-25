@@ -471,12 +471,17 @@ def test_51_a_rules_flag_given_first():
     assert support.launch_rules(["claude", "--settings", "rules.json"], "/work") == ([Path("/work/rules.json")], [])
 
 
+def work_in(monkeypatch, folder):
+    # Mutation testing wraps safe_rename, and its child Python reads mutmut's settings from the folder it inherits.
+    put(folder, {"pyproject.toml": '[tool.mutmut]\nsource_paths = ["tools"]\n'})
+    monkeypatch.chdir(folder)
+
+
 def test_52_inline_settings_are_not_left_behind(box, monkeypatch):
     here = box.tmp / "here"
-    here.mkdir()
-    monkeypatch.chdir(here)
+    work_in(monkeypatch, here)
     assert "3 places" in ask(box, agent=box.agent("--settings", "{}"))
-    assert list(here.iterdir()) == []
+    assert [x.name for x in here.iterdir()] == ["pyproject.toml"]
 
 
 def test_53_a_settings_flag_with_no_value(box):
@@ -540,7 +545,7 @@ def test_62_a_home_folder_with_an_equals_sign_in_its_path(box):
 
 def test_63_the_rules_of_the_folder_serena_runs_in_do_not_apply(box, monkeypatch):
     put(box.tmp / "serena", {".claude/settings.json": deny(box.root / "src/use.ts")})
-    monkeypatch.chdir(box.tmp / "serena")
+    work_in(monkeypatch, box.tmp / "serena")
     assert "3 places" in ask(box)
 
 
