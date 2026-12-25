@@ -17,9 +17,8 @@
 # work to the first one listed, running or not, and a seat with cold_start launches when work
 # arrives for it (OpenRig 0.7.27).
 #
-# Publishing belongs to the owner, not the builder. Pushing is refused to every agent but Claude by
-# the git guard, so a builder on Codex couldn't publish, and the owner already holds the slice's
-# context to answer CI.
+# Publishing belongs to the owner, not the builder. The git guard refuses a push from a builder seat,
+# on Codex or on Claude, and the owner already holds the slice's context to answer CI.
 workflow:
   id: build
   version: 2
