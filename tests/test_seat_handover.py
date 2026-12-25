@@ -1791,6 +1791,22 @@ def test_other_files_beside_the_session_files_are_ignored(world):
     assert len(world.handovers()) == 1
 
 
+@pytest.mark.parametrize(
+    "name, content",
+    [("!notes.txt", "{"), ("0.json", "{")],
+    ids=["not a session file", "unreadable session file"],
+)
+def test_a_file_listed_first_does_not_hide_the_session(world, name, content):
+    world.good()
+    (world.home / ".claude" / "sessions" / name).write_text(content)
+    listdir = os.listdir
+    world.monkeypatch.setattr(os, "listdir", lambda path: sorted(listdir(path)))
+
+    world.passes()
+
+    assert len(world.handovers()) == 1
+
+
 def test_a_second_seat_list_that_fails_prevents_the_handover(world):
     world.good()
     world.answers["ps"] = [{"out": [world.node()]}, {"exit": 1}]
@@ -3046,6 +3062,28 @@ def test_a_marker_written_while_the_text_is_sent_stays(world):
     assert world.rows() == []
 
 
+def test_the_carry_on_asks_for_the_runtime_home_as_json(world):
+    world.good(**OLD_NOTICE)
+
+    world.passes()
+
+    assert world.args("seat", "runtime-home") == [
+        ["seat", "runtime-home", SEAT, "--json"]
+    ]
+
+
+def test_the_carry_on_reads_the_seats_own_runtime_home(world):
+    world.good(**OLD_NOTICE)
+    other = world.root / "other-claude"
+    world.session_file(status="busy", home=other)
+    runtime_home(home=str(other))(world)
+
+    out = world.passes()
+
+    assert f"left {SEAT}: old marker, its session file says busy, not idle\n" in out
+    assert world.sends() == []
+
+
 def test_a_notice_an_hour_old_exactly_is_still_acted_on(world):
     world.good(noticed_at=NOW - HOUR)
 
@@ -3166,6 +3204,24 @@ def test_an_old_waiting_marker_is_removed_with_no_row(world):
     assert out == f"{SEAT}: its wait is over, marker removed\n"
     assert not world.marker_path().exists()
     assert world.rows() == world.sends() == world.handovers() == []
+
+
+def test_a_notice_written_while_a_wait_is_removed_stays(world):
+    full_again(world, until=NOW)
+    lock = marker_lock(world)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def write_a_notice():
+        world.put_marker(noticed_at=NOW)
+        lock.close()
+
+    timer = threading.Timer(0.3, write_a_notice)
+    timer.start()
+
+    world.passes()
+
+    timer.join()
+    assert world.marker()["phase"] == "noticed"
 
 
 @pytest.mark.parametrize("nodes", [[{"resumeToken": NEW_SID}], []])
