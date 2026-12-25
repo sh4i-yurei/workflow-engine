@@ -408,39 +408,55 @@ the proposal was complete: a place the language server left out can't be seen fr
 
 ## Starting Serena with safe renames
 
-`tools/serena_adapter.py` starts Serena 2.1.0 changed for TypeScript work: a lookup by name opens
-only the files that hold the name, one TypeScript server runs, and a rename goes through
-`tools/safe_rename.py` or is refused. No agent uses it yet. Serena's installed files stay as they are.
+`tools/serena_front.py` is the MCP server that a seat starts in place of Serena. It starts Serena
+2.1.0 changed for TypeScript work: a lookup by name opens only the files that hold the name, one
+TypeScript server runs, and a rename goes through `tools/safe_rename.py` or is refused. No agent uses
+it yet. Serena's installed files stay as they are.
 
-Serena's own Python runs it, with Serena's own arguments. The agent that will use it has to be the
-process that starts it, because the deny rules are read from that process:
+The agent that will use it has to be the process that starts it, because the deny rules are read from
+that process. The agent may be working in any folder:
 
 ```sh
-~/.local/share/uv/tools/serena-agent/bin/python -I tools/serena_adapter.py start-mcp-server \
-  --context claude-code --project-from-cwd
+python3 -I tools/serena_front.py
 ```
 
-It ends without starting Serena when another version is installed. The adapter loads and changes
-Serena's code, so that one file is under the GPL, version 3 or later
-(`tools/serena_adapter.LICENSE`).
+It needs Python 3.12 or later, `bwrap`, and Serena 2.1.0 installed by `uv`.
+
+Every tool takes `checkout`, the full path of the checkout the call is about. In a build, that is the
+build's worktree. It has to be the top of a git checkout, and paths in the call are given from there.
+Each checkout gets its own Serena, which sees only that checkout, git's shared folder, and what
+Serena needs to run. It has no network. It can write to the checkout only if that is a linked
+worktree, so a main checkout can be read and not renamed in.
+
+The front starts `tools/serena_adapter.py` itself. The adapter loads and changes Serena's code, so
+that one file is under the GPL, version 3 or later (`tools/serena_adapter.LICENSE`).
 
 A rename answers `Renamed X to Y: N places in M files.` and then lists the lines that still hold the
 old name, as `file:line` without their text. Code that uses the symbol through built files isn't
 renamed, so check each one.
 
-### When a rename is refused
+### When a call is refused
 
-The answer starts `nothing changed:` or gives the message of `git`, the language server or
-`safe_rename.py`, and no file has changed (the one exception is exit 4 above, which names the files
-it couldn't put back). A rename is refused when:
+A refused call is answered as an error that says why, and no file has changed (the one exception is
+exit 4 above, which names the files it couldn't put back).
 
-- Serena's project is only a part of its checkout.
+Every call, lookups included, is refused when:
+
+- `checkout` isn't a full path to the top of a git checkout.
+- The checkout has no TypeScript, JavaScript or Python file.
+- A `Read` rule covers the whole checkout or git's shared folder.
+- The program that started the front isn't Claude Code or Codex, its process can't be read, it has no
+  home folder, or its rules can't be read.
+- `bwrap` or Serena isn't installed, or Serena stops during the call. The next call starts it again.
+
+A rename is also refused when:
+
+- The checkout is a main checkout, or a submodule.
 - More than 300 code files hold the name, or one of them can't be read or isn't UTF-8.
 - The language server gives no change for the name.
 - A file is edited while the rename is worked out.
 - Less than 30 seconds of Serena's time limit are left.
-- The program that started Serena isn't Claude Code or Codex, its process can't be read, or it has no
-  home folder.
+- The session is ending.
 - `git` fails, or `safe_rename.py` refuses: for a file a deny rule names, or for a rule it can't read.
 
 ### Limits
@@ -452,6 +468,26 @@ Time:
 - The agent's own time limit for a tool can't be seen. It has to be longer than Serena's, and
   Serena's has to stay well above 30 seconds or every rename is refused.
 - A lookup of a very common name has no limit on files.
+- Calls for one checkout are made one at a time. The wait isn't counted by Serena's limit, and an
+  agent with a shorter limit of its own gives up first. If it then cancels, a waiting call is dropped,
+  but one that Serena is already making goes on.
+- A Serena that says nothing for 300 seconds is stopped.
+
+Memory: each checkout a session visits keeps its Serena until the session ends.
+
+Stopping it:
+
+- When the agent goes, or the front gets a stop signal, waiting calls are dropped and a rename being
+  made is finished first.
+- Killing the front with `SIGKILL` during a rename can leave the rename partial. `git diff` in the
+  worktree shows what changed.
+
+The cache of `uv`:
+
+- Serena has no network, so Pyright comes from `uv`'s cache. After Serena is upgraded or the cache is
+  cleared, fill it again once, with the network, using the Pyright version that Serena pins. For
+  Serena 2.1.0 that is
+  `uvx --python 3.13 --from pyright==1.1.403 pyright --version`.
 
 What it can't see:
 
@@ -459,20 +495,27 @@ What it can't see:
   name is still at the position, and refused if not.
 - Only deny rules are read. A hook that refuses edits isn't asked, and settings that an
   organisation's server sends aren't seen.
-- The settings flags are those Serena started with. The rules are read from the places Claude Code
+- The settings flags are those the agent was started with. The rules are read from the places Claude Code
   documents, which may change.
 - `--disallowedTools` followed by a prompt reads the prompt's words as rules, which can only refuse
   too much.
-- A rule with a relative path, such as `Read(./.env)`, refuses the rename.
+- A rule with a relative path, such as `Read(./.env)`, refuses every call, because it can't be told
+  what it covers.
 - A `Read` rule keeps a file's text out of a rename's answer. Serena's lookups can still show it.
+  A rule for some files doesn't refuse a lookup.
+- An `Edit` rule stops a rename that touches the file. It doesn't stop other code in the view, such
+  as a language server, from writing anywhere in a worktree.
+- Rules changed while a call waits are read again only for the next call.
 
 Where it doesn't work:
 
-- An agent whose working folder isn't in a git repository has its renames refused.
-- Codex hasn't been seen starting it. If its command line doesn't start with `codex`, renames are
+- Codex hasn't been seen starting it. If its command line doesn't start with `codex`, calls are
   refused.
-- Someone starting it for an agent, instead of the agent itself, has renames refused.
-- Two renames at once in one server aren't settled; `safe_rename.py` refuses the second.
+- Someone starting it for an agent, instead of the agent itself, has calls refused.
+- Two sessions renaming in one worktree at once aren't settled; `safe_rename.py` refuses the second.
+- Pyright doesn't look in a repository's `.venv` unless the project's settings say so, so a report of
+  an import that can't be found may only mean that.
+- `~/.gitconfig` isn't in the view. Only the git ignore file is.
 
 What a rename or a search leaves out:
 
@@ -481,7 +524,8 @@ What a rename or a search leaves out:
   when the language server names it.
 - Code that uses the symbol through built files, such as `dist/index.d.ts`, isn't renamed.
 - Repositories inside the checkout, submodules among them, are named and not searched.
-- Symbolic links aren't searched or named.
+- Symbolic links aren't searched or named. A link that leads out of the checkout isn't followed, so
+  types from a linked `node_modules` of another checkout are missing from answers.
 - A tracked file that isn't on the disk, as with a sparse checkout, is skipped and not named. This
   comes from reading the code and hasn't been run.
 - Lines left in ignored files, such as `dist/`, aren't listed.

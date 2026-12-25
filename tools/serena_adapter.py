@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Starts Serena 2.1.0 with four parts replaced; takes Serena's own arguments.
+"""Starts Serena 2.1.0 with five parts replaced; takes Serena's own arguments.
 
 This file loads and changes Serena's code, so it is under Serena's licence: see serena_adapter.LICENSE.
 """
@@ -21,12 +21,13 @@ if version("serena-agent") != "2.1.0":
 from serena.code_editor import LanguageServerCodeEditor as Editor  # noqa: E402
 from serena.symbol import LanguageServerSymbolRetriever as Retriever  # noqa: E402
 from serena.task_executor import TaskExecutor  # noqa: E402
+from serena.tools import Tool  # noqa: E402
 from solidlsp.language_servers.typescript_language_server import TypeScriptLanguageServer as TypeScript  # noqa: E402
 
-AGENT = os.getppid()
 CALL = threading.local()
 stock_find = Retriever.find
 stock_task = TaskExecutor.Task.__init__
+stock_apply = Tool.apply_ex
 stock_options = TypeScript._create_tsserver_initialization_options
 
 
@@ -53,18 +54,26 @@ def rename_symbol(self, name_path, relative_path, new_name):
         return ls.request_rename_symbol_edit(relative_file_path=relative_path, line=at.line, column=at.column, new_name=new_name)
 
     server = SimpleNamespace(covers=lambda f: not ls.is_ignored_path(f), open=ls.open_file, ask=ask, left=lambda: CALL.ends - time.monotonic())
-    return support.rename(server, self.project_root, AGENT, name_path, relative_path, new_name)
+    return support.rename(server, self.project_root, CALL.asker, name_path, relative_path, new_name)
 
 
 def task(self, function, name, logged=True, timeout=None):
     """Serena's own, which also tells the call when Serena stops waiting for it. Its clock starts here, when the call is queued."""
     ends = time.monotonic() + (math.inf if timeout is None else timeout)
+    asker = getattr(CALL, "asker", None)
 
     def timed():
-        CALL.ends = ends
+        CALL.ends, CALL.asker = ends, asker
         return function()
 
     stock_task(self, timed, name, logged, timeout)
+
+
+def apply_ex(self, log_call=True, catch_exceptions=True, mcp_ctx=None, **kwargs):
+    """Serena's own, which also keeps the asking agent's rules that came with the call, for the task it queues."""
+    meta = None if mcp_ctx is None else mcp_ctx.request_context.meta
+    CALL.asker = (meta or {}).get(support.ASKER)
+    return stock_apply(self, log_call, catch_exceptions, mcp_ctx, **kwargs)
 
 
 def options(self):
@@ -76,6 +85,7 @@ def options(self):
 Retriever.find = find
 Editor.rename_symbol = rename_symbol
 TaskExecutor.Task.__init__ = task
+Tool.apply_ex = apply_ex
 TypeScript._create_tsserver_initialization_options = options
 
 if __name__ == "__main__":

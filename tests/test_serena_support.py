@@ -2,7 +2,9 @@
 
 import json
 import locale
+import os
 import re
+import shutil
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -98,7 +100,14 @@ def box(tmp_path, monkeypatch):
 
 
 def ask(box, agent=None, server=None, name="addTwo", file="src/lib.ts", new="sum"):
-    return support.rename(server or Server(str(box.root)), str(box.root), agent or box.agent(), name, file, new)
+    return support.rename(server or Server(str(box.root)), str(box.root), asker(agent or box.agent()), name, file, new)
+
+
+def asker(pid):
+    """An agent's rules as the front sends them."""
+    sent = json.loads(json.dumps(support.meta(support.asking(pid))))
+    assert support.ASKER in sent, f"the agent's rules aren't sent: {sent}"
+    return sent[support.ASKER]
 
 
 def content(box):
@@ -253,19 +262,42 @@ def test_15_rules_that_cannot_be_read(box):
     refused(box, "^nothing changed: the asking agent has no home folder$", agent=box.agent(HOME=""))
     refused(box, "no home folder", agent=box.agent(HOME=None))
     refused(box, "no home folder", agent=box.agent(HOME="home"))
-    refused(box, "^git rev-parse failed: fatal: not a git repository", agent=box.agent(cwd=box.tmp))
     refused(box, "^nothing changed: can't read how the asking agent was started: .*No such", agent=2**22 + 1)
-    refused(box, "refused, nothing changed: .*gone.json", agent=box.agent("--settings", "gone.json"))
-    refused(box, "refused, nothing changed: .*", agent=box.agent("--settings"))
+    refused(box, "^nothing changed: cannot read the settings .*gone.json", agent=box.agent("--settings", "gone.json"))
+    refused(box, "^nothing changed: ", agent=box.agent("--settings"))
     put(box.root, {".claude/settings.json": "{ not json"})
-    refused(box, "refused, nothing changed: .*settings.json")
+    refused(box, "^nothing changed: .*settings.json")
     (box.root / ".claude/settings.json").unlink()
     (box.home / ".claude/settings.json").unlink()
-    refused(box, "refused, nothing changed: .*home/.claude/settings.json")
+    refused(box, "^nothing changed: .*home/.claude/settings.json")
 
 
 def test_16_a_rule_with_no_file_does_not_stop_it(box):
     assert "3 places" in ask(box, agent=box.agent("--disallowedTools", "Bash(rm *)", "mcp__x__y", "--settings", '{"a": "é"}'))
+
+
+def test_66_an_agent_that_works_outside_a_repository(box, monkeypatch):
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    work = box.tmp / "work"
+    work.mkdir()
+    assert "3 places" in ask(box, agent=box.agent(cwd=work))
+    git(box.root, "checkout", "-q", ".")
+    put(work, {".claude/settings.json": deny(box.root / "src/use.ts")})
+    refused(box, "protected: .*src/use.ts", agent=box.agent(cwd=work))
+
+
+def test_67_an_agent_in_a_broken_repository(box):
+    git(box.tmp, "init", "-q", "bad")
+    (box.tmp / "bad/.git/config").write_text("[core\n")
+    refused(box, "^git rev-parse failed: fatal: bad config", agent=box.agent(cwd=box.tmp / "bad"))
+
+
+@pytest.mark.parametrize("none", [None, {}])
+def test_68_a_call_without_the_agents_rules(box, none):
+    before = content(box)
+    with pytest.raises(support.RenameError, match="^nothing changed: the call came without the asking agent's rules$"):
+        support.rename(Server(str(box.root)), str(box.root), none, "addTwo", "src/lib.ts", "sum")
+    assert content(box) == before
 
 
 def test_17_the_lines_left(box):
@@ -419,11 +451,11 @@ def test_46_a_project_that_is_part_of_a_checkout(box):
     root = str(box.root / "src")
     before = content(box)
     with pytest.raises(support.RenameError, match=f"^nothing changed: Serena's project is only a part of its checkout, {box.root}, so uses elsewhere"):
-        support.rename(Server(root), root, box.agent(), "addTwo", "lib.ts", "sum")
+        support.rename(Server(root), root, asker(box.agent()), "addTwo", "lib.ts", "sum")
     assert content(box) == before
     (box.tmp / "link").symlink_to(box.root)
     linked = str(box.tmp / "link")
-    assert "3 places" in support.rename(Server(str(box.root)), linked, box.agent(), "addTwo", "src/lib.ts", "sum")
+    assert "3 places" in support.rename(Server(str(box.root)), linked, asker(box.agent()), "addTwo", "src/lib.ts", "sum")
 
 
 def test_47_one_place(box):
@@ -441,12 +473,17 @@ def test_51_a_rules_flag_given_first():
     assert support.launch_rules(["claude", "--settings", "rules.json"], "/work") == ([Path("/work/rules.json")], [])
 
 
+def work_in(monkeypatch, folder):
+    # Mutation testing wraps safe_rename, and its child Python reads mutmut's settings from the folder it inherits.
+    put(folder, {"pyproject.toml": '[tool.mutmut]\nsource_paths = ["tools"]\n'})
+    monkeypatch.chdir(folder)
+
+
 def test_52_inline_settings_are_not_left_behind(box, monkeypatch):
     here = box.tmp / "here"
-    here.mkdir()
-    monkeypatch.chdir(here)
+    work_in(monkeypatch, here)
     assert "3 places" in ask(box, agent=box.agent("--settings", "{}"))
-    assert list(here.iterdir()) == []
+    assert [x.name for x in here.iterdir()] == ["pyproject.toml"]
 
 
 def test_53_a_settings_flag_with_no_value(box):
@@ -510,7 +547,7 @@ def test_62_a_home_folder_with_an_equals_sign_in_its_path(box):
 
 def test_63_the_rules_of_the_folder_serena_runs_in_do_not_apply(box, monkeypatch):
     put(box.tmp / "serena", {".claude/settings.json": deny(box.root / "src/use.ts")})
-    monkeypatch.chdir(box.tmp / "serena")
+    work_in(monkeypatch, box.tmp / "serena")
     assert "3 places" in ask(box)
 
 
@@ -527,3 +564,35 @@ def test_65_error_text_from_safe_rename_that_is_not_utf_8(box, monkeypatch):
     agent = box.agent()
     monkeypatch.setattr(sys, "executable", str(stand_in))
     refused(box, "^caf\ufffd$", agent=agent)
+
+
+def test_117_a_program_the_checkouts_settings_name_is_not_run(box):
+    put(box.tmp, {"program": f"#!/bin/sh\ntouch {box.tmp}/ran\n"})
+    (box.tmp / "program").chmod(0o755)
+    git(box.root, "config", "core.fsmonitor", str(box.tmp / "program"))
+    assert sorted(support.holding(str(box.root), "addTwo")[0]) == ["src/lib.ts", "src/use.ts"]
+    assert not (box.tmp / "ran").exists()
+
+
+def test_118_git_is_asked_in_english(box, monkeypatch):
+    # A git that speaks German as a real one with its translations does; not every machine has those.
+    put(box.tmp / "german", {"git": f'''#!/bin/sh
+case "${{LC_ALL:-${{LC_MESSAGES:-$LANG}}}}" in de*) echo 'Schwerwiegend: Kein Git-Repository' >&2; exit 128;; esac
+exec {shutil.which("git")} "$@"
+'''})
+    (box.tmp / "german/git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{box.tmp / 'german'}:{os.environ['PATH']}")
+    monkeypatch.setenv("LANG", "de_DE.UTF-8")
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    work = box.tmp / "work"
+    work.mkdir()
+    assert "3 places" in ask(box, agent=box.agent(cwd=work))
+
+
+def test_119_outside_a_repository_only_the_agents_own_folder_has_project_rules(box, monkeypatch):
+    work = box.tmp / "above/work"
+    work.mkdir(parents=True)
+    put(box.tmp / "above", {".claude/settings.json": deny(box.root / "src/use.ts")})
+    put(box.tmp / "serena", {".claude/settings.json": deny(box.root / "src/lib.ts")})
+    work_in(monkeypatch, box.tmp / "serena")
+    assert "3 places" in ask(box, agent=box.agent(cwd=work))

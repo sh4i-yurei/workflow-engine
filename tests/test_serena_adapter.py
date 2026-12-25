@@ -2,7 +2,6 @@
 
 import importlib
 import importlib.metadata
-import os
 import runpy
 import subprocess
 import sys
@@ -19,7 +18,7 @@ LIB = "export function addTwo() {}\n"
 
 @pytest.fixture
 def serena(monkeypatch):
-    """Serena's five modules, with only what the adapter touches."""
+    """Serena's six modules, with only what the adapter touches."""
     seen = SimpleNamespace(found=[], argv=None, version="2.1.0")
 
     class Retriever:
@@ -44,7 +43,12 @@ def serena(monkeypatch):
             with ThreadPoolExecutor(1) as own:
                 return own.submit(self.function).result()
 
+    class Tool:
+        def apply_ex(self, log_call=True, catch_exceptions=True, mcp_ctx=None, **kwargs):
+            return self.own(log_call, catch_exceptions, mcp_ctx, **kwargs)
+
     parts = {
+        "serena.tools": {"Tool": Tool},
         "serena.task_executor": {"TaskExecutor": type("TaskExecutor", (), {"Task": Task})},
         "serena.code_editor": {"LanguageServerCodeEditor": type("Editor", (), {})},
         "serena.symbol": {"LanguageServerSymbolRetriever": Retriever},
@@ -104,14 +108,11 @@ def test_23_a_lookup_in_one_file_is_serenas_own(serena, root):
 
 
 @pytest.fixture
-def editor(serena, root, tmp_path, monkeypatch):
-    """The adapter's editor, with a language server that knows two files, and an agent."""
+def editor(serena, root, tmp_path):
+    """The adapter's editor, with a language server that knows two files, and an agent's rules."""
     (tmp_path / "home/.claude").mkdir(parents=True)
     (tmp_path / "home/.claude/settings.json").write_text("{}")
     adapter = serena.load()
-    agent = subprocess.Popen(["claude", "-c", "echo; read x"], executable="/bin/sh", cwd=root, env={"HOME": str(tmp_path / "home")}, stdin=-1, stdout=-1)
-    agent.stdout.readline()
-    monkeypatch.setattr(adapter, "AGENT", agent.pid)
     is_open = set()
 
     class Language:
@@ -135,12 +136,20 @@ def editor(serena, root, tmp_path, monkeypatch):
         {("addTwo", "src/lib.ts"): SimpleNamespace(location=SimpleNamespace(line=0, column=16))}[name, file] if is_open else None
     )
     editor.adapter = adapter
-    yield editor
-    agent.communicate(b"\n")
+    editor.asker = {"rules": []}
+    return editor
 
 
-def rename_in_a_task(editor, **limit):
-    return editor.adapter.TaskExecutor.Task(lambda: editor.rename_symbol("addTwo", "src/lib.ts", "sum"), "RenameSymbolTool", **limit)
+def context(meta):
+    return SimpleNamespace(request_context=SimpleNamespace(meta=meta))
+
+
+def rename_in_a_task(editor, meta="own", **limit):
+    """The task that a call queues, as Serena does: the tool runs on one thread, and its task on another."""
+    assert hasattr(editor.adapter, "Tool"), "the adapter takes no rules from a tool call"
+    tool = editor.adapter.Tool()
+    tool.own = lambda *_, **__: editor.adapter.TaskExecutor.Task(lambda: editor.rename_symbol("addTwo", "src/lib.ts", "sum"), "RenameSymbolTool", **limit)
+    return tool.apply_ex(mcp_ctx=context({"workflow-engine/asker": editor.asker} if meta == "own" else meta))
 
 
 def test_24_a_rename(editor, root):
@@ -174,8 +183,21 @@ def test_26_run_as_a_program(serena, monkeypatch):
     assert (end.value.code, serena.argv) == (7, ["serena", "start-mcp-server", "--x"])
 
 
-def test_27_the_agent_is_the_process_that_started_it(serena):
-    assert serena.load().AGENT == os.getppid()
+@pytest.mark.parametrize("meta", [None, {}, {"other": 1}])
+def test_27_a_rename_without_the_agents_rules(editor, root, meta):
+    rename_in_a_task(editor)  # an earlier call's rules aren't used for this one
+    with pytest.raises(Exception, match="^nothing changed: the call came without the asking agent's rules$"):
+        rename_in_a_task(editor, meta).run()
+    assert (root / "src/lib.ts").read_text() == LIB
+
+
+def test_69_a_tool_call_is_serenas_own(serena):
+    adapter = serena.load()
+    assert hasattr(adapter, "Tool"), "the adapter leaves a tool call alone"
+    tool, seen, here = adapter.Tool(), [], context(None)
+    tool.own = lambda *given, **more: seen.append((given, more)) or "said"
+    assert (tool.apply_ex(False, False, here, name="x"), tool.apply_ex(log_call=False), tool.apply_ex()) == ("said",) * 3
+    assert seen == [((False, False, here), {"name": "x"}), ((False, True, None), {}), ((True, True, None), {})]
 
 
 def test_48_the_time_limit_counts_from_when_the_call_was_queued(editor, root, monkeypatch):
@@ -190,3 +212,8 @@ def test_48_the_time_limit_counts_from_when_the_call_was_queued(editor, root, mo
     in_time = rename_in_a_task(editor, timeout=60)
     now[0] += 30
     assert in_time.run().startswith("Renamed addTwo to sum: 2 places in 2 files.")
+
+
+def test_120_a_task_that_no_tool_call_queued(serena):
+    # Serena queues tasks of its own as it starts, on a thread no call has passed through.
+    assert serena.load().TaskExecutor.Task(lambda: "ran", "startup").run() == "ran"

@@ -1,13 +1,20 @@
-"""The adapter with the real Serena 2.1.0 and its language servers, in throwaway projects. Runs with SERENA_LIVE=1."""
+"""The adapter and the front with the real Serena 2.1.0, its language servers and bwrap, in throwaway projects. Runs with SERENA_LIVE=1."""
 
+import contextlib
 import json
 import os
 import shlex
 import shutil
+import signal
+import socket
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
+
+from tools import serena_front, serena_support
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SERENA_LIVE") != "1",
@@ -136,7 +143,7 @@ class Session:
         raise AssertionError("Serena ended")
 
     def call(self, tool, **arguments):
-        return self.rpc("tools/call", {"name": tool, "arguments": arguments})["content"][0]["text"]
+        return self.rpc("tools/call", {"name": tool, "arguments": arguments, "_meta": serena_support.meta(serena_support.asking(self.p.pid))})["content"][0]["text"]
 
     def rename(self, name, file, new="total"):
         return self.call("rename_symbol", name_path=name, relative_path=file, new_name=new)
@@ -297,3 +304,189 @@ def test_40_a_project_that_is_part_of_a_checkout(start):
     s = start({**part, "part/.serena/project.yml": "project_name: part\nlanguages: [typescript]\n"}, part="part")
     assert "nothing changed: Serena's project is only a part of its checkout" in s.rename("addTwo", "src/lib.ts")
     assert (s.root / "part/src/use.ts").read_text() == TS["src/use.ts"]
+
+
+class Seat(Session):
+    """An agent in a folder that is no checkout, with the front as its child; a main checkout and its worktree."""
+
+    def __init__(self, tmp, files, rules="{}"):
+        self.root, self.wt, home, work = tmp / "co", tmp / "wt", tmp / "home", tmp / "work"
+        for name, text in files.items():
+            self.put(name, text)
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "t")
+        self.git("worktree", "add", "-q", str(self.wt))
+        work.mkdir()
+        (home / ".claude").mkdir(parents=True)
+        (home / ".claude/settings.json").write_text(rules)
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "COMMAND": shlex.join([sys.executable, "-I", serena_front.__file__])}
+        self.p = subprocess.Popen(["claude", "-c", 'eval "$COMMAND"; exit $?'], executable="/bin/sh", cwd=work, env=env, stdin=-1, stdout=-1, text=True)
+        self.n = 0
+        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}})
+
+    def call(self, tool, **arguments):
+        return self.rpc("tools/call", {"name": tool, "arguments": {"checkout": str(self.wt), **arguments}})["content"][0]["text"]
+
+    def changed(self, where):
+        return subprocess.run(["git", "status", "--short", "--ignored"], cwd=where, check=True, capture_output=True, text=True).stdout.split("\n")[:-1]
+
+    def serenas(self):
+        """The processes of the views that show this test's folders."""
+        found = []
+        for p in Path("/proc").glob("[0-9]*"):
+            try:
+                words = (p / "cmdline").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if str(ADAPTER).encode() in words and str(self.wt).encode() in words:
+                found.append(int(p.name))
+        return found
+
+
+BOTH = {
+    **{n.replace("src/", "ts/"): t.replace('"src"', '"ts"') for n, t in TS.items()},
+    **{n.replace("src/", "py/"): t.replace('"src"', '"py"') for n, t in PY.items()},
+}
+
+
+@pytest.fixture
+def seat(tmp_path):
+    seats = []
+
+    def one(files=BOTH, **how):
+        seats.append(Seat(tmp_path, files, **how))
+        return seats[-1]
+
+    yield one
+    for s in seats:
+        s.end()
+
+
+def test_97_the_worktree_from_a_seat_that_starts_elsewhere(seat):
+    s = seat()
+    tools = s.rpc("tools/list", {})["tools"]
+    assert sorted(t["name"] for t in tools) == sorted(serena_front.CONTEXT["fixed_tools"])
+    assert all(t["inputSchema"]["required"][0] == "checkout" for t in tools)
+    assert "ts/lib.ts" in s.call("find_symbol", name_path_pattern="addTwo")
+    for name, file, new in (("addTwo", "ts/lib.ts", "total"), ("add_two", "py/lib.py", "total_py")):
+        out = s.rename(name, file, new)
+        assert out == f"Renamed {name} to {new}: 4 places in 2 files. No line still holds the old name."
+    for file, text in BOTH.items():
+        assert (s.wt / file).read_text() == text.replace("addTwo", "total").replace("add_two", "total_py")
+        assert (s.root / file).read_text() == text
+    assert s.changed(s.root) == []
+    assert s.changed(s.wt) == [" M py/lib.py", " M py/use.py", " M ts/lib.ts", " M ts/use.ts"]
+    s.end()
+    assert s.p.returncode == 0 and s.serenas() == []
+
+
+def test_98_the_main_checkout_beside_it(seat):
+    s = seat()
+    (s.wt / "ts/lib.ts").write_text(BOTH["ts/lib.ts"].replace("addTwo", "inWorktree"))
+    main = {"checkout": str(s.root)}
+    assert "ts/lib.ts" in s.call("find_symbol", name_path_pattern="addTwo", **main)
+    assert json.loads(s.call("find_symbol", name_path_pattern="addTwo")) == []
+    assert "is a main checkout" in s.call("rename_symbol", name_path="addTwo", relative_path="ts/lib.ts", new_name="total", **main)
+    assert s.changed(s.root) == []
+
+
+def test_99_a_rule_of_the_seat(seat, tmp_path):
+    s = seat(rules=json.dumps({"permissions": {"deny": [f"Edit(/{tmp_path}/wt/ts/use.ts)"]}}))
+    out = s.rename("addTwo", "ts/lib.ts")
+    assert "refused, nothing changed: protected: " in out and "ts/use.ts" in out
+    assert s.changed(s.wt) == []
+
+
+def test_105_a_rule_through_a_link_the_view_does_not_hold(seat, tmp_path):
+    s = seat(rules=json.dumps({"permissions": {"deny": ["Edit(~/link/ts/use.ts)"]}}))
+    (tmp_path / "home/link").symlink_to(s.wt)
+    out = s.rename("addTwo", "ts/lib.ts")
+    assert "refused, nothing changed: protected: " in out and "(Edit(~/link/ts/use.ts))" in out
+    assert s.changed(s.wt) == []
+
+
+def test_106_a_link_out_of_the_checkout(seat, tmp_path):
+    s = seat()
+    (s.wt / "ts/hidden.ts").symlink_to(s.root / "ts/lib.ts")
+    (s.wt / "ts/usr.ts").symlink_to("/usr/bin/git")
+    for name in ("ts/hidden.ts", "ts/usr.ts"):
+        out = s.call("get_symbols_overview", relative_path=name)
+        assert "points outside the project root" in out, out
+
+
+def test_100_serena_is_killed_between_calls(seat):
+    s = seat()
+    s.call("find_symbol", name_path_pattern="addTwo")
+    for pid in s.serenas():
+        os.kill(pid, signal.SIGKILL)
+    time.sleep(1)
+    assert "4 places in 2 files" in s.rename("addTwo", "ts/lib.ts")
+
+
+def test_101_the_session_ends_during_a_rename(seat):
+    s = seat()
+    s.call("find_symbol", name_path_pattern="addTwo")
+    s.send({"id": 99, "method": "tools/call", "params": {"name": "rename_symbol", "arguments": {"checkout": str(s.wt), "name_path": "addTwo", "relative_path": "ts/lib.ts", "new_name": "total"}}})
+    time.sleep(0.1)  # one that hasn't begun is dropped
+    s.end()
+    assert s.changed(s.wt) == [" M ts/lib.ts", " M ts/use.ts"]
+    assert s.serenas() == []
+
+
+def tree(pid):
+    """PID and every process under it. It reads only those, so it is quick enough to catch the writer."""
+    under = []
+    for task in Path(f"/proc/{pid}/task").glob("*/children"):
+        with contextlib.suppress(OSError):  # it ended
+            under += task.read_text().split()
+    return [pid, *(p for child in under for p in tree(int(child)))]
+
+
+def writer(pid):
+    """The process under PID that writes a rename's files, or None."""
+    for p in tree(pid):
+        with contextlib.suppress(OSError):
+            if str(ADAPTER.with_name("safe_rename.py")).encode() in Path(f"/proc/{p}/cmdline").read_bytes().split(b"\0"):
+                return p
+    return None
+
+
+@pytest.mark.parametrize("how", serena_front.safe_rename.STOPS)
+def test_109_every_process_gets_a_signal_while_the_files_are_written(seat, how):
+    s = seat()
+    s.call("find_symbol", name_path_pattern="addTwo")
+    s.send({"id": 99, "method": "tools/call", "params": {"name": "rename_symbol", "arguments": {"checkout": str(s.wt), "name_path": "addTwo", "relative_path": "ts/lib.ts", "new_name": "total"}}})
+    end = time.monotonic() + 30
+    while not (held := writer(s.p.pid)):
+        assert time.monotonic() < end, "no writer"
+    os.kill(held, signal.SIGSTOP)  # held, so that the signal surely comes before the last file is written
+    assert s.changed(s.wt) == []
+    for pid in tree(s.p.pid)[1:]:  # all but the agent
+        with contextlib.suppress(ProcessLookupError):  # one may end with another
+            os.kill(pid, how)
+    time.sleep(0.5)
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(held, signal.SIGCONT)
+    s.end()
+    assert s.changed(s.wt) == [" M ts/lib.ts", " M ts/use.ts"]
+    assert s.serenas() == []
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_102_what_can_be_written_in_the_view(tmp_path, linked):
+    root, common, other = tmp_path / "co", tmp_path / "git", tmp_path / "other"
+    for d in (root, common, other):
+        d.mkdir()
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(other / "s"))
+    fds = [serena_front.in_memory({}) for _ in range(3)]
+    script = """for f in "$0" "$1" "$2" "$3" "$HOME" / /etc /usr /tmp/serena; do touch "$f/a" 2>/dev/null && echo "$f"; done
+[ -e "$2" ] && echo "$2"; ls -d /run /etc/passwd "$HOME/.ssh" "$HOME/Documents" 2>/dev/null; find / -xdev -type s 2>/dev/null; tail -n +3 /proc/net/dev | cut -d: -f1; ls /proc | grep -c '^[0-9]'"""
+    folders = [str(root), str(common), str(other), str(serena_front.HERE)]
+    got = subprocess.run([*serena_front.view(str(root), str(common), linked, fds), "sh", "-c", script, *folders], pass_fds=fds, capture_output=True, text=True, check=True).stdout.split()
+    for fd in fds:
+        os.close(fd)
+    assert got[:-1] == [*([str(root)] if linked else []), "/tmp/serena", "lo"]
+    assert int(got[-1]) < 8  # its own processes, not the machine's
+    assert (root / "a").exists() is linked
