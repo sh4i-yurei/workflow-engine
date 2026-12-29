@@ -153,11 +153,12 @@ decision 12). Nothing waits on the week's line: the meter that reports the week'
 match real use, so the rules that depended on it are suspended (Token baseline decision 12, as
 amended on 2026-12-09). These rules keep the allowance:
 
-1. **Keep your context small.** Hand over to a fresh occupant from a packet at about 120K tokens.
-   Claude Code compacts every session at 150K, but compaction is only the backstop: it is lossy,
-   and it is itself a call over the whole context. After a compaction, read back about 10% of the
-   window as claude-compaction-restore says, about 18K tokens, or 37K for a lead. The skill's 100K
-   and 200K figures assume a 1M window and would compact you again straight away.
+1. **Keep your context small.** Every call pays for the whole context again, so read what the next
+   step needs and no more. At 600K tokens `seat-handover` tells you to stop: finish the step you are
+   on, write the recap it asks for and end your turn, and a fresh occupant takes the seat. Automatic
+   compaction is off, because nobody chooses what it keeps, so nothing else stops a session before
+   its window of 1M tokens is full. After a compaction run by hand, follow
+   claude-compaction-restore.
 2. **Don't wake a seat idle over an hour** unless the work can't wait, because its cache has expired
    and a wake writes its whole context again. Put everything for one seat in one wake, and set
    reminders and wake-after timers in hours, not minutes.
