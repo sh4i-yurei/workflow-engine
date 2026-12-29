@@ -226,6 +226,57 @@ def rig_of(world):
     return world, "rig-1", {name: world.seats[name]["nodeId"] for name in SEATS}
 
 
+@pytest.mark.parametrize("logical", SEATS)
+def test_stop_uses_the_session_for_rig_and_logical_id_for_checks(
+    make, monkeypatch, logical
+):
+    ns, world = make()
+    reason = "live case: stopped by hand"
+
+    def stop_seat(argv, **kwargs):
+        if list(argv[:3]) == ["rig", "seat", "stop"]:
+            assert list(argv) == [
+                "rig",
+                "seat",
+                "stop",
+                NAMES[logical],
+                "--reason",
+                reason,
+            ]
+            world.down(logical)
+            world.event(logical, "session.stopped", {"reason": reason})
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return world.run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", stop_seat)
+
+    ns["stop"](rig_of(world), logical, reason)
+
+    assert world.seats[logical]["intentionallyStopped"]
+
+
+@pytest.mark.parametrize("logical", SEATS)
+def test_launch_uses_the_logical_id_and_waits_until_idle(make, monkeypatch, logical):
+    ns, world = make()
+    world.down(logical)
+
+    def launch_seat(argv, **kwargs):
+        if list(argv[:2]) == ["rig", "launch"]:
+            assert list(argv) == ["rig", "launch", RIG, logical, "--json"]
+            world.seats[logical].update(
+                sessionStatus="running", intentionallyStopped=False
+            )
+            return subprocess.CompletedProcess(argv, 0, "{}", "")
+        return world.run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", launch_seat)
+
+    ns["launch"](rig_of(world), logical)
+
+    assert ns["running"](world.seats[logical])
+    assert world.sleeps == 2
+
+
 def recorder(ns, world, name="test_l1_status_changes_nothing"):
     assert "runtime_record" in ns, "the live cases record no runtimes"
     request = SimpleNamespace(node=SimpleNamespace(name=name))

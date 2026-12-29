@@ -781,8 +781,10 @@ def launch(live, name):
 
 
 def stop(live, name, reason, *extra):
-    name = seat(live, name)
-    assert run("rig", "seat", "stop", name, "--reason", reason, *extra).returncode == 0
+    session = seat(live, name)
+    assert (
+        run("rig", "seat", "stop", session, "--reason", reason, *extra).returncode == 0
+    )
     until(lambda: not running(nodes(live)[name]), 60, f"{name} stopped")
     assert stop_reason(live, name) == reason
 
