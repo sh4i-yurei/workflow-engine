@@ -521,6 +521,66 @@ def test_the_lines_under_a_heading_are_never_cut(world):
     assert "rows" in names(out, "COULD NOT READ: ")
 
 
+@pytest.mark.parametrize("failure", ["rig", "buildlogs", "both"])
+def test_unreadable_lines_count_toward_the_whole_brief_limit(world, failure):
+    crowded(world)
+    if failure in ("rig", "both"):
+        for call in [world.queue(), *WORKFLOWS, CONFIGS[1]]:
+            world.answers[call] = {"exit": 1, "err": "source unavailable: " + "x" * 270}
+    if failure in ("buildlogs", "both"):
+        for number in range(8):
+            path = world.log.parent / f"openrig-team-{number}-log.md"
+            path.write_bytes(b"\xff")
+
+    out = world.brief()
+
+    assert len(out) <= 12_000
+    assert "COULD NOT READ:" in out
+    assert "COULD NOT READ: " in sections(out)["header"]
+
+
+def test_a_missing_charter_decisions_heading_is_named(world):
+    world.write(world.charter, "## What it is\n\nA charter.\n")
+
+    out = world.brief()
+    whole = world.brief("--part", "charter")
+
+    assert "No ## Decisions heading." in part(out, "charter")
+    assert "No ## Decisions heading." in whole
+
+
+def test_a_build_with_a_list_mission_does_not_break_the_brief(world):
+    world.builds(
+        "active", build("A1", scope={"project": POD, "mission": ["m"], "slice": "s"})
+    )
+
+    out = world.brief()
+
+    assert "build active A1" in part(out, "slices")
+    assert not any(line.startswith("slice ") for line in body(out, "slices"))
+
+
+def test_a_build_with_a_list_project_uses_its_pod_for_a_named_slice(world):
+    world.builds(
+        "active", build("A1", scope={"project": ["x"], "mission": "m", "slice": "s"})
+    )
+
+    out = world.brief()
+
+    assert f"slice {POD}/m/s: folder missing" in body(out, "slices")
+
+
+def test_a_bad_row_does_not_make_cited_or_slices_say_none(world):
+    world.rows({"state": "pending"})
+
+    out = world.brief()
+
+    assert "None." not in part(out, "cited")
+    assert "None." not in part(out, "slices")
+    assert "COULD NOT READ:" in part(out, "cited")
+    assert "COULD NOT READ:" in part(out, "slices")
+
+
 def test_a_named_part_is_whole(world):
     crowded(world)
 
@@ -695,7 +755,7 @@ def test_a_bad_row_is_counted_and_the_rest_shown(world, bad):
     assert part(out, "rows").startswith("## rows: 4 open\n")
     assert body(out, "rows")[0] == "[COULD NOT READ: 1 entry has no qitemId]"
     assert [x.split()[0] for x in body(out, "rows")[1:]] == ["q1", "q2", "q3", "q4"]
-    assert names(out, "COULD NOT READ: ") == ["rows"]
+    assert names(out, "COULD NOT READ: ") == ["rows", "cited", "slices"]
 
 
 def test_only_bad_rows_are_not_none(world):
@@ -1635,9 +1695,7 @@ def test_a_recap_that_can_not_be_looked_at_is_named(world):
     finally:
         world.recap.parent.chmod(0o755)
 
-    assert body(out, "next-step") == [
-        f"[COULD NOT READ: {world.recap} can't be read]"
-    ]
+    assert body(out, "next-step") == [f"[COULD NOT READ: {world.recap} can't be read]"]
 
 
 def test_a_tag_without_a_colon_is_ignored(world):

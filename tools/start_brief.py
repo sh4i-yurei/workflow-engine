@@ -400,6 +400,14 @@ def cut(part, limit, command):
     return text([first[: max(room - 1, 0)] + "…"], note), True
 
 
+def minimum_size(part, command):
+    """The room needed to keep the heading and source notices, even after a cut."""
+    if not part.body:
+        return size(part)
+    shortest, _ = cut(part, 0, command)
+    return min(size(part), len(shortest) + 2)
+
+
 # --- what a seat reads ---
 
 
@@ -748,6 +756,9 @@ def cited_part(vault, rows, own, words):
         return part
     if len(answer) >= FULL:
         part.top.append(f"Built from the first {FULL} rows.")
+    bad = len(answer) - len(good_rows(answer))
+    if bad:
+        part.bad(f"{bad} {'entry has' if bad == 1 else 'entries have'} no qitemId")
     cited = Cited(vault, part, words)
     for row in good_rows(answer):
         cited.row(row, own)
@@ -854,8 +865,11 @@ def charter_part(vault, note, whole, command, words):
     if problem is not None:
         part.cannot(problem, words)
         return part
-    lines = decision_lines(charter, words) or []
+    lines = decision_lines(charter, words)
     part.title = f": {path}"
+    if lines is None:
+        part.body.append("No ## Decisions heading.")
+        return part
     part.body.append(f"{len(lines)} decisions. Their titles: {command}")
     if whole:
         part.body.extend(lines)
@@ -974,6 +988,8 @@ def build_lines(part, answers, pod, rig_name, words):
             if not mine and scope.get("project") != pod:
                 continue
             mission, piece = scope.get("mission"), scope.get("slice")
+            mission = mission if isinstance(mission, str) else ""
+            piece = piece if isinstance(piece, str) else ""
             part.body.append(
                 f"build {status} {build['instanceId']} step "
                 f"{build.get('currentStepId') or '-'} {mission or '-'}/{piece or '-'}"
@@ -987,7 +1003,13 @@ def named_folders(named, pod):
     found = {}
     for tagged, body in named:
         project = tagged.get("project") or pod
-        if tagged.get("mission") and tagged.get("slice"):
+        if not isinstance(project, str):
+            project = pod
+        if (
+            all(isinstance(tagged.get(key), str) for key in ("mission", "slice"))
+            and tagged.get("mission")
+            and tagged.get("slice")
+        ):
             found[(project, tagged["mission"], tagged["slice"])] = None
         for other, mission, piece in SLICE_PATH.findall(body):
             found[(other or project, mission, piece.rstrip("."))] = None
@@ -1021,6 +1043,9 @@ def slices_part(answers, pod, rig_name, words):
         rows = []
     elif len(rows) >= FULL:
         part.top.append(f"Built from the first {FULL} rows.")
+    bad = len(rows) - len(good_rows(rows))
+    if bad:
+        part.bad(f"{bad} {'entry has' if bad == 1 else 'entries have'} no qitemId")
     named = [(tags(row), text_of(row, "body")) for row in good_rows(rows)]
     named += build_lines(part, answers, pod, rig_name, words)
     root, problem = workspace_root(answers["workspace"])
@@ -1063,15 +1088,28 @@ def header(seat, note_line, cut_parts, unread):
 def assemble(seat, note_line, parts, command):
     """The header and the parts, the parts cut to fit ``TOTAL``."""
     unread = [part.name for part in parts if part.unreadable]
-    give = {part.name: min(size(part), LIMITS[part.name]) for part in parts}
+    floor = {part.name: minimum_size(part, command(part.name)) for part in parts}
+    give = {
+        part.name: min(size(part), max(LIMITS[part.name], floor[part.name]))
+        for part in parts
+    }
     # The longest the header can be: every part that may be cut is in its list.
     may_cut = [p.name for p in parts if p.full or size(p) > LIMITS[p.name]]
     room = TOTAL - len(header(seat, note_line, may_cut, unread)) - 2
     room -= sum(give.values())
     by_name = {part.name: part for part in parts}
+    # Source notices cannot be dropped. Take their extra room from cuttable
+    # lines, starting with the parts that receive spare room last.
+    order = (*ROOM_ORDER, "charter")
+    for name in sorted(give, key=order.index, reverse=True):
+        if room >= 0:
+            break
+        removed = min(-room, give[name] - floor[name])
+        give[name] -= removed
+        room += removed
     for name in ROOM_ORDER:
         if name in by_name:
-            more = min(room, size(by_name[name]) - give[name])
+            more = min(max(room, 0), size(by_name[name]) - give[name])
             give[name] += more
             room -= more
     texts, cut_parts = [], []
