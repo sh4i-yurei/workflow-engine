@@ -52,6 +52,8 @@ ENTRY = 140
 CLAUSE = 200
 REASON = 300
 WIDE_RANGE = 20
+# How far before a citation a note's name is looked for; a name is far shorter.
+NEAR = 200
 FULL = 200
 STATUSES = ("active", "waiting", "failed")
 INDEX_LINE = (
@@ -68,6 +70,7 @@ ITEM = re.compile(r"(\s*)(?:\d+[.)]|[-*+])\s+(?:\[(.)\](?:\s+|$))?(.*)")
 DECISION = re.compile(r"(\d+)\. (.*)")
 TAG_OPEN = re.compile(r"`\[(?!\[)")
 TAG_CLOSE = "]`"
+BOLD = re.compile(r"\*\*(.*?)\*\*")
 MARK = re.compile(r"\b(?:superseded|withdrawn|replaced|amended)\b", re.IGNORECASE)
 LINK = re.compile(r"\[\[([^\]|#]+)")
 # A number that isn't the start of a date, a time or a version.
@@ -481,10 +484,9 @@ def title(lines):
             break
         paragraph.append(line.strip())
     text = " ".join(paragraph)
-    if text.startswith("**"):
-        end = text.find("**", 2)
-        if end != -1:
-            return text[2:end]
+    bold = BOLD.match(text)
+    if bold:
+        return bold[1]
     tag = TAG_OPEN.search(text)
     if tag:
         text = text[: tag.start()]
@@ -495,14 +497,16 @@ def marks(lines):
     """Each clause of a decision's tags that says it no longer stands as written."""
     text = "\n".join(line for line, fenced in lines if not fenced)
     found = []
-    opened = TAG_OPEN.search(text)
-    while opened:
+    end = 0
+    # One pass over the openings, so that the walk ends whatever the text holds.
+    for opened in TAG_OPEN.finditer(text):
+        if opened.start() < end:
+            continue
         end = text.find(TAG_CLOSE, opened.end())
         if end == -1:
             end = len(text)
         clauses = text[opened.end() : end].split(";")
         found.extend(clause for clause in clauses if MARK.search(clause))
-        opened = TAG_OPEN.search(text, end)
     return found
 
 
@@ -525,12 +529,12 @@ def decision_lines(note, words):
 
 
 def age(written):
-    seconds = max(0, now() - written)
+    seconds = int(max(0, now() - written))
     if seconds < 3600:
-        return f"{int(seconds // 60)} min"
+        return f"{seconds // 60} min"
     if seconds < 48 * 3600:
-        return f"{int(seconds // 3600)} h"
-    return f"{int(seconds // 86400)} days"
+        return f"{seconds // 3600} h"
+    return f"{seconds // 86400} days"
 
 
 def recap_of(root, seat, rig_name):
@@ -647,8 +651,7 @@ def rows_part(answer, words):
 
 def citing_name(vault, before):
     """The note named directly before a citation; the longest name that fits."""
-    # A note's name is far shorter than this, and a row's body can be long.
-    before = before[-200:].lower()
+    before = before[-NEAR:].lower()
     names = {stem(path) for _, path in vault.found}
     for name in sorted(names, key=len, reverse=True):
         spelled = r"\s+".join(re.escape(word) for word in name.lower().split())
@@ -663,11 +666,13 @@ def cited_numbers(listed):
     for first, last in SPAN.findall(listed):
         first = int(first)
         last = int(last or first)
-        if first <= last < first + WIDE_RANGE:
-            numbers.extend(range(first, last + 1))
+        # Empty when the range runs backwards; its ends are then two numbers.
+        span = range(first, last + 1)
+        if span and len(span) <= WIDE_RANGE:
+            numbers.extend(span)
             continue
         numbers.extend([first, last])
-        if first < last:
+        if span:
             wide.append((first, last))
     return numbers, wide
 
@@ -685,7 +690,7 @@ class Cited:
         if line not in self.part.body:
             self.part.body.append(line)
 
-    def look(self, path, number, said):
+    def look(self, path, number, said=""):
         """Add the decision's line, or say that the note doesn't have it.
 
         ``said`` is the row's own words when they name no note.
@@ -721,7 +726,7 @@ class Cited:
                 self.add(f"{name} {line}" if name else line[0].upper() + line[1:])
             for number in numbers:
                 if name:
-                    self.look(self.vault.named(name), number, "")
+                    self.look(self.vault.named(name), number)
                     continue
                 said = " ".join([*before.split()[-3:], word, str(number)])
                 paths = [project and self.vault.named(project), own]
@@ -773,34 +778,33 @@ def indent_of(line):
     return len(line) - len(line.lstrip())
 
 
-def item_lines(lines, start, indent):
-    """The lines of the item at ``start``, and the index of the line after it.
+def item_text(lines, start, indent):
+    """The lines after the item at ``start`` that are its words.
 
     A sub-item with a box is an entry of its own, so its lines are left out.
     """
-    found = [lines[start][1]]
+    found = []
     blank = False
-    index = start + 1
-    while index < len(lines):
-        _, line, fenced = lines[index]
+    # The indent of the sub-item with a box whose lines are being left out.
+    skipped = None
+    for _, line, fenced in lines[start + 1 :]:
         if not line.strip():
             blank = True
-            index += 1
             continue
         item = None if fenced else ITEM.match(line)
-        if item and len(item[1]) <= indent:
+        depth = indent_of(line)
+        heading = not fenced and line.startswith("#")
+        if heading or ((item or blank) and depth <= indent):
             break
-        if not fenced and line.startswith("#"):
-            break
-        if blank and indent_of(line) <= indent:
-            break
+        if skipped is not None and (item or blank) and depth <= skipped:
+            skipped = None
         blank = False
-        if item and item[2] is not None:
-            index = item_lines(lines, index, len(item[1]))[1]
-            continue
-        found.append(line)
-        index += 1
-    return found, index
+        if skipped is None:
+            if item and item[2] is not None:
+                skipped = depth
+            else:
+                found.append(line)
+    return found
 
 
 def next_items(note, words):
@@ -818,7 +822,7 @@ def next_items(note, words):
             top = box is None and not indent and not first.startswith("~~")
             if box != " " and not top:
                 continue
-            rest = item_lines(lines, index, len(indent))[0][1:]
+            rest = item_text(lines, index, len(indent))
             part.body.append(f"{number}: {words(' '.join([first, *rest]))}")
     part.title = f": {len(part.body)} open"
     part.answered()

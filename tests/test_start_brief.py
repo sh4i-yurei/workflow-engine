@@ -1663,3 +1663,92 @@ def test_a_build_with_no_current_step_shows_a_dash(world):
     out = world.brief()
 
     assert body(out, "slices") == ["build failed F1 step - -/-"]
+
+
+def test_a_parent_ends_at_the_left_edge_after_a_sub_item_with_a_box(world):
+    lines = items(world, "- [ ] parent\n  - [ ] sub\n\nnot part of either")
+
+    assert [x.split(": ", 1)[1] for x in lines] == ["parent", "sub"]
+
+
+@pytest.mark.parametrize("length", [200, 201])
+def test_a_clause_of_200_characters_is_whole(world, length):
+    clause = "superseded " + "x" * (length - 11)
+    note_with(world, Decisions=f"1. **T.** `[{clause}]`")
+
+    out = world.brief()
+
+    shown = clause if length == 200 else clause[:199] + "…"
+    assert body(out, "decisions") == [f"1 (lines 11-11) [{shown}]: T."]
+
+
+@pytest.mark.parametrize(
+    "before, after, start, end",
+    [(300, 300, 201, 399), (400, 0, 211, None), (0, 400, 0, 199), (150, 300, 51, 249)],
+)
+def test_where_a_long_clause_is_shortened(world, before, after, start, end):
+    # "replaced" starts at ``before``; half the limit of 200 stands in front of it.
+    clause = "a" * before + " replaced " + "b" * after
+    clause = clause.strip()
+    note_with(world, Decisions=f"1. **T.** `[{clause}]`")
+
+    line = body(world.brief(), "decisions")[0]
+
+    mark = line.split(" [")[1].split("]: ")[0]
+    at = clause.index("replaced")
+    first = max(0, min(at - 100, len(clause) - 200))
+    expected = clause[first : first + 200]
+    if first:
+        expected = "…" + expected[1:]
+    if first + 200 < len(clause):
+        expected = expected[:-1] + "…"
+    assert mark == expected
+
+
+def test_a_bold_title_ends_at_its_first_close(world):
+    assert titles(world, "1. **A.** and **more**") == ["1 (lines 11-11): A."]
+
+
+def test_an_unnamed_wide_range(world):
+    world.rows(row("q1", summary="decisions 1 to 400", tags=[]))
+
+    out = world.brief()
+
+    assert body(out, "cited")[0] == "Decisions 1 to 400: only its two ends are shown"
+
+
+def test_a_tag_value_may_hold_a_colon(world):
+    world.rows(row("q1", tags=["item:a:b"]))
+
+    out = world.brief()
+
+    assert body(out, "rows") == ["q1 pending [a:b]: Do the thing"]
+
+
+def test_an_empty_section_gives_its_heading_line_twice(world):
+    note_with(world, What_it_is="")
+
+    out = world.brief()
+
+    assert part(out, "project") == "## project: What it is (lines 5-5)\nNone."
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("- [ ] a\nlazy at once", ["a lazy at once"]),
+        ("- [ ] a\n  - [ ] b\n  still b\n  - c", ["a - c", "b still b"]),
+        ("- [ ] a\n  - [x] b\n\n  back in a", ["a back in a"]),
+        ("- [ ] a\n  - [x] b\n    - [ ] c\n  - d", ["a - d", "c"]),
+    ],
+)
+def test_where_a_sub_item_with_a_box_ends(world, text, expected):
+    lines = items(world, text)
+
+    assert [x.split(": ", 1)[1] for x in lines] == expected
+
+
+def test_an_opening_inside_a_tag_is_not_a_second_tag(world):
+    lines = titles(world, "1. **T.** `[a `[b; superseded by 3]`")
+
+    assert lines == ["1 (lines 11-11) [superseded by 3]: T."]
