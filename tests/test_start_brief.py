@@ -1752,3 +1752,163 @@ def test_an_opening_inside_a_tag_is_not_a_second_tag(world):
     lines = titles(world, "1. **T.** `[a `[b; superseded by 3]`")
 
     assert lines == ["1 (lines 11-11) [superseded by 3]: T."]
+
+
+def rows_of(*lengths, name="rows"):
+    made = start_brief.Part(name)
+    made.body = [chr(ord("a") + n) * length for n, length in enumerate(lengths)]
+    return made
+
+
+def cut_text(shown, left, total, note=""):
+    line = f"[CUT: {left} of {total} lines left out{note}. All of it: CMD]"
+    return "\n".join(["## rows", *shown, line])
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_as_many_lines_are_shown_as_fit(count):
+    made = rows_of(60, 60, 60, 60)
+    expected = cut_text(made.body[:count], 4 - count, 4)
+
+    # The blank line after a part and its newline are two characters.
+    assert start_brief.cut(made, len(expected) + 2, "CMD") == (expected, True)
+    fewer = start_brief.cut(made, len(expected) + 1, "CMD")[0]
+    assert len(fewer) + 2 <= len(expected) + 1
+    assert made.body[count - 1] not in fewer
+
+
+@pytest.mark.parametrize("kept", [0, 1, 10])
+def test_a_first_line_is_shortened_to_the_room(kept):
+    made = rows_of(300)
+    note = ", 1 line shortened"
+    expected = cut_text(["a" * kept + "…"], 0, 1, note)
+
+    assert start_brief.cut(made, len(expected) + 2, "CMD") == (expected, True)
+
+
+def test_no_room_at_all_still_leaves_a_mark_of_the_first_line():
+    expected = cut_text(["…"], 0, 1, ", 1 line shortened")
+
+    assert start_brief.cut(rows_of(300), 0, "CMD") == (expected, True)
+
+
+def test_the_header_keeps_a_path_that_just_fits(world):
+    short = start_brief.header("s", "p", [], [])
+    fits = 900 - len(short) - 2 + 1
+
+    whole = start_brief.header("s", "p" * fits, [], [])
+    over = start_brief.header("s", "p" * (fits + 1), [], [])
+
+    assert len(whole) + 2 == 900
+    assert "…" not in whole.split("\n")[1]
+    assert len(over) + 2 == 900
+    assert over.split("\n")[1].endswith("p…")
+
+
+def test_a_long_seat_name_is_shortened(world):
+    head = start_brief.header("s" * 200, "p", [], [])
+
+    assert head.startswith("Start brief for " + "s" * 139 + "…, ")
+
+
+@pytest.mark.parametrize("whole_part", [False, True])
+def test_the_brief_uses_all_the_room_and_no_more(world, whole_part):
+    def parts():
+        made = [rows_of(*[1] * 4000), rows_of(*[1] * 4000, name="decisions")]
+        for one in made:
+            one.body = ["x"] * len(one.body)
+        if whole_part:
+            exact = start_brief.Part("project")
+            exact.body = ["p" * (500 - len("## project") - 3)]
+            made.append(exact)
+        return made
+
+    slack = []
+    for total in range(5000, 5060):
+        world.monkeypatch.setattr(start_brief, "TOTAL", total)
+        out = start_brief.assemble("s", "note", parts(), lambda name: "CMD")
+        slack.append(total - len(out) - 1)
+
+    # One character is the blank line that the last part doesn't print, and one is
+    # what the second part can't fill with lines of two characters.
+    assert min(slack) == 2
+
+
+def test_a_tag_that_opens_a_decision_is_read(world):
+    (line,) = titles(world, "1. `[superseded by 2]` T")
+
+    assert line.startswith("1 (lines 11-11) [superseded by 2]: ")
+
+
+def test_a_later_tag_is_read_after_an_opening_inside_one(world):
+    (line,) = titles(world, "1. **T.** `[a `[b]` c `[amended by 4]`")
+
+    assert line == "1 (lines 11-11) [amended by 4]: T."
+
+
+def test_a_tag_that_never_closes_keeps_its_last_character(world):
+    world.write(world.note, "## Decisions\n\n1. **T.** `[superseded by 5")
+
+    out = world.brief()
+
+    assert body(out, "decisions") == ["1 (lines 3-3) [superseded by 5]: T."]
+
+
+def test_a_list_line_in_a_fence_does_not_end_an_item(world):
+    lines = items(world, "- [ ] a\n```\n- in code\n```")
+
+    assert [x.split(": ", 1)[1] for x in lines] == ["a ``` - in code ```"]
+
+
+def test_two_folders_printed_for_one_setting_are_not_a_folder(world):
+    world.answers[CONFIGS[0]] = {"out": f"{world.topology}\n{world.topology}\n"}
+
+    out = world.brief()
+
+    assert body(out, "next-step") == [
+        "[COULD NOT READ: rig config get topology.root gave no JSON]"
+    ]
+
+
+@pytest.mark.parametrize(
+    "front",
+    [
+        # Spaces after a fence line don't stop it being one.
+        '---  \nprogram: "[[Workflow engine]]"\n---  \n',
+        # The line before the closing fence is still frontmatter.
+        '---\nprogram: "[[Workflow engine]]"\n## What it is\n---\n',
+    ],
+)
+def test_frontmatter_is_read_and_is_not_the_note(world, front):
+    world.write(world.note, front + "## What it is\n\nreal\n")
+
+    out = world.brief()
+
+    assert body(out, "project") == ["real"]
+    assert part(out, "charter").startswith(f"## charter: {world.charter}\n")
+
+
+def test_empty_frontmatter_ends_at_its_second_line(world):
+    world.write(world.note, "---\n---\n## What it is\n\nx\n\n---\n")
+
+    out = world.brief()
+
+    assert body(out, "project") == ["x", "---"]
+
+
+def test_a_program_that_is_not_a_link_is_no_charter(world):
+    world.write(world.note, "---\nprogram: later\n---\n## What it is\n\nx\n")
+
+    out = world.brief()
+
+    assert part(out, "charter") == "## charter\nThis note has no charter."
+
+
+def test_punctuation_around_a_notes_name_does_not_count(world):
+    path = world.vault / "10_Projects/11_Infrastructure/(Side work).md"
+    world.write(path, "## What it is\n\nfound\n")
+    world.answers[WHOAMI] = whoami(SEAT, "side-work")
+
+    out = world.brief()
+
+    assert body(out, "project") == ["found"]

@@ -69,7 +69,8 @@ FENCE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})")
 ITEM = re.compile(r"(\s*)(?:\d+[.)]|[-*+])\s+(?:\[(.)\](?:\s+|$))?(.*)")
 DECISION = re.compile(r"(\d+)\. (.*)")
 TAG_OPEN = re.compile(r"`\[(?!\[)")
-TAG_CLOSE = "]`"
+# A tag that never closes runs to the end of its decision.
+TAG = re.compile(r"`\[(?!\[)(.*?)(?:\]`|\Z)", re.DOTALL)
 BOLD = re.compile(r"\*\*(.*?)\*\*")
 MARK = re.compile(r"\b(?:superseded|withdrawn|replaced|amended)\b", re.IGNORECASE)
 LINK = re.compile(r"\[\[([^\]|#]+)")
@@ -193,7 +194,7 @@ def ask_rig(seat):
             ["workflow", "list", "--status", status, *limit, "--json"],
             f"rig workflow list --status {status}",
         )
-    with ThreadPoolExecutor(len(calls)) as pool:
+    with ThreadPoolExecutor() as pool:
         running = {key: pool.submit(attempt, *call) for key, call in calls.items()}
         return {key: future.result() for key, future in running.items()}
 
@@ -234,8 +235,8 @@ def is_folder(path):
         os.stat(os.path.join(path, "."))
     except (FileNotFoundError, NotADirectoryError):
         return False
-    except OSError as error:
-        raise failure(path, error) from None
+    except OSError:
+        raise Unreadable(f"{path} can't be read") from None
     return True
 
 
@@ -281,14 +282,15 @@ class Note:
     def sections(self):
         """Every ``## `` section as its title, its heading's line and its lines."""
         found = []
-        inside = False
+        # Lines before the first section, or under a ``# `` heading, go nowhere.
+        body = []
         for number, line, fenced in self.lines:
-            if not fenced and line.startswith(("# ", "## ")):
-                inside = line.startswith("## ")
-                if inside:
-                    found.append((line[3:].strip(), number, []))
-            elif inside:
-                found[-1][2].append((number, line, fenced))
+            if fenced or not line.startswith(("# ", "## ")):
+                body.append((number, line, fenced))
+                continue
+            body = []
+            if line.startswith("## "):
+                found.append((line[3:].strip(), number, body))
         return found
 
     def section(self, *titles):
@@ -322,7 +324,7 @@ class Words:
     def around_mark(self, clause):
         """A clause, shortened so that the word that marks it stays in it."""
         clause = collapsed(clause)
-        if self.whole or len(clause) <= CLAUSE:
+        if self.whole:
             return clause
         found = MARK.search(clause)
         start = max(0, min(found.start() - CLAUSE // 2, len(clause) - CLAUSE))
@@ -334,15 +336,21 @@ class Words:
         return piece
 
 
+# Shortens as the brief does, whatever was asked for.
+IN_BRIEF = Words(False)
+
+
 class Part:
+    # Set when a source couldn't be read, or gave a list that was full.
+    unreadable = False
+    full = False
+
     def __init__(self, name, title=""):
         self.name = name
         self.title = title
         # Lines under the heading that are never cut.
         self.top = []
         self.body = []
-        self.unreadable = False
-        self.full = False
 
     def heading(self):
         return f"## {self.name}{self.title}"
@@ -382,8 +390,8 @@ def cut(part, limit, command):
         line = f"[CUT: {left} of {total} lines left out{note}. All of it: {command}]"
         return "\n".join([part.heading(), *part.top, *shown, line])
 
-    for count in range(total - 1, 0, -1):
-        candidate = text(part.body[:count])
+    for left in range(1, total):
+        candidate = text(part.body[: total - left])
         if len(candidate) + 2 <= limit:
             return candidate, True
     first = part.body[0]
@@ -465,15 +473,16 @@ def decisions(note):
     if section is None:
         return None
     found = {}
-    current = None
+    # Lines before the first decision are gathered here and never read.
+    current = [0, 0, []]
     for number, line, fenced in section[2]:
         match = None if fenced else DECISION.match(line)
         if match:
             current = found[int(match[1])] = [number, number, [(match[2], fenced)]]
-        elif current:
-            current[2].append((line, fenced))
-            if line.strip():
-                current[1] = number
+            continue
+        current[2].append((line, fenced))
+        if line.strip():
+            current[1] = number
     return found
 
 
@@ -496,18 +505,8 @@ def title(lines):
 def marks(lines):
     """Each clause of a decision's tags that says it no longer stands as written."""
     text = "\n".join(line for line, fenced in lines if not fenced)
-    found = []
-    end = 0
-    # One pass over the openings, so that the walk ends whatever the text holds.
-    for opened in TAG_OPEN.finditer(text):
-        if opened.start() < end:
-            continue
-        end = text.find(TAG_CLOSE, opened.end())
-        if end == -1:
-            end = len(text)
-        clauses = text[opened.end() : end].split(";")
-        found.extend(clause for clause in clauses if MARK.search(clause))
-    return found
+    clauses = [clause for tag in TAG.findall(text) for clause in tag.split(";")]
+    return [clause for clause in clauses if MARK.search(clause)]
 
 
 def entry(number, decision, words):
@@ -547,8 +546,8 @@ def recap_of(root, seat, rig_name):
         written = os.stat(path).st_mtime
     except FileNotFoundError:
         return None
-    except OSError as error:
-        raise failure(path, error) from None
+    except OSError:
+        raise Unreadable(f"{path} can't be read") from None
     return Note(path), written
 
 
@@ -908,7 +907,8 @@ def note_parts(vault, note, problem, pod, whole_charter, command, words):
 def log_line(vault, folder, file, wanted, words):
     """The line for a log of the project ``wanted``, or None for another's."""
     log = Note(os.path.join(vault.root, "20_Buildlogs", folder, file))
-    if slug(log.link("project") or "") != wanted:
+    project = log.link("project")
+    if project is None or slug(project) != wanted:
         return None
     where = f"20_Buildlogs/{folder}/{file}"
     sections = log.sections()
@@ -1047,7 +1047,7 @@ def slices_part(answers, pod, rig_name, words):
 
 def header(seat, note_line, cut_parts, unread):
     stamp = time.strftime("%Y-%m-%d %H:%M", time.gmtime(now()))
-    lines = [f"Start brief for {Words(False)(seat)}, {stamp} UTC"]
+    lines = [f"Start brief for {IN_BRIEF(seat)}, {stamp} UTC"]
     after = [INDEX_LINE, SHORTENED_LINE]
     if cut_parts:
         after.append(f"CUT: {', '.join(cut_parts)}")
@@ -1071,7 +1071,7 @@ def assemble(seat, note_line, parts, command):
     by_name = {part.name: part for part in parts}
     for name in ROOM_ORDER:
         if name in by_name:
-            more = max(0, min(room, size(by_name[name]) - give[name]))
+            more = min(room, size(by_name[name]) - give[name])
             give[name] += more
             room -= more
     texts, cut_parts = [], []
