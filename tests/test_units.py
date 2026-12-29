@@ -112,6 +112,7 @@ def test_idle_stop_timer_runs_every_minute_and_catches_up():
 
 def test_seat_handover_unit_runs_one_pass_in_the_dev_container():
     config = unit("seat-handover.service")
+    assert "600K" in config["Unit"]["Description"]
     assert config["Unit"]["Requires"] == "dev-container.service"
     assert config["Unit"]["After"] == "dev-container.service"
     assert dict(config["Service"]) == {

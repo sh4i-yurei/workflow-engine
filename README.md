@@ -239,10 +239,10 @@ Seats it stopped stay stopped after the undo. Start one with
 
 ## Handing full seats over
 
-A Claude seat that fills its context window gets compacted, and what a compaction keeps is
-not chosen by anyone. `seat-handover` replaces the occupant before that happens: at 120,000
-tokens the seat is told to write a recap, and once it has ended its turn a pass starts a
-fresh session in the same seat, which reads the recap and carries on.
+Automatic compaction is off, so a Claude session that fills its context window would have
+nowhere to go. `seat-handover` ends it well before that: at 600,000 tokens the seat is told
+to write a recap, and once it has ended its turn a pass starts a fresh session in the same
+seat, which reads the recap and carries on.
 
 It has two halves. `seat-handover notice` is a Claude hook. After a tool call that takes the
 session over the limit it gives the notice once, and it holds a turn that tries to end
@@ -255,14 +255,16 @@ suggestion. Anything it can't read counts against the handover, and it prints
 carry on. A handover that fails is recovered, up to four times. A seat that has waited 30
 minutes, or that the tool has given up on, is reported to Operator with one queue row.
 `seat-handover pass --dry-run` says what a pass would do and changes nothing.
+A running background task delays the replacement, so the notice asks the seat to stop one that
+only waits or can safely be started again, and to say in the recap how to start it.
 
 A seat is never replaced twice within 60 minutes, and is told to stop only when a replacement
 will follow. Before the notice, the hook asks two questions: is `seat-handover.timer` running,
 and was this seat replaced in the last 60 minutes? Only "running" and "no" give the notice. A
 seat told to stop is let go at the end of a turn if the timer has stopped since. A seat that
-fills again inside the 60 minutes carries on, with compaction as its backstop, and Operator
-gets one row about it. A notice more than 60 minutes old replaces nothing: the pass tells the
-seat to carry on and removes its marker.
+fills again inside the 60 minutes carries on, and nothing else stops it before its context is
+full. Operator gets one row about it. A notice more than 60 minutes old replaces nothing: the
+pass tells the seat to carry on and removes its marker.
 
 Installing it waits for a yes after the merge. Then, from the merged checkout on the host:
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=Hand Claude seats over to a fresh session at 120K tokens
+Description=Hand Claude seats over to a fresh session at 600K tokens
 Requires=dev-container.service
 After=dev-container.service
 
