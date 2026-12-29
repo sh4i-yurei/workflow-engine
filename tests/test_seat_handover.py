@@ -26,8 +26,10 @@ OPERATOR = "main-lead@hq"
 OWNER = "openrig-team-owner@workflow-engine"
 
 NOTICE = (
-    "This session has reached 120K tokens, so OpenRig will hand the seat to a fresh "
-    "session when this turn ends. Finish only the step you are on. Then write a recap "
+    "This session has reached 600K tokens, so OpenRig will hand the seat to a fresh "
+    "session when this turn ends. Finish only the step you are on. OpenRig waits for a "
+    "background task that is still running, so stop one that only waits or that can "
+    "safely be started again, and say in the recap how to start it. Then write a recap "
     "for your successor: what is done, what is in progress, the exact next step, the "
     "decisions and why, open rows and limits still in force, every question still "
     "waiting for a person's answer, word for word, the files to read, and any monitor, "
@@ -37,11 +39,11 @@ NOTICE = (
     "recap-write --file <path>`. Then end your turn. Do not start another step."
 )
 HOLD = (
-    "The seat is over 120K tokens and has no recap written since the notice, or an old "
+    "The seat is over 600K tokens and has no recap written since the notice, or an old "
     "one. Write it with `rig context recap-write --file <path>`, then end your turn."
 )
 FOLLOW_UP = (
-    "You took over this seat because its session reached 120K tokens. The rows your "
+    "You took over this seat because its session reached 600K tokens. The rows your "
     "predecessor had claimed went back to pending, so claim them again. Then carry on "
     "with the next step in your recap now, without waiting to be asked."
 )
@@ -55,7 +57,7 @@ CUT_SENTENCE = (
 )
 
 CARRY_ON = (
-    "OpenRig isn't replacing this session after all, so the notice to stop at 120K "
+    "OpenRig isn't replacing this session after all, so the notice to stop at 600K "
     "tokens no longer applies. If you stopped only because of that notice, carry on "
     "with your next step now. Otherwise end your turn."
 )
@@ -315,7 +317,7 @@ class World:
             "seat": seat,
             "session_id": sid,
             "transcript_path": str(self.transcript),
-            "size": 121_000,
+            "size": 601_000,
             "noticed_at": NOW - 300,
             "phase": "noticed",
             "held": False,
@@ -370,7 +372,7 @@ class World:
 
     def good(self, seat=SEAT, sid=SID, after=None, **marker):
         """A marked seat that meets every condition for a handover."""
-        self.write_transcript(user(when=NOW - 500), assistant(121_000, when=NOW - 60.1))
+        self.write_transcript(user(when=NOW - 500), assistant(601_000, when=NOW - 60.1))
         self.put_marker(
             seat,
             sid,
@@ -442,13 +444,13 @@ def held(out, reason=HOLD):
 
 
 def test_notice_is_given_at_the_limit_with_the_marker(world):
-    assert world.hook(size=119_999) == ""
+    assert world.hook(size=599_999) == ""
     assert not world.markers.exists()
 
-    assert noticed(world.hook(size=120_000))
+    assert noticed(world.hook(size=600_000))
     marker = world.marker()
     assert (marker["seat"], marker["session_id"]) == (SEAT, SID)
-    assert (marker["size"], marker["noticed_at"]) == (120_000, NOW)
+    assert (marker["size"], marker["noticed_at"]) == (600_000, NOW)
     assert marker["phase"] == "noticed"
     assert marker["transcript_path"] == str(world.transcript)
     assert world.markers.stat().st_mode & 0o777 == 0o700
@@ -458,17 +460,43 @@ def test_a_second_tool_call_is_silent_and_drops_the_recorded_turn_end(world):
     world.put_marker(turn_ended_at=NOW - 10, session_crons=[], held=True)
     before = world.marker()
 
-    assert world.hook(size=125_000) == ""
+    assert world.hook(size=605_000) == ""
 
     del before["turn_ended_at"]
     assert world.marker() == before
 
 
 def test_a_smaller_context_removes_the_marker_for_a_later_notice(world):
-    assert noticed(world.hook(size=120_000))
+    assert noticed(world.hook(size=600_000))
     assert world.hook(size=40_000) == ""
     assert not world.marker_path().exists()
-    assert noticed(world.hook(size=120_000))
+    assert noticed(world.hook(size=600_000))
+
+
+def test_a_busy_seat_crosses_600k_and_is_handed_over_once(world):
+    world.good(turn_ended_at=None)
+    world.marker_path().unlink()
+    assert world.hook(size=599_999) == ""
+    assert noticed(world.hook(size=601_000))
+    world.recap(NOW + 10)
+    at(world, NOW + 20)
+    assert world.stop(size=602_000) == ""
+    world.write_transcript(user(when=NOW - 500), assistant(602_000, when=NOW - 60))
+    at(world, NOW + 30)
+
+    world.passes()
+    world.passes()
+
+    (handover,) = world.handovers()
+    assert handover[handover.index("--reason") + 1] == "context-600k"
+    assert world.sends() == [["send", "--verify", SEAT, FOLLOW_UP]]
+
+
+def test_a_130k_marker_left_by_the_old_copy_is_removed(world):
+    world.put_marker(size=121_000)
+
+    assert world.hook(size=130_000) == ""
+    assert not world.marker_path().exists()
 
 
 @pytest.mark.parametrize(
@@ -488,17 +516,17 @@ def test_sessions_and_events_that_get_no_notice(world, environment, extra, event
         else:
             world.monkeypatch.setenv(name, value)
 
-    assert world.hook(event, size=130_000, **extra) == ""
+    assert world.hook(event, size=610_000, **extra) == ""
     assert not world.markers.exists()
 
     world.monkeypatch.setenv("OPENRIG_SESSION_NAME", SEAT)
     world.monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
-    assert noticed(world.hook(size=130_000))
+    assert noticed(world.hook(size=610_000))
 
 
 def test_the_terminal_entrypoint_gets_the_notice(world):
     world.monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
-    assert noticed(world.hook(size=130_000))
+    assert noticed(world.hook(size=610_000))
 
 
 @pytest.mark.parametrize("event", ["PostToolUse", "Stop"])
@@ -507,7 +535,7 @@ def test_the_terminal_entrypoint_gets_the_notice(world):
     ["not json", "not an object", "no transcript", "empty", "folder", "no markers"],
 )
 def test_the_hook_says_nothing_when_something_is_wrong(world, event, fault):
-    world.write_transcript(assistant(130_000))
+    world.write_transcript(assistant(610_000))
     good = world.transcript.read_bytes()
     payload = {
         "session_id": SID,
@@ -537,11 +565,11 @@ def test_the_hook_says_nothing_when_something_is_wrong(world, event, fault):
     assert world.hook(event) != ""
 
 
-@pytest.mark.parametrize("size, expected", [(121_000, True), (90_000, False)])
+@pytest.mark.parametrize("size, expected", [(601_000, True), (90_000, False)])
 def test_the_size_is_the_last_main_answer(world, size, expected):
     world.write_transcript(
         assistant(size),
-        assistant(150_000, side=True),
+        assistant(630_000, side=True),
         assistant(0, model="<synthetic>"),
         user("tool result"),
     )
@@ -550,12 +578,12 @@ def test_the_size_is_the_last_main_answer(world, size, expected):
 
 
 def test_the_last_answer_is_found_behind_a_large_tool_result(world):
-    world.write_transcript(assistant(121_000), user("x" * 1_000_000))
+    world.write_transcript(assistant(601_000), user("x" * 1_000_000))
     assert noticed(world.hook())
 
 
 def test_an_answer_too_far_back_is_not_looked_for(world):
-    world.write_transcript(assistant(121_000), user("x" * 9_000_000))
+    world.write_transcript(assistant(601_000), user("x" * 9_000_000))
     assert world.hook() == ""
 
 
@@ -579,7 +607,7 @@ def test_a_large_transcript_is_never_read_whole(world):
 
 
 def test_a_cut_off_last_line_is_skipped(world):
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     with world.transcript.open("ab") as stream:
         stream.write(encode(assistant(30_000))[:80])
     assert noticed(world.hook())
@@ -588,12 +616,12 @@ def test_a_cut_off_last_line_is_skipped(world):
 @pytest.mark.parametrize("offset", [0, 1, 2, 3, 4])
 def test_a_piece_may_begin_inside_a_line_or_a_character(world, offset):
     world.monkeypatch.setattr(seat_handover, "FIRST_PIECE", 1000 + offset)
-    world.write_transcript(assistant(121_000), user("€" * 900))
+    world.write_transcript(assistant(601_000), user("€" * 900))
     assert noticed(world.hook())
 
 
 def test_a_turn_that_ends_over_the_limit_is_held_with_the_notice(world):
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
 
     assert held(world.stop(), NOTICE)
 
@@ -602,7 +630,7 @@ def test_a_turn_that_ends_over_the_limit_is_held_with_the_notice(world):
 
 @pytest.mark.parametrize("age", [None, 301, 16 * 60])
 def test_a_turn_without_a_fresh_recap_is_held(world, age):
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     world.put_marker(
         noticed_at=NOW - (300 if age != 16 * 60 else 3600), turn_ended_at=NOW - 30
     )
@@ -614,7 +642,7 @@ def test_a_turn_without_a_fresh_recap_is_held(world, age):
 
 
 def test_a_turn_with_a_fresh_recap_ends(world):
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     world.put_marker(noticed_at=NOW - 3600)
     world.recap(NOW - 14 * 60)
     crons = [{"id": "c1", "schedule": "* * * * *", "prompt": "check"}]
@@ -632,7 +660,7 @@ def test_a_turn_with_a_fresh_recap_ends(world):
 )
 def test_the_hook_takes_a_recap_up_to_its_limits(world, noticed_at, recap, ends):
     """Written after the notice, and 15 minutes old at most."""
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     world.put_marker(noticed_at=noticed_at)
     world.recap(recap)
 
@@ -642,14 +670,14 @@ def test_the_hook_takes_a_recap_up_to_its_limits(world, noticed_at, recap, ends)
 
 
 def test_a_notice_given_after_a_tool_call_still_holds_a_continued_turn(world):
-    assert noticed(world.hook(size=121_000))
+    assert noticed(world.hook(size=601_000))
 
     assert held(world.stop(stop_hook_active=True))
     assert world.stop(stop_hook_active=True) == ""
 
 
 def test_a_turn_is_held_once_per_stop_and_again_later(world):
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     world.put_marker()
 
     assert held(world.stop(stop_hook_active=True))
@@ -659,7 +687,7 @@ def test_a_turn_is_held_once_per_stop_and_again_later(world):
 
 
 def test_a_turn_is_not_held_when_the_hold_cannot_be_recorded(world):
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     world.put_marker()
     world.markers.chmod(0o500)
     try:
@@ -675,14 +703,14 @@ def test_another_sessions_marker_is_left_alone(world, phase):
     other = world.marker_path(sid="someone-else")
     before = other.read_bytes()
 
-    assert noticed(world.hook(size=121_000))
+    assert noticed(world.hook(size=601_000))
     world.stop()
 
     assert world.marker()["session_id"] == SID
     assert other.read_bytes() == before
 
 
-@pytest.mark.parametrize("size", [121_000, 40_000])
+@pytest.mark.parametrize("size", [601_000, 40_000])
 def test_a_started_handover_keeps_its_marker(world, size):
     world.put_marker(phase="started")
     before = world.marker_path().read_bytes()
@@ -696,7 +724,7 @@ def test_a_started_handover_keeps_its_marker(world, size):
 
 def test_a_given_up_marker_is_silent_until_the_context_shrinks(world):
     world.put_marker(phase="given_up")
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     assert world.hook() == ""
     assert world.stop() == ""
     assert world.marker()["phase"] == "given_up"
@@ -714,7 +742,7 @@ def test_the_recap_is_looked_for_under_openrigs_home(world, openrig_home):
         world.monkeypatch.setenv("OPENRIG_HOME", str(home))
     elif openrig_home == "":
         world.monkeypatch.setenv("OPENRIG_HOME", "")
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     world.put_marker()
     world.recap(NOW - 60, home=home)
 
@@ -723,7 +751,7 @@ def test_the_recap_is_looked_for_under_openrigs_home(world, openrig_home):
 
 def test_a_seat_name_cannot_leave_the_marker_folder(world):
     world.monkeypatch.setenv("OPENRIG_SESSION_NAME", "../x@y")
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     before = set(world.root.rglob("*"))
 
     assert noticed(world.hook())
@@ -776,7 +804,7 @@ def test_a_ready_seat_is_handed_over_and_told_to_carry_on(world):
             "--source",
             "rebuild",
             "--reason",
-            "context-120k",
+            "context-600k",
             "--operator",
             "seat-handover",
             "--expect-occupant",
@@ -1104,7 +1132,7 @@ def later(entry_type, side=False):
     "entry, runs",
     [
         (user(when=NOW - 30), False),
-        (assistant(121_000, when=NOW - 30), False),
+        (assistant(601_000, when=NOW - 30), False),
         (user(when=NOW - 60), True),
         (later("system"), True),
         (later("queue-operation"), True),
@@ -1273,7 +1301,7 @@ def test_a_failed_handover_is_recovered(world, code):
 
     world.passes()
     assert world.recoveries() == [
-        ["seat", "handover", SEAT, "--recover", "--reason", "context-120k", "--json"]
+        ["seat", "handover", SEAT, "--recover", "--reason", "context-600k", "--json"]
     ]
     assert len(world.sends()) == 1
     assert not world.marker_path().exists()
@@ -1436,9 +1464,21 @@ def test_one_row_goes_to_operator_after_thirty_minutes(world):
     assert args[args.index("--destination") + 1] == OPERATOR
     assert args[args.index("--source") + 1] == "seat-handover"
     assert SEAT in row["body"]
-    assert "121000" in row["body"]
+    assert "601000" in row["body"]
     assert "30 minutes" in row["body"]
     assert "idle" in row["body"]
+
+
+def test_a_running_background_task_keeps_the_seat_and_gives_one_row(world):
+    world.good(noticed_at=NOW - 31 * 60)
+    world.session_file(status="busy")
+
+    world.passes()
+    world.passes()
+
+    assert world.handovers() == []
+    (row,) = world.rows()
+    assert "its session file says busy, not idle" in row["body"]
 
 
 @pytest.mark.parametrize(
@@ -1626,7 +1666,7 @@ def test_outside_dev_the_pass_runs_itself_inside(world):
     world.monkeypatch.setattr(subprocess, "run", run)
 
     assert seat_handover.main(["pass", "--dry-run"]) == 7
-    assert noticed(world.hook(size=121_000))
+    assert noticed(world.hook(size=601_000))
 
     assert calls == [
         [
@@ -1645,7 +1685,7 @@ def test_outside_dev_the_pass_runs_itself_inside(world):
 
 def test_the_operator_seat_keeps_its_questions_and_typed_text(world):
     world.monkeypatch.setenv("OPENRIG_SESSION_NAME", OPERATOR)
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     assert "every question still waiting for a person's answer" in world.hook()
 
     world.good(seat=OPERATOR)
@@ -1764,7 +1804,7 @@ def test_a_replaced_marker_folder_is_used(world, monkeypatch):
     folder = world.root / "elsewhere"
     monkeypatch.setattr(seat_handover, "MARKER_DIR", str(folder))
 
-    out = world.hook(size=121_000)
+    out = world.hook(size=601_000)
 
     assert noticed(out)
     assert (folder / f"{SEAT}.{SID}.json").exists()
@@ -1878,7 +1918,7 @@ def test_dev_is_known_by_the_container_file(monkeypatch, content, expected):
 
 
 def test_a_line_that_is_json_but_not_an_entry_is_skipped(world):
-    world.write_transcript(user(), assistant(121_000))
+    world.write_transcript(user(), assistant(601_000))
     with world.transcript.open("ab") as stream:
         stream.write(b"[1, 2]\n")
 
@@ -1886,10 +1926,10 @@ def test_a_line_that_is_json_but_not_an_entry_is_skipped(world):
 
 
 def test_a_later_tool_call_with_nothing_to_drop_leaves_the_marker_alone(world):
-    world.hook(size=121_000)
+    world.hook(size=601_000)
     before = world.marker_path().stat().st_ino
 
-    assert world.hook(size=122_000) == ""
+    assert world.hook(size=602_000) == ""
     assert world.marker_path().stat().st_ino == before
 
 
@@ -1898,14 +1938,14 @@ def test_a_later_tool_call_with_nothing_to_drop_leaves_the_marker_alone(world):
 
 def test_a_last_line_without_its_newline_is_still_read(world):
     world.transcript.write_bytes(
-        encode(user()) + encode(assistant(121_000)).rstrip(b"\n")
+        encode(user()) + encode(assistant(601_000)).rstrip(b"\n")
     )
 
     assert noticed(world.hook())
 
 
 def test_a_line_that_starts_at_the_read_limit_is_found(world):
-    wanted, after = encode(assistant(121_000)), encode(user("x" * 500))
+    wanted, after = encode(assistant(601_000)), encode(user("x" * 500))
     world.transcript.write_bytes(encode(user()) + wanted + after)
     # The newline before the wanted line is the first byte inside the limit.
     world.monkeypatch.setattr(seat_handover, "MAX_READ", len(wanted + after) + 1)
@@ -1914,7 +1954,7 @@ def test_a_line_that_starts_at_the_read_limit_is_found(world):
 
 
 def test_an_answer_at_the_end_is_found_without_reading_the_whole_window(world):
-    world.write_transcript(*[user("x" * 100_000)] * 40, assistant(121_000))
+    world.write_transcript(*[user("x" * 100_000)] * 40, assistant(601_000))
     # What the fake programs read as they start would be counted with the tool's.
     world.monkeypatch.setattr(seat_handover, "timer_running", lambda: True)
     world.monkeypatch.setattr(seat_handover, "last_replaced", lambda seat: (True, None))
@@ -1931,7 +1971,7 @@ def test_an_answer_at_the_end_is_found_without_reading_the_whole_window(world):
 def test_a_recap_is_found_for_the_rig_after_the_last_at_sign(world):
     seat = "a@b@demo"
     world.monkeypatch.setenv("OPENRIG_SESSION_NAME", seat)
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     world.put_marker(seat)
     path = world.home / ".openrig/topology/rigs/demo/seats/a@b/RECAP.md"
     path.parent.mkdir(parents=True)
@@ -2227,7 +2267,7 @@ def test_rig_is_given_no_input(world):
 
 
 def test_the_command_line_is_read_from_the_process(world):
-    world.write_transcript(assistant(121_000))
+    world.write_transcript(assistant(601_000))
     event = {
         "session_id": SID,
         "transcript_path": str(world.transcript),
@@ -2279,7 +2319,7 @@ def test_a_command_is_required(world):
 
 def end_a_turn(world, prompt="new"):
     """A turn that writes its recap and ends, through the real Stop hook."""
-    world.write_transcript(user(when=NOW - 9), assistant(121_000, when=NOW - 5))
+    world.write_transcript(user(when=NOW - 9), assistant(601_000, when=NOW - 5))
     world.recap(NOW - 2)
     assert world.stop(session_crons=[{"schedule": "* * * * *", "prompt": prompt}]) == ""
 
@@ -2359,7 +2399,7 @@ def test_a_new_notice_given_while_the_row_is_created_has_no_row_yet(world):
 
     def compact_and_fill_again():
         world.hook(size=40_000)
-        assert noticed(world.hook(size=121_000))
+        assert noticed(world.hook(size=601_000))
 
     ran = world.during(("queue",), compact_and_fill_again)
 
@@ -2378,11 +2418,11 @@ def marker_lock(world):
 @pytest.mark.parametrize(
     "event, size, marked",
     [
-        ("PostToolUse", 121_000, False),
+        ("PostToolUse", 601_000, False),
         ("PostToolUse", 40_000, True),
-        ("PostToolUse", 121_000, True),
-        ("Stop", 121_000, False),
-        ("Stop", 121_000, True),
+        ("PostToolUse", 601_000, True),
+        ("Stop", 601_000, False),
+        ("Stop", 601_000, True),
     ],
 )
 def test_a_hook_that_cannot_lock_within_a_second_does_nothing(
@@ -2412,7 +2452,7 @@ def test_a_hook_waits_for_a_lock_that_is_soon_released(world):
     release.start()
 
     began = time.monotonic()
-    out = world.hook(size=121_000)
+    out = world.hook(size=601_000)
     took = time.monotonic() - began
 
     release.join()
@@ -2430,7 +2470,7 @@ def test_a_hook_marks_when_another_made_the_folder_first(world, monkeypatch):
 
     monkeypatch.setattr(seat_handover.os, "makedirs", beaten_to_it)
 
-    out = world.hook(size=121_000)
+    out = world.hook(size=601_000)
 
     assert noticed(out)
     assert world.marker_path().exists()
@@ -2460,7 +2500,7 @@ def test_a_pass_changes_no_marker_it_cannot_lock(world, marker, ps):
 
 
 def test_removing_a_marker_keeps_its_lock_file(world):
-    world.hook(size=121_000)
+    world.hook(size=601_000)
     lock = world.markers / f"{SEAT}.{SID}.json.lock"
     first = lock.stat().st_ino
 
@@ -2573,7 +2613,7 @@ def waiting(seat=SEAT, sid=SID, **fields):
     return {
         "seat": seat,
         "session_id": sid,
-        "size": 121_000,
+        "size": 601_000,
         "noticed_at": NOW,
         "phase": "waiting",
         "held": False,
@@ -2595,7 +2635,7 @@ def test_a_timer_that_is_not_running_means_no_notice(world, event, state):
         world.timer(*state)
 
     began = time.monotonic()
-    assert world.hook(event, size=121_000) == ""
+    assert world.hook(event, size=601_000) == ""
 
     assert time.monotonic() - began < 3
     assert not world.marker_path().exists()
@@ -2608,7 +2648,7 @@ def test_a_seat_not_replaced_in_the_last_hour_gets_the_notice(world, ago):
 
     assert world.hook(size=119_999) == ""
     assert asked_nothing(world)
-    assert noticed(world.hook(size=121_000))
+    assert noticed(world.hook(size=601_000))
 
     assert world.timer_calls() == [TIMER_ASKED]
     assert [c["args"] for c in world.calls()] == [["seat", "status", SEAT, "--json"]]
@@ -2618,7 +2658,7 @@ def test_a_seat_not_replaced_in_the_last_hour_gets_the_notice(world, ago):
 def test_the_timer_that_is_asked_about_can_be_named(world):
     world.monkeypatch.setattr(seat_handover, "TIMER_NAME", "other.timer")
 
-    world.hook(size=121_000)
+    world.hook(size=601_000)
 
     assert world.timer_calls() == [["--user", "is-active", "other.timer"]]
 
@@ -2630,7 +2670,7 @@ def test_a_seat_replaced_within_the_hour_is_not_told(world, seat, event, ago):
     world.monkeypatch.setenv("OPENRIG_SESSION_NAME", seat)
     replaced(world, NOW - ago, seat=seat)
 
-    assert world.hook(event, size=121_000) == ""
+    assert world.hook(event, size=601_000) == ""
 
     assert world.marker(seat) == waiting(
         seat,
@@ -2643,18 +2683,18 @@ def test_a_seat_replaced_within_the_hour_is_not_told(world, seat, event, ago):
 @pytest.mark.parametrize("event", EVENTS)
 def test_a_waiting_seat_is_left_alone_until_the_window_ends(world, event):
     replaced(world, NOW - 600)
-    world.hook(size=121_000)
+    world.hook(size=601_000)
     until = world.marker()["until"]
     before = world.marker_path().read_bytes()
     forget(world)
 
     at(world, until - 60)
-    assert world.hook(event, size=130_000) == ""
+    assert world.hook(event, size=610_000) == ""
     assert asked_nothing(world)
     assert world.marker_path().read_bytes() == before
 
     at(world, until)
-    out = world.hook(event, size=130_000)
+    out = world.hook(event, size=610_000)
 
     assert noticed(out) if event == "PostToolUse" else held(out, NOTICE)
     assert len(world.timer_calls()) == len(world.calls()) == 1
@@ -2688,7 +2728,7 @@ def test_no_usable_answer_means_waiting_five_minutes(world, answer):
         status_answers(world, answer)
 
     began = time.monotonic()
-    assert world.hook(size=121_000) == ""
+    assert world.hook(size=601_000) == ""
 
     assert time.monotonic() - began < 3
     assert world.marker() == waiting(
@@ -2699,15 +2739,15 @@ def test_no_usable_answer_means_waiting_five_minutes(world, answer):
     replaced(world, None)
     forget(world)
     at(world, NOW + 240)
-    assert world.hook(size=121_000) == ""
+    assert world.hook(size=601_000) == ""
     assert asked_nothing(world)
     at(world, NOW + 300)
-    assert noticed(world.hook(size=121_000))
+    assert noticed(world.hook(size=601_000))
 
 
 def test_a_compaction_inside_the_window_keeps_the_waiting_marker(world):
     replaced(world, NOW - 600)
-    world.hook(size=121_000)
+    world.hook(size=601_000)
     until = world.marker()["until"]
     before = world.marker_path().read_bytes()
     forget(world)
@@ -2724,9 +2764,9 @@ def test_a_compaction_inside_the_window_keeps_the_waiting_marker(world):
 @pytest.mark.parametrize(
     "recap, extra, size",
     [
-        (None, {}, 121_000),
-        (NOW - 120, {}, 121_000),
-        (None, {"stop_hook_active": True}, 121_000),
+        (None, {}, 601_000),
+        (NOW - 120, {}, 601_000),
+        (None, {"stop_hook_active": True}, 601_000),
         (None, {}, 40_000),
     ],
     ids=["no recap", "fresh recap", "after a hold", "under the limit"],
@@ -2753,7 +2793,7 @@ def test_a_told_seat_is_not_held_when_its_marker_cannot_be_removed(world):
     world.timer("inactive", 3)
     world.markers.chmod(0o500)
     try:
-        assert world.stop(size=121_000) == ""
+        assert world.stop(size=601_000) == ""
     finally:
         world.markers.chmod(0o700)
 
@@ -2764,7 +2804,7 @@ def test_a_turn_ends_as_before_while_the_timer_runs(world):
     world.put_marker()
     world.recap(NOW - 120)
 
-    assert world.stop(size=121_000) == ""
+    assert world.stop(size=601_000) == ""
 
     assert world.marker()["turn_ended_at"] == NOW
     assert world.timer_calls() == [TIMER_ASKED]
@@ -2784,7 +2824,7 @@ OLD_FIELDS = {
 def test_an_old_notice_is_given_again_in_a_new_marker(world, event):
     world.put_marker(**OLD_FIELDS)
 
-    out = world.hook(event, size=121_000)
+    out = world.hook(event, size=601_000)
 
     assert noticed(out) if event == "PostToolUse" else held(out, NOTICE)
     marker = world.marker()
@@ -2796,7 +2836,7 @@ def test_an_old_notice_is_given_again_in_a_new_marker(world, event):
 def test_a_notice_an_hour_old_exactly_is_not_old(world):
     world.put_marker(noticed_at=NOW - HOUR)
 
-    assert world.hook(size=121_000) == ""
+    assert world.hook(size=601_000) == ""
     assert asked_nothing(world)
 
 
@@ -2807,7 +2847,7 @@ def test_an_old_marker_stays_as_it_is_while_the_timer_is_off(world, event, phase
     before = world.marker_path().read_bytes()
     world.timer("inactive", 3)
 
-    assert world.hook(event, size=121_000) == ""
+    assert world.hook(event, size=601_000) == ""
 
     assert world.marker_path().read_bytes() == before
     assert world.calls() == []
@@ -2820,7 +2860,7 @@ def test_a_started_or_given_up_marker_is_never_asked_about(world, event, phase, 
     world.put_marker(phase=phase, noticed_at=NOW - age)
     world.timer("inactive", 3)
 
-    assert world.hook(event, size=121_000) == ""
+    assert world.hook(event, size=601_000) == ""
     assert asked_nothing(world)
 
 
@@ -2851,7 +2891,7 @@ def test_a_marker_written_while_the_hook_asks_is_left_alone(world, event, during
 
     around_programs(world, parallel_call)
 
-    assert world.hook(event, size=121_000) == ""
+    assert world.hook(event, size=601_000) == ""
 
     assert [world.marker_path().read_bytes()] == written
 
@@ -2863,7 +2903,7 @@ def test_what_the_pass_writes_while_a_turns_end_is_asked_about_stays(world):
         world, lambda program: world.put_marker(reason="busy", row_sent=True)
     )
 
-    assert world.stop(size=121_000) == ""
+    assert world.stop(size=601_000) == ""
 
     marker = world.marker()
     assert marker["turn_ended_at"] == NOW
@@ -2875,7 +2915,7 @@ def test_a_handover_that_starts_while_the_timer_is_asked_about_is_left(world):
     world.timer("inactive", 3)
     around_programs(world, lambda program: world.put_marker(phase="started"))
 
-    assert world.stop(size=121_000) == ""
+    assert world.stop(size=601_000) == ""
 
     assert world.marker()["phase"] == "started"
 
@@ -2887,8 +2927,8 @@ def test_neither_program_runs_under_the_markers_lock(world):
 
     ran = around_programs(world, free)
 
-    assert noticed(world.hook(size=121_000))
-    assert world.stop(size=121_000)
+    assert noticed(world.hook(size=601_000))
+    assert world.stop(size=601_000)
 
     assert ran == ["systemctl", "rig", "systemctl"]
 
@@ -2901,7 +2941,7 @@ def test_nothing_the_programs_print_comes_out(tmp_path, monkeypatch, capfd, code
         world, {"out": {"handover_at": None}, "err": "noise"}, {"out": "noise"}
     )
 
-    out = world.hook(size=121_000)
+    out = world.hook(size=601_000)
 
     assert noticed(out) if code == 0 else out == ""
 
@@ -2913,14 +2953,15 @@ def test_the_hooks_programs_are_given_no_input(world):
     ctl = world.root / "bin" / "systemctl"
     ctl.write_text(
         ctl.read_text().replace(
-            "answer = json", '(root / "typed-ctl").write_text(sys.stdin.read())\nanswer = json'
+            "answer = json",
+            '(root / "typed-ctl").write_text(sys.stdin.read())\nanswer = json',
         )
     )
     kept = os.dup(0)
     try:
         with typed.open() as stream:
             os.dup2(stream.fileno(), 0)
-            world.hook(size=121_000)
+            world.hook(size=601_000)
     finally:
         os.dup2(kept, 0)
         os.close(kept)
@@ -3167,9 +3208,9 @@ def test_a_seat_that_fills_again_gives_one_row(world, seat, to):
         "--body-file",
     ]
     assert row["body"] == (
-        f"The seat {seat} reached 121000 tokens again. It was replaced at "
+        f"The seat {seat} reached 601000 tokens again. It was replaced at "
         "2027-01-15 07:50 UTC and filled 10 minutes later.\n\n"
-        "It wasn't told to stop. It carries on, with compaction as its backstop.\n"
+        "It wasn't told to stop. It carries on, and nothing else stops it before its context is full.\n"
         "The window ends at 2027-01-15 08:50 UTC.\n"
     )
     assert world.handovers() == world.sends() == []
@@ -3298,14 +3339,14 @@ def test_a_dry_run_names_the_window_for_a_ready_seat(world):
     assert out == f"left {SEAT}: it was replaced within the last 60 minutes\n"
 
 
-def test_the_successor_of_a_replaced_seat_is_left_to_compaction_for_an_hour(world):
+def test_the_successor_of_a_replaced_seat_carries_on_for_an_hour(world):
     world.good(turn_ended_at=None)
     world.marker_path().unlink()
-    assert noticed(world.hook(size=121_000))
+    assert noticed(world.hook(size=601_000))
     world.recap(NOW + 10)
     at(world, NOW + 20)
-    assert world.stop(size=121_000) == ""
-    world.write_transcript(user(when=NOW - 500), assistant(121_000, when=NOW - 60))
+    assert world.stop(size=601_000) == ""
+    world.write_transcript(user(when=NOW - 500), assistant(601_000, when=NOW - 60))
     at(world, NOW + 30)
     world.passes()
     assert len(world.handovers()) == 1
@@ -3316,18 +3357,18 @@ def test_the_successor_of_a_replaced_seat_is_left_to_compaction_for_an_hour(worl
     replaced(world, lately)
     successor = world.node(resumeToken=NEW_SID, handoverAt=stamp(lately))
     world.ps([successor])
-    assert world.hook(size=121_000, sid=NEW_SID) == ""
+    assert world.hook(size=601_000, sid=NEW_SID) == ""
     world.passes()
     world.passes()
     assert len(world.handovers()) == 1
     assert len(world.rows()) == 1
 
     at(world, lately + HOUR)
-    assert noticed(world.hook(size=121_000, sid=NEW_SID))
+    assert noticed(world.hook(size=601_000, sid=NEW_SID))
     world.recap(lately + HOUR + 10)
     at(world, lately + HOUR + 20)
-    assert world.stop(size=121_000, sid=NEW_SID) == ""
-    world.write_transcript(user(when=NOW - 500), assistant(121_000, when=NOW - 60))
+    assert world.stop(size=601_000, sid=NEW_SID) == ""
+    world.write_transcript(user(when=NOW - 500), assistant(601_000, when=NOW - 60))
     world.session_file(sid=NEW_SID)
     world.passes()
     assert len(world.handovers()) == 2

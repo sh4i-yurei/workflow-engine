@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hand a Claude seat to a fresh session when its context reaches 120K tokens.
+"""Hand a Claude seat to a fresh session when its context reaches 600K tokens.
 
 ``seat-handover notice`` is the seat's PostToolUse and Stop hook. It tells the
 seat once that it has reached the limit, holds the end of the turn until a
@@ -10,7 +10,8 @@ box is clear, then tells the successor to carry on.
 
 A seat is never replaced twice within an hour, and is told to stop only when a
 replacement will follow: the timer is running and the seat wasn't replaced in the
-last hour. Otherwise it carries on, with compaction as its backstop.
+last hour. Otherwise it carries on, and nothing else stops it before its context
+is full.
 
 Both change a marker only under that marker's lock, after reading it again.
 
@@ -24,7 +25,7 @@ import sys
 import time
 
 
-TOKEN_LIMIT = 120_000
+TOKEN_LIMIT = 600_000
 FIRST_PIECE = 256 * 1024
 MAX_READ = 8 * 1024 * 1024
 RECAP_AGE_SECONDS = 15 * 60
@@ -43,7 +44,7 @@ PROMPT_CUT = 300
 OPERATOR_SEAT = "main-lead@hq"
 OWNER_SEAT = "openrig-team-owner@workflow-engine"
 MARKER_DIR = None
-REASON = "context-120k"
+REASON = "context-600k"
 SOURCE = "seat-handover"
 SIZE_FIELDS = (
     "input_tokens",
@@ -53,8 +54,10 @@ SIZE_FIELDS = (
 )
 
 NOTICE = (
-    "This session has reached 120K tokens, so OpenRig will hand the seat to a fresh "
-    "session when this turn ends. Finish only the step you are on. Then write a recap "
+    "This session has reached 600K tokens, so OpenRig will hand the seat to a fresh "
+    "session when this turn ends. Finish only the step you are on. OpenRig waits for a "
+    "background task that is still running, so stop one that only waits or that can "
+    "safely be started again, and say in the recap how to start it. Then write a recap "
     "for your successor: what is done, what is in progress, the exact next step, the "
     "decisions and why, open rows and limits still in force, every question still "
     "waiting for a person's answer, word for word, the files to read, and any monitor, "
@@ -64,11 +67,11 @@ NOTICE = (
     "recap-write --file <path>`. Then end your turn. Do not start another step."
 )
 HOLD = (
-    "The seat is over 120K tokens and has no recap written since the notice, or an old "
+    "The seat is over 600K tokens and has no recap written since the notice, or an old "
     "one. Write it with `rig context recap-write --file <path>`, then end your turn."
 )
 FOLLOW_UP = (
-    "You took over this seat because its session reached 120K tokens. The rows your "
+    "You took over this seat because its session reached 600K tokens. The rows your "
     "predecessor had claimed went back to pending, so claim them again. Then carry on "
     "with the next step in your recap now, without waiting to be asked."
 )
@@ -77,7 +80,7 @@ SCHEDULED = (
     "ones still needed: "
 )
 CARRY_ON = (
-    "OpenRig isn't replacing this session after all, so the notice to stop at 120K "
+    "OpenRig isn't replacing this session after all, so the notice to stop at 600K "
     "tokens no longer applies. If you stopped only because of that notice, carry on "
     "with your next step now. Otherwise end your turn."
 )
@@ -845,7 +848,8 @@ def filled_again(marker):
     body = (
         f"The seat {seat} reached {marker['size']} tokens again. It was replaced at "
         f"{clock(replaced_at)} and filled {minutes} minutes later.\n\n"
-        "It wasn't told to stop. It carries on, with compaction as its backstop.\n"
+        "It wasn't told to stop. It carries on, and nothing else stops it before its "
+        "context is full.\n"
         f"The window ends at {clock(marker['until'])}.\n"
     )
     return f"{seat} filled its context again within an hour of being replaced", body
