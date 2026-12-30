@@ -7,11 +7,13 @@
 
 import argparse
 import bisect
+import collections
 from dataclasses import dataclass
 import hashlib
 import http.client
 import itertools
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -58,6 +60,115 @@ COLOUR = r"(?:(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]|\x1b[ -/]+[0-~])"
 HIDDEN = ("Cc", "Cf", "Zl", "Zp", "Zs")
 # What a rule may match after a value although it isn't part of it.
 AFTER_VALUE = b" \t\r\n\x0b\x0c\"'`;)&"
+
+
+# Typed passwords. A typed password has no shape of its own, so it is known by what stands before
+# it. The value is read first, to the end of what was typed, and judged second.
+
+# A value is read for as far as anything else is (OVERLAP). Its variety and its mix of
+# characters are judged on so much of its start, or of its longest word.
+SHAPE_BYTES = 200
+
+# Between a name and its value: the quote that closes the name, then = : := or =>, and at most one
+# line break. Two equals signs and a blank compare something, and a next line that is a setting of
+# its own is no value.
+NAME_END = rb"\\*[\"'`]?[ \t]*"
+ASSIGNS = rb"(?::=|=>|[=:](?!=[=\s]))[ \t]*"
+ANOTHER_SETTING = rb"(?-i:[A-Z][A-Z0-9_]*|[a-z][a-z_]*)(?:=(?![=\s]|\Z)|:[ \t])"
+NEXT_LINE = rb"(?:\r?\n(?=\S)(?!%b))?" % ANOTHER_SETTING
+SETTING = NAME_END + ASSIGNS + NEXT_LINE
+
+# What stands before a value.
+SECRET_NAME = (
+    rb"(?i)(?:PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|API_?KEY|SESSION_?ID|BW_SESSION|"
+    rb"(?:ACCESS|SECRET|PRIVATE|SIGNING|ENCRYPTION|AUTH|MASTER|ACCOUNT)_?KEY)"
+)
+PASS_NAME = rb"(?i)(?<![A-Z0-9])(?:PASS|PWD)"
+NETRC_WORD = rb"(?i)(?<![A-Z0-9_-])password[ \t]+"
+OPTION = (
+    rb"(?i)(?:(?<![A-Z0-9-])--?[a-z-]{0,40}(?:password|passwd|passphrase|pass|token|secret|key)"
+    rb"(?:[ \t]+|=|\\*[\"'],[ \t]*)|\bsshpass\s+-p\s*"
+    rb"|\bcurl\b[^\n]{0,300}?\s(?:-u|--user)[ \t=]*[\"']?[^\s:\"']{1,100}:)"
+)
+
+# What a whole value may be without being a password. A path or joined words stay only when they
+# have no long run, which is 16 letters and digits in a row.
+NO_LONG_RUN = rb"(?!.*[A-Za-z0-9]{16})"
+PLACEHOLDER = (
+    rb"[$](?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*|[A-Za-z_]+)|[$][({].*|[({].*[)}]|<.*>|%\(.*\)s|\*+"
+)
+CALL = rb"[a-z][a-z_.]{3,}[(\[](?!.*[A-Za-z][0-9]+[A-Za-z]).*"
+UUID = rb"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+JOINED = NO_LONG_RUN + rb"[A-Za-z]+(?:[-_./][A-Za-z0-9]+)+"
+FILE = NO_LONG_RUN + rb"(?:[~.]|[$][A-Z_]+)?(?:/[A-Za-z0-9_.@-]+)+/?"
+SLASHED_WORDS = NO_LONG_RUN + rb"[a-z]+(?:/[a-z0-9-]*[a-z][a-z0-9-]*)+"
+EXAMPLE = rb"(?i:password|passwd|secret|token|x+)"
+
+# One word of a sentence. A sentence is judged word by word: one pattern for all of it could be
+# tried in more ways than there is time for.
+WORD = re.compile(rb"[(]?(?:[A-Za-z][a-z'-]*|[A-Z]+|[0-9][0-9.,%]*)[.,;:!?)]*")
+PATH = re.compile(FILE)
+
+# The marks and signs of the text around a value that may follow it.
+AFTER_MARKS = rb"\"'`\\,;:.)\]}>&*"
+# A digit, or two capitals together and a small letter.
+MIXED = re.compile(rb"[0-9]|[A-Z]{2}.*[a-z]|[a-z].*[A-Z]{2}", re.S)
+
+
+def whole_value(*kinds):
+    """A pattern for a whole value of one of these kinds, with what may stand around it.
+
+    Before it: the letter of a Python string, quotes, backslashes, stars and equals signs. After
+    it: closing signs, and then a written line break and more text, a pipe, or the next field of
+    the same list.
+    """
+    before = rb"(?:[bfru]{1,2}(?=[\"']))?[\"'`\\*=]*"
+    after = rb"[%b]*(?:\\[nrt].*|[|][a-z]*|[,&][A-Za-z_]+=.*)?" % AFTER_MARKS
+    return re.compile(before + rb"(?:%b)" % b"|".join(kinds) + after, re.S)
+
+
+@dataclass(frozen=True)
+class Place:
+    """What stands before a typed value, and what counts as a password there.
+
+    A password has at least so many bytes, and more than so many bits of variety a byte.
+    """
+
+    before: re.Pattern
+    shortest: int
+    variety: float
+    ordinary: re.Pattern
+
+
+PLACES = [
+    Place(re.compile(SECRET_NAME + SETTING), 16, 3.5, whole_value(PLACEHOLDER, CALL, UUID, JOINED)),
+    Place(re.compile(PASS_NAME + SETTING), 12, 3.0, whole_value(PLACEHOLDER, CALL, FILE)),
+    Place(re.compile(NETRC_WORD), 12, 3.0, whole_value(PLACEHOLDER, CALL, FILE, SLASHED_WORDS)),
+    Place(re.compile(OPTION), 12, 3.0, whole_value(PLACEHOLDER, CALL, FILE)),
+]
+
+# A web address up to its password: after "user:", or a long token alone before the "@".
+ADDRESS = re.compile(
+    rb"(?i)\b[a-z][a-z0-9+.-]{1,30}://(?:([^\s/:@\"'`<>]{0,100}):|(?=[A-Z0-9_-]{20,}@))"
+)
+ADDRESS_END = re.compile(rb"[\s/]")
+ADDRESS_ORDINARY = whole_value(PLACEHOLDER, EXAMPLE)
+ADDRESS_SHORTEST = 6
+# A quote that ends an address inside a list: the same quote follows after nothing but signs.
+ADDRESS_CLOSED = re.compile(rb"(\\*[\"'`])[,;:)\]}({\[]+\1")
+# Digits that a quote closes are a port, not a password, after a name only a computer has.
+HOST = re.compile(rb"(?i)localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+")
+PORT = re.compile(rb"[0-9]{2,5}\\*[\"'`]")
+
+# Where a value ends.
+SPACE = re.compile(rb"\s")
+LINE_END = re.compile(rb"[\r\n]")
+# The backslashes and quote a value opens with, and the same quote repeated.
+OPENING = re.compile(rb"(\\*)([\"'`])\2*")
+# What follows a quote that closes a value: a blank, the end, a sign that can't start more of the
+# value, or the full stop of a sentence.
+CLOSER = rb"(?=[\s,;:)\]}>|&\"'`\\]|[.!?](?:\s|\Z)|\Z)"
+EMPTY = re.compile(CLOSER)
 
 
 class Unchecked(Exception):
@@ -127,6 +238,148 @@ def private_keys(data):
         match = WHOLE_KEY.match(data, start, end) or CUT_KEY.match(data, start, end)
         if match:
             yield match.span()
+
+
+def closing(slashes, quote):
+    """A pattern for the quote that closes a value whose opening quote had so many backslashes.
+
+    Behind backslashes, as in JSON inside JSON, the closing quote has exactly as many. Without
+    them, a quote inside the value may be written twice, after a backslash, or as '\\'' in a
+    shell. There the pattern's group is the closing quote.
+    """
+    if slashes:
+        return re.compile(rb"(?<!\\)" + rb"\\" * slashes + quote + CLOSER)
+    return re.compile(
+        # Start on a whole run of pairs of backslashes, or on an escaped quote.
+        rb"(?<![\\%(quote)b])(?:(?:\\\\)*|\\(?:\\\\)*%(quote)b)"
+        # Pass over doubled quotes, and take the one that is left.
+        rb"(?:%(quote)b%(quote)b)*(%(quote)b)"
+        # It doesn't close if it is doubled, or starts the shell's way to write a quote.
+        rb"(?!%(quote)b|\\+%(quote)b%(quote)b)%(closer)b"
+        % {b"quote": quote, b"closer": CLOSER}
+    )
+
+
+class Finder:
+    """Finds the next match from a place on, and reads no part twice while places ascend."""
+
+    def __init__(self, pattern, data):
+        self.pattern, self.data = pattern, data
+        self.since, self.start, self.match = 1, 0, None
+
+    def __call__(self, at):
+        if not self.since <= at <= self.start:
+            self.match = self.pattern.search(self.data, at)
+            self.since = at
+            self.start = self.match.start() if self.match else len(self.data)
+        return self.match
+
+
+class Values:
+    """Reads the values that somebody typed into a text."""
+
+    def __init__(self, data):
+        self.data = data
+        self.space, self.line_end = Finder(SPACE, data), Finder(LINE_END, data)
+        self.closings = {}
+
+    def end(self, finder, at):
+        """Where the next match starts, or the data ends, but no further than a value is read."""
+        match = finder(at)
+        return min(match.start() if match else len(self.data), at + OVERLAP)
+
+    def closed_at(self, opening):
+        """Where the value in these quotes ends, or None when nothing on its line closes it."""
+        start = opening.end()
+        slashes, quote = len(opening[1]), opening[2]
+        if not slashes and start - opening.start() == 2 and EMPTY.match(self.data, start):
+            return start
+        if (slashes, quote) not in self.closings:
+            self.closings[slashes, quote] = Finder(closing(slashes, quote), self.data)
+        match = self.closings[slashes, quote](start)
+        if not match:
+            return None
+        end = match.start(1) if match.re.groups else match.start()
+        return end if start <= end < self.end(self.line_end, start) else None
+
+    def read(self, at):
+        """Where the value that starts here starts and ends, and whether quotes close it.
+
+        In quotes it goes on to the closing quote on the same line. Without quotes, or with a quote
+        that nothing closes, it goes on to the next blank, whatever is in it.
+        """
+        opening = OPENING.match(self.data, at)
+        if opening:
+            end = self.closed_at(opening)
+            if end is not None:
+                return opening.end(), end, True
+        return at, self.end(self.space, at), False
+
+
+def variety(value):
+    """The entropy of the value in bits a byte."""
+    counts = collections.Counter(value).values()
+    return -sum(n / len(value) * math.log2(n / len(value)) for n in counts)
+
+
+def mixed(value):
+    """Whether the value has a digit, or another mix of characters that a password has."""
+    return bool(MIXED.search(value)) or all(
+        re.search(kind, value) for kind in (rb"[a-z]", rb"[A-Z]", rb"[!#$%^&*~?@+|]")
+    )
+
+
+def sentence(value):
+    """Whether the value is two or more ordinary words, numbers or paths with blanks between them."""
+    words = value.split()
+    return len(words) > 1 and all(WORD.fullmatch(word) or PATH.fullmatch(word) for word in words)
+
+
+def looks_random(value, above):
+    """Whether the value's start, or its longest word, has a password's variety and mix."""
+    longest = max(value.split() or [b""], key=len)
+    return any(
+        variety(shape) > above and mixed(shape)
+        for shape in (value[:SHAPE_BYTES], longest[:SHAPE_BYTES])
+    )
+
+
+def named_passwords(data):
+    """Where each password stands after a name, a word or an option."""
+    for place in PLACES:
+        values = Values(data)
+        for match in place.before.finditer(data):
+            start, end, quoted = values.read(match.end())
+            if end - start < place.shortest:
+                continue
+            value = data[start:end]
+            # Without quotes, the signs that close the text around the value stay in the text.
+            held = value if quoted else value.rstrip(AFTER_VALUE + b"\\,:.]}>")
+            if not looks_random(held, place.variety):
+                continue
+            if not place.ordinary.fullmatch(value) and not sentence(value):
+                yield start, start + len(held)
+
+
+def address_passwords(data):
+    """Where each password stands inside a web address."""
+    ends = Finder(ADDRESS_END, data)
+    for match in ADDRESS.finditer(data):
+        start = match.end()
+        end = ends(start)
+        run = data[start : min(end.start() if end else len(data), start + OVERLAP)]
+        if PORT.match(run) and match[1] and HOST.fullmatch(match[1]):
+            continue
+        closed = ADDRESS_CLOSED.search(run)
+        value = run[: closed.start() if closed else len(run)].rpartition(b"@")[0]
+        if len(value) >= ADDRESS_SHORTEST and not ADDRESS_ORDINARY.fullmatch(value):
+            yield start, start + len(value)
+
+
+def passwords(data):
+    """Where each password stands that is known by what comes before it."""
+    yield from named_passwords(data)
+    yield from address_passwords(data)
 
 
 def windows(data):
@@ -313,7 +566,7 @@ def mask(texts):
         index: [
             (origin(start), origin(end - 1) + 1)
             for view, origin in both
-            for start, end in private_keys(view)
+            for start, end in itertools.chain(private_keys(view), passwords(view))
         ]
         for index, both in read.items()
     }

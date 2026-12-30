@@ -20,6 +20,7 @@ import string
 import subprocess
 import sys
 import tarfile
+import time
 import tempfile
 import threading
 import urllib.request
@@ -306,10 +307,145 @@ def test_a_uuid_prefix_does_not_hide_the_rest_of_a_secret(scanner, separator, se
         "postgres://app:********@db/app",
         "postgres://{user}:{password1}@{host}/app",
         "postgresql://%(user)s:%(password)s@%(host)s/x",
+        'sh -c "mysql --password $DB_PASSWORD_1"',
+        'sh -c "curl -u me:$DB_PASSWORD_1" https://h.example',
+        'Use `--password <your-password-1>` here.',
+        'echo "PASSWORD=<your-password-1>"',
+        'Set `PWD=/var/home/me/Documents/project-1` then.',
+        'echo "DB_PASS=/run/secrets/db_password_1"',
+        'the `password /run/secrets/db1/password` line',
+        'see `SESSION_ID=123e4567-e89b-12d3-a456-426614174000`.',
+        'SESSION_ID=123e4567-e89b-12d3-a456-426614174000.',
+        'the "password reset/change-page-2" route.',
+        '{"url":"http://localhost:8080","admin":"me@example.com"}',
+        '{"api":"https://h.example:443","contact":"ops@example.com","x":1}',
+        'see `http://localhost:8080`,mail:bob@example.com.',
+        "PASSWORD: `<your-password-1>`",
+        "the password `/run/secrets/db1/password` is old",
+        "DB_PASS: **<your-password-1>**",
+        "if db_pass == other_pass(id1a2b3) then",
+        '{"cmd":"mysql --password $DB_PASSWORD_1\\n"}',
+        '{"cmd":"mysql --password $DB_PASSWORD_1\\nexport A=1"}',
+        "mysql --password $DB_PASSWORD_1|cat",
+        "PASSWORD=$DB_PASSWORD_1,host=db1",
+        "https://h.example/x?token=$API_TOKEN_1&page=2",
+        'pass: "at least 8 characters, or 12."',
+        "DB_PASS=`cat /run/secrets/db1`",
+        'DB_PASS=f"{settings.db_password_1}"',
+        "PASSWORD=\nAPI_URL=https://h1.example.org/a1",
+        "db_pass:\nhost: db1.internal.lan",
     ],
 )
 def test_a_placeholder_a_path_or_a_call_is_kept(scanner, line):
     assert mask([f"{line}\n".encode()]) == [Masked(f"{line}\n")]
+
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+@pytest.mark.parametrize(
+    "setting",
+    ["DB_PASS=", "mysql --password ", "machine h.example login me password "],
+)
+def test_a_password_with_an_internal_matching_quote_is_held_back(scanner, quote, setting):
+    value = f"{quote}{varied(12)}{quote}!{varied(14)}"
+    (result,) = mask([f"{setting}{value}\n".encode()])
+    assert result.held >= 1 and not leaks(value, result.text)
+
+
+@pytest.mark.parametrize("sign", ",;:)]}>")
+@pytest.mark.parametrize("quote", ['"', "'", "`"])
+def test_a_quote_and_a_sign_inside_the_password_of_an_address_hide_nothing(scanner, quote, sign):
+    value = f"{varied(10)}{quote}{sign}{varied(10)}"
+    (result,) = mask([f"postgres://app:{value}@db.internal:5432/app\n".encode()])
+    assert result == Masked(f"postgres://app:{M}@db.internal:5432/app\n", 1)
+
+
+@pytest.mark.parametrize(("quote", "other"), ["\"'", "'\"", "\"`"])
+def test_only_the_same_quote_ends_a_quoted_password(scanner, quote, other):
+    value = f"{varied(10)}{other},{varied(12)}"
+    (result,) = mask([f"DB_PASS={quote}{value}{quote}, next\n".encode()])
+    assert result == Masked(f"DB_PASS={quote}{M}{quote}, next\n", 1)
+
+
+@pytest.mark.parametrize(
+    "line", ['{{"password":"{}","note":"kept"}}', '{{\\"password\\":\\"{}\\",\\"note\\":\\"kept\\"}}']
+)
+def test_a_quoted_password_in_json_ends_at_its_own_quote(scanner, line):
+    value = varied(20)
+    (result,) = mask([line.format(value).encode()])
+    # The scanner's own rule may hold the name back too, but nothing after the value goes.
+    assert result.held == 1 and not leaks(value, result.text)
+    assert result.text.endswith(line.partition("{}")[2].format().lstrip('\\",'))
+
+
+@pytest.mark.parametrize("size", [600, 7900])
+def test_a_long_password_is_held_back_whole(scanner, size):
+    values = {place: some(size) for place in PASSWORD_PLACES}
+    texts = [f"{before}{values[place]}{after}" for place, (before, after) in PASSWORD_PLACES.items()]
+    results = mask([text.encode() for text in texts])
+    assert [
+        place
+        for place, result in zip(PASSWORD_PLACES, results, strict=True)
+        if result.held != 1 or leaks(values[place], result.text)
+    ] == []
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "password: '{}''{}'\n",
+        "DB_PASS='{}''{}' next\n",
+        'DB_PASS="{}""{}", next\n',
+        "DB_PASSWORD='{}'\\''{}'\n",
+        "mysql --password '{}'\\''{}' -h db\n",
+        'DB_PASS="{}\\"{}" next\n',
+        '{{"cmd":"mysql --password \'{}\'\\\\\'\'{}\' -h db"}}\n',
+        "DB_PASS='{} {}'\n",
+        'password: "{}, {}" next\n',
+        "DB_PASS := {}{}\n",
+        '"db_pass" => "{}{}",\n',
+        "DB_PASS  =  {}{}\n",
+        "db_pass\t:\t{}{}\n",
+        '["mysql", "--password", "{}{}"]\n',
+        "['--password','{}{}']\n",
+        "DB_PASSWORD:\n{}{}\n",
+        "--password {}{}\n",
+        "PASSWORD: `{}{}`\n",
+        "DB_PASS='{}{}\n",
+        "DB_PASS=={}{}\n",
+        "DB_PASSWORD=={}{}\n",
+    ],
+)
+def test_a_password_is_read_to_its_own_end(scanner, template):
+    first, second = varied(10), varied(14)
+    (result,) = mask([template.format(first, second).encode()])
+    assert result.held >= 1 and not leaks(first, result.text) and not leaks(second, result.text)
+
+
+@pytest.mark.parametrize("start", ["k7@{}", "{}@", "123", "{}"])
+@pytest.mark.parametrize("inside", ['",', "';", "`)", '">'])
+def test_an_at_sign_or_digits_before_a_quote_do_not_end_the_password_of_an_address(
+    scanner, start, inside
+):
+    value = f"{start.format(varied(6))}{inside}{varied(16)}"
+    (result,) = mask([f"postgres://app:{value}@db.internal:5432/app\n".encode()])
+    # The scanner's own rule may hold the start of the address back too.
+    assert result.held == 1 and not leaks(value, result.text)
+    assert result.text.endswith(f"{M}@db.internal:5432/app\n")
+
+
+@pytest.mark.parametrize("word", ["Q", "1234567.5,", "(ab)", "x/y"])
+def test_a_long_row_of_words_is_judged_at_once(scanner, word):
+    value = " ".join([word] * 40) + f" [ref_{varied(12)}]"
+    began = time.monotonic()
+    (result,) = mask([f'client_secret: "{varied(12)} {value}"\n'.encode()])
+    assert time.monotonic() - began < 5
+    assert result.held == 1 and not leaks(value, result.text)
+
+
+def test_an_empty_password_in_quotes_ends_there(scanner):
+    text = 'password: "", note: "seen 3 of 4a", DB_PASS=\'\'\n'
+    assert mask([text.encode()]) == [Masked(text)]
 
 
 def letters(count, alphabet):
@@ -329,7 +465,7 @@ def alternating(count):
         pytest.param(lambda: f"{letters(6, string.ascii_lowercase)}[{varied(14)}", id="like an index"),
         pytest.param(lambda: f"$Q{varied(18)}", id="like a variable"),
         pytest.param(lambda: f"{alternating(5)}!{alternating(5)}", id="no digit"),
-        pytest.param(lambda: f"%{varied(6)};{varied(7)},", id="16 characters, a comma last"),
+        pytest.param(lambda: "%{0[0]};{0[1]},".format((lambda v: (v[:6], v[6:]))(varied(13))), id="16 characters, a comma last"),
     ],
 )
 def test_a_password_that_looks_like_code_is_held_back(scanner, make):
@@ -356,7 +492,7 @@ def test_a_password_that_only_starts_with_a_bracketed_part_is_held_back(
 @pytest.mark.parametrize("first", "$({<")
 def test_a_quoted_key_may_start_with_a_sign_of_a_placeholder(scanner, first):
     key = first + some(20) + "-%" + some(20)
-    assert mask([f'SECRET_KEY = "{key}"'.encode()]) == [Masked(f'{M}"', 1)]
+    assert mask([f'SECRET_KEY = "{key}"'.encode()]) == [Masked(f'SECRET_KEY = "{M}"', 1)]
 
 
 def test_only_the_secret_is_replaced(scanner):
