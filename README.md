@@ -515,13 +515,29 @@ that process. The agent may be working in any folder:
 python3 -I tools/serena_front.py
 ```
 
-It needs Python 3.12 or later, `bwrap`, and Serena 2.1.0 installed by `uv`.
+It needs Python 3.12 or later, `bwrap`, Node, and Serena 2.1.0 installed by `uv`.
 
 Every tool takes `checkout`, the full path of the checkout the call is about. In a build, that is the
 build's worktree. It has to be the top of a git checkout, and paths in the call are given from there.
 Each checkout gets its own Serena, which sees only that checkout, git's shared folder, and what
 Serena needs to run. It has no network. It can write to the checkout only if that is a linked
 worktree, so a main checkout can be read and not renamed in.
+
+A TypeScript or JavaScript package's settings often name only its sources. So that lookups and
+renames reach its tests and the other packages that use its code, Serena is shown wider copies of
+the `tsconfig.json` and `jsconfig.json` files in its own view. The checkout isn't written. The copies
+leave out what git ignores, the build folder and `node_modules`, and lead each workspace package's
+name to its source. Settings kept under another file name, such as a `tsconfig.app.json`, aren't
+widened.
+
+The cases that run the real TypeScript are skipped without it. Run them with:
+
+```sh
+npm ci
+TYPESCRIPT=$PWD/node_modules/typescript python -m pytest tests/test_typescript_settings.py
+```
+
+CI runs them in the `pi-extension` job.
 
 The front starts `tools/serena_adapter.py` itself. The adapter loads and changes Serena's code, so
 that one file is under the GPL, version 3 or later (`tools/serena_adapter.LICENSE`).
@@ -543,6 +559,11 @@ Every call, lookups included, is refused when:
 - The program that started the front isn't Claude Code or Codex, its process can't be read, it has no
   home folder, or its rules can't be read.
 - `bwrap` or Serena isn't installed, or Serena stops during the call. The next call starts it again.
+- Reading the checkout's TypeScript settings takes over 60 seconds, or fails. The answer says why,
+  and the next call tries again.
+- TypeScript stops during the call, most likely because it ran out of memory. Its answer isn't given,
+  because Serena would go on to say that names don't exist. The next call starts it again. A rename
+  that had already written its files still answers that it did.
 
 A rename is also refused when:
 
@@ -562,13 +583,18 @@ Time:
   would be told the call timed out, and the files would change.
 - The agent's own time limit for a tool can't be seen. It has to be longer than Serena's, and
   Serena's has to stay well above 30 seconds or every rename is refused.
-- A lookup of a very common name has no limit on files.
+- A lookup of references or implementations opens at most 300 files, one for each package that
+  holds the name and then the files that may belong to none. When more hold it, the answer ends with
+  `N more files hold the name and weren't opened, so uses in them may be missing. Search the text for it.`
 - Calls for one checkout are made one at a time. The wait isn't counted by Serena's limit, and an
   agent with a shorter limit of its own gives up first. If it then cancels, a waiting call is dropped,
   but one that Serena is already making goes on.
 - A Serena that says nothing for 300 seconds is stopped.
 
-Memory: each checkout a session visits keeps its Serena until the session ends.
+Memory: each checkout a session visits keeps its Serena until the session ends. The TypeScript server
+may use 6,144 MB. A checkout the size of OpenRig, with its packages installed, takes about 5.5 GB, and
+a first lookup there takes about a minute. In a checkout too large for the limit, every lookup of a
+name fails with `TypeScript stopped during this call`.
 
 Stopping it:
 
@@ -586,6 +612,8 @@ The cache of `uv`:
 
 What it can't see:
 
+- Diagnostics that come too late. An empty answer about a large checkout isn't proof that there are
+  no errors, because TypeScript may have published nothing yet.
 - A file edited between the last comparison and the write is renamed in its new content if the old
   name is still at the position, and refused if not.
 - Only deny rules are read. A hook that refuses edits isn't asked, and settings that an

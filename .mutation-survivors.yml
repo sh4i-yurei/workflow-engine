@@ -1361,28 +1361,28 @@
 - mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_1
   reason: >-
     linked is only read when there is a checkout, and the default is used only by the Serena that lists the tools, which has none.
-- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_9
-  reason: >-
-    Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
-- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_11
-  reason: >-
-    Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
 - mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_12
   reason: >-
     Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
-- mutant: tools.serena_front.xǁSerenaǁrun__mutmut_21
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_14
+  reason: >-
+    Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_15
+  reason: >-
+    Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
+- mutant: tools.serena_front.xǁSerenaǁrun__mutmut_33
   reason: >-
     renaming is only tested for being true, and None is as false as False.
-- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_98
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_105
   reason: >-
     Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
-- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_99
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_106
   reason: >-
     Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
-- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_102
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_109
   reason: >-
     Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
-- mutant: tools.serena_front.xǁFrontǁcall__mutmut_28
+- mutant: tools.serena_front.xǁFrontǁcall__mutmut_33
   reason: >-
     own is only tested for being true next, and empty text is as false as None.
 - mutant: tools.serena_front.xǁFrontǁserve__mutmut_1

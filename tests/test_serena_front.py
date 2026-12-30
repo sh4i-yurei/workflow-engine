@@ -789,3 +789,302 @@ def test_96_the_file_itself_is_the_program(monkeypatch):
     for s, was in kept.items():
         signal.signal(s, was)
     assert json.loads(out.getvalue()) == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
+def facts(seat, *files, read=(), **more):
+    """What TypeScript will say: each of FILES is a settings file that includes src/a.ts and nothing else."""
+    own = lambda f: {"file": f"{seat.wt}/{f}", "files": [f"{seat.wt}/src/a.ts"], "config": {"include": ["src/a.ts"]}, "js": False, "out": None, "paths": {}}
+    say = {"names": {}, "settings": [own(f) for f in files], "read": [f"{seat.wt}/{f}" for f in (*files, *read)], **more}
+    (seat.bin / "facts").write_text(json.dumps(say))
+
+
+@pytest.fixture
+def package(seat):
+    """The worktree is a package whose settings leave a test out."""
+    put(seat.wt, {"tsconfig.json": "{}", "test/a.ts": "x\n"})
+    facts(seat, "tsconfig.json")
+    return seat
+
+
+def shown(start):
+    return {f: v for f, v in start["given"].items() if not f.startswith("/tmp/serena/")}
+
+
+WIDE = {"compilerOptions": {"paths": {}, "composite": False}, "include": ["src/a.ts", "test/**/*"], "exclude": ["**/node_modules"]}
+
+
+def wide(seat):
+    return {**WIDE, "compilerOptions": {**WIDE["compilerOptions"], "rootDir": str(seat.wt)}}
+
+
+def test_129_serena_is_shown_wider_settings(package):
+    file = f"{package.wt}/tsconfig.json"
+    assert package.call(checkout=package.wt) == "did None é"
+    (start,) = package.starts()
+    assert shown(start) == {file: wide(package)}
+    at = start["flags"].index("--ro-bind-data")
+    # The bind of the file onto itself makes a start fail when the file has gone, where the data alone would make an empty one.
+    assert start["flags"][at - 6 : at + 3] == ["--bind", str(package.wt), str(package.wt), "--ro-bind", file, file, "--ro-bind-data", "FD", file]
+    assert (package.wt / "tsconfig.json").read_text() == "{}"
+
+
+def test_130_typescript_reads_in_a_view_that_cannot_write(package, monkeypatch):
+    monkeypatch.setenv("SECRET", "x")
+    put(package.wt, {"é [1].ts": "x\n"})
+    (package.wt / "link.ts").symlink_to("src/a.ts")
+    package.call(checkout=package.wt)
+    assert len(package.lines("reads")) == 1
+    (read,), root, common = package.lines("reads"), str(package.wt), str(package.main / ".git")
+    flags = read["flags"]
+    at = flags.index(common)
+    assert flags[at - 1 : at + 5] == ["--ro-bind", common, common, "--ro-bind", root, root]
+    assert "--bind" not in flags and "--file" not in flags and "--ro-bind-data" not in flags
+    assert flags[-7:] == ["--remount-ro", "/", "--unshare-pid", "--unshare-net", "--die-with-parent", "--chdir", root]
+    assert read["command"] == [
+        "node",
+        str(Path(module.__file__).with_name("typescript_settings.cjs")),
+        root,
+        "/tmp/serena/language_servers/static/TypeScriptLanguageServer/ts-lsp/node_modules/typescript",
+    ]
+    assert {k: v for k, v in read["env"].items() if k != "LC_CTYPE"} == {"PATH": "/usr/bin"}
+    assert (package.bin / "listing").read_text().split("\0") == ["docs/a.md", "src/a.ts", "test/a.ts", "tsconfig.json", "é [1].ts"]
+    assert read["group"] == read["pid"]  # a session of its own, so a Ctrl-C at the agent's terminal doesn't reach it
+    Path(os.fsdecode(bytes(package.wt) + b"/\xff.ts")).write_text("x\n")
+    package.call(checkout=package.wt)
+    assert b"\xff.ts" in (package.bin / "listing").read_bytes().split(b"\0")
+
+
+def test_131_typescript_is_asked_only_when_it_is_needed(seat):
+    seat.call(checkout=seat.wt)  # no settings file
+    put(seat.wt, {"real.json": "{}"})
+    (seat.wt / "tsconfig.json").symlink_to("real.json")  # Serena uses a linked one as it is
+    seat.call(checkout=seat.wt)
+    git(seat.tmp, "init", "-q", "py")
+    put(seat.tmp / "py", {"a.py": "x\n", "tsconfig.json": "{}"})
+    seat.call(checkout=seat.tmp / "py")
+    assert seat.lines("reads") == []
+    assert [shown(s) for s in seat.starts()] == [{}, {}]
+    (seat.wt / "tsconfig.json").unlink()
+    put(seat.wt, {"jsconfig.json": "{}"})
+    seat.call(checkout=seat.wt)
+    assert len(seat.lines("reads")) == 1
+
+
+def test_132_a_change_that_serena_must_see(package):
+    put(package.wt, {"base.json": "{}"})
+    facts(package, "tsconfig.json", read=["base.json", "gone.json"])
+    counts = lambda: (len(package.lines("reads")), len(package.starts()))
+    for _ in range(2):
+        package.call(checkout=package.wt)
+    assert counts() == (1, 1)
+    put(package.wt, {"test/b.ts": "x\n"})  # a new file in a folder that is shown already
+    package.call(checkout=package.wt)
+    assert counts() == (2, 1)
+    put(package.wt, {"tool/b.ts": "x\n"})
+    package.call(checkout=package.wt)
+    assert counts() == (3, 2)
+    assert shown(package.starts()[1])[f"{package.wt}/tsconfig.json"]["include"] == ["src/a.ts", "test/**/*", "tool/**/*"]
+    assert gone(package.starts()[0]["pid"])
+    put(package.wt, {"base.json": "{ }"})  # read, and the answer is the same
+    package.call(checkout=package.wt)
+    assert counts() == (4, 2)
+    put(package.wt, {"gone.json": "{}"})  # looked for at the last reading, and there now
+    package.call(checkout=package.wt)
+    assert counts() == (5, 2)
+    package.call(checkout=package.wt)
+    assert counts() == (5, 2)
+
+
+def test_133_settings_replaced_by_the_same_text(package):
+    package.call(checkout=package.wt)
+    (package.wt / "new").write_text("{}")
+    (package.wt / "new").rename(package.wt / "tsconfig.json")  # as git does, and it uncovers the real file
+    package.call(checkout=package.wt)
+    assert len(package.starts()) == 2
+    assert shown(package.starts()[1]) == shown(package.starts()[0])
+    (package.wt / "tsconfig.json").unlink()
+    package.call(checkout=package.wt)
+    assert [shown(s) for s in package.starts()[2:]] == [{}]
+
+
+@pytest.mark.parametrize("said, why", [("SyntaxError: é\n".encode(), "SyntaxError: é"), (b"no \xff", "no \ufffd"), (b"", "node ended with 5")])
+def test_134_settings_that_cannot_be_read(package, said, why):
+    (package.bin / "broken").write_bytes(said)
+    refused(package, f"the checkout's TypeScript settings can't be read: {why}", checkout=package.wt)
+    assert package.starts() == []
+    (package.bin / "broken").unlink()
+    assert package.call(checkout=package.wt) == "did None é"
+
+
+def test_135_reading_that_takes_too_long(package, monkeypatch):
+    monkeypatch.setattr(module, "READS", 0.5)
+    (package.bin / "stuck").touch()
+    refused(package, "reading the checkout's TypeScript settings took over 0.5 seconds", checkout=package.wt)
+    assert gone(package.lines("reads")[0]["pid"])
+    (package.bin / "stuck").unlink()
+    monkeypatch.setattr(module, "READS", 60)
+    assert package.call(checkout=package.wt) == "did None é"
+
+
+def test_136_the_end_while_settings_are_read(package):
+    (package.bin / "stuck").touch()
+    package.request("rename_symbol", checkout=package.wt)
+    until(lambda: package.lines("reads"))
+    end_in_the_background(package).join(10)
+    assert gone(package.lines("reads")[0]["pid"])
+    assert (package.starts(), package.heard()) == ([], [])
+    assert select.select([package.replies], [], [], 0)[0] == []
+
+
+def test_137_the_end_just_before_settings_are_read(package, monkeypatch):
+    (package.bin / "stuck").touch()
+    real, reached, go = module.view, threading.Event(), threading.Event()
+
+    def held(*given):
+        reached.set()
+        go.wait(10)
+        return real(*given)
+
+    monkeypatch.setattr(module, "view", held)
+    package.request(checkout=package.wt)
+    assert reached.wait(10)
+    ends = end_in_the_background(package)
+    go.set()
+    ends.join(10)
+    assert not ends.is_alive()
+
+
+def test_138_settings_changed_while_they_are_read(package, monkeypatch):
+    real = module.Serena.facts
+
+    def facts_then_change(self, files):
+        got = real(self, files)
+        put(package.wt, {"tsconfig.json": '{"include": []}'})
+        return got
+
+    monkeypatch.setattr(module.Serena, "facts", facts_then_change)
+    package.call(checkout=package.wt)
+    monkeypatch.setattr(module.Serena, "facts", real)
+    package.call(checkout=package.wt)
+    package.call(checkout=package.wt)
+    assert len(package.lines("reads")) == 2
+
+
+def test_138_a_base_file_changed_while_it_is_first_read(package, monkeypatch):
+    """Which base files there are is only known afterwards, and they are looked at before all the same."""
+    put(package.wt, {"base.json": "{}"})
+    facts(package, "tsconfig.json", read=["base.json"])
+    real = module.Serena.facts
+
+    def facts_then_change(self, files):
+        got = real(self, files)
+        put(package.wt, {"base.json": "{ }"})
+        return got
+
+    monkeypatch.setattr(module.Serena, "facts", facts_then_change)
+    package.call(checkout=package.wt)
+    monkeypatch.setattr(module.Serena, "facts", real)
+    package.call(checkout=package.wt)
+    package.call(checkout=package.wt)
+    assert len(package.lines("reads")) == 2
+
+
+def test_133_the_last_typescript_file_goes(package):
+    """Serena is started again without copies of settings that are no longer there."""
+    package.call(checkout=package.wt)
+    git(package.wt, "rm", "-q", "src/a.ts")  # git goes on listing a tracked file that is only deleted
+    for name in ("tsconfig.json", "test/a.ts"):
+        (package.wt / name).unlink()
+    put(package.wt, {"a.py": "x\n"})
+    assert package.call(checkout=package.wt) == "did None é"
+    assert [shown(s) for s in package.starts()[1:]] == [{}]
+
+
+def test_139_descriptors_are_closed(package):
+    package.call(checkout=package.wt)
+    count = lambda: len([f for f in Path("/proc/self/fd").iterdir() if "memfd" in os.path.realpath(f)])
+    assert count() == 0
+
+
+def test_159_a_covered_file_written_in_place(package):
+    """The copy still covers it, so Serena stays unless the copy would differ."""
+    package.call(checkout=package.wt)
+    put(package.wt, {"tsconfig.json": "{ }"})
+    package.call(checkout=package.wt)
+    assert (len(package.lines("reads")), len(package.starts())) == (2, 1)
+
+
+def test_160_what_git_ignores(package):
+    counts = lambda: (len(package.lines("reads")), len(package.starts()))
+    out = lambda: [c["exclude"] for c in shown(package.starts()[-1]).values()]
+    put(package.wt, {".gitignore": "build/\ncoverage/\nnode_modules/\n.cache/\nmade.*\n"})
+    package.call(checkout=package.wt)
+    assert (counts(), out()) == ((1, 1), [["**/node_modules"]])
+    nothing = ["node_modules/x/a.ts", ".cache/a.ts", "src/made.log", "test/node_modules/a.ts", "coverage/a.info", "coverage/node_modules/a.ts", "coverage/.x/a.ts"]
+    put(package.wt, dict.fromkeys(nothing, "x\n"))  # nothing TypeScript would take in
+    package.call(checkout=package.wt)
+    assert counts() == (1, 1)
+    put(package.wt, {"test/build/deep/a.ts": "x\n", "src/made.ts": "x\n"})
+    package.call(checkout=package.wt)
+    assert (counts(), out()) == ((2, 2), [["**/node_modules", "src/made.ts", "test/build"]])
+    put(package.wt, {"test/build/b.ts": "x\n"})  # in a folder that is left out already
+    package.call(checkout=package.wt)
+    assert counts() == (3, 2)
+    package.call(checkout=package.wt)
+    assert counts() == (3, 2)
+
+
+def test_161_git_fails_while_settings_are_looked_at(package, monkeypatch):
+    def fails(root):
+        raise module.support.RenameError("git ls-files failed: no")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "ignored", fails, raising=False)
+        refused(package, "git ls-files failed: no", checkout=package.wt)
+    assert package.call(checkout=package.wt) == "did None é"
+
+
+def test_169_serena_that_did_nothing_is_started_and_asked_again(seat):
+    (seat.bin / "again").touch()
+    assert seat.call(checkout=seat.wt, do="again") == "did again é"
+    assert len(seat.starts()) == 2
+    assert seat.call(checkout=seat.wt) == "did None é"
+    assert len(seat.starts()) == 2
+
+
+def test_170_but_only_once(seat):
+    seat.request(checkout=seat.wt, do="again always")
+    assert seat.reply()["result"]["content"][0]["text"] == "Serena stopped during this call (exit code 70). The next call starts it again"
+    assert len(seat.starts()) == 2
+    assert seat.call(checkout=seat.wt) == "did None é"
+
+
+def test_126_a_nested_package_with_linked_settings_keeps_its_files(package):
+    """Serena uses the link as it is. What is under it still belongs to that package, not to the one above."""
+    put(package.wt, {"inner/real.json": "{}", "inner/test/b.ts": "x\n"})
+    (package.wt / "inner/tsconfig.json").symlink_to("real.json")
+    package.call(checkout=package.wt)
+    (copy,) = shown(package.starts()[0]).values()
+    assert (copy["include"], copy["exclude"]) == (["src/a.ts", "test/**/*"], ["**/node_modules", "inner"])
+
+
+def test_169_a_rename_asked_again_is_waited_for_when_the_session_ends(seat, monkeypatch):
+    real, starts, reached, go = module.Serena.start, [], threading.Event(), threading.Event()
+
+    def held(self, languages):
+        starts.append(languages)
+        if len(starts) == 2:
+            reached.set()
+            go.wait(10)
+        return real(self, languages)
+
+    monkeypatch.setattr(module.Serena, "start", held)
+    (seat.bin / "again").touch()
+    asked = seat.request("rename_symbol", checkout=seat.wt, do="again")
+    assert reached.wait(10)
+    ends = end_in_the_background(seat)
+    go.set()
+    ends.join(10)
+    assert not ends.is_alive()
+    got = seat.reply()
+    assert (got["id"], got["result"]["content"][0]["text"]) == (asked, "did again é")

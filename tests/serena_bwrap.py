@@ -11,13 +11,15 @@ here = Path(__file__).parent
 own = sys.argv[1:]
 split = own.index("--")
 flags, command = own[:split], own[split + 1 :]
+GIVEN = ("--file", "--ro-bind-data")
 given = {
     flags[n + 2]: json.loads(os.read(int(flags[n + 1]), 10**6))
     for n, f in enumerate(flags)
-    if f == "--file"
+    if f in GIVEN
 }
-flags = ["FD" if n and flags[n - 1] == "--file" else f for n, f in enumerate(flags)]
-with (here / "starts").open("a") as log:
+flags = ["FD" if n and flags[n - 1] in GIVEN else f for n, f in enumerate(flags)]
+reads = command[0] == "node"  # TypeScript, asked about the settings files
+with (here / ("reads" if reads else "starts")).open("a") as log:
     log.write(
         json.dumps(
             {
@@ -32,6 +34,17 @@ with (here / "starts").open("a") as log:
         )
         + "\n"
     )
+if reads:
+    with (here / "listing").open("wb") as log:
+        log.write(sys.stdin.buffer.read())
+    if (here / "stuck").exists():
+        time.sleep(60)
+    if (here / "broken").exists():
+        sys.stderr.buffer.write((here / "broken").read_bytes())
+        sys.exit(5)
+    facts = here / "facts"
+    print(facts.read_text() if facts.exists() else '{"names": {}, "read": [], "settings": []}')
+    sys.exit()
 
 
 def say(message):
@@ -68,6 +81,11 @@ for line in sys.stdin:
         say({"id": n, "result": {"tools": tools}})
     elif m["method"] == "tools/call":
         do = params["arguments"].get("do")
+        if do == "again" and (here / "again").exists():
+            (here / "again").unlink()
+            sys.exit(70)
+        if do == "again always":
+            sys.exit(70)
         if do == "stop":
             sys.exit(3)
         if do == "close":
