@@ -123,13 +123,15 @@ already apply to every session: the vault rules, and the pane and testing rules.
    that write the same files or the same decision never run at once: the second waits for the
    first. Two builds whose file lists overlap never run at once either. OpenRig doesn't check this,
    so look at `rig workflow list --status active` before you start one.
-   Every pod runs its own build alongside the other pods, with one build in flight per pod. If
-   your pod already has a build in that list, the next one waits until it ends. There is no count
-   of working seats across OpenRig. The earlier limit of three was an unmeasured guess at keeping
-   Claude's five-hour usage window: it counted Codex builders, which draw nothing from Claude, and
-   it ignored context size, which is what actually drains the window. If the five-hour limit is
-   hit again, the fix goes at the token rate, with smaller contexts and heavy jobs moved off
-   Claude, and not back to a seat count.
+   A project's builds stay in its own pod, with its own builder and reviewer. Never send one to
+   another pod's builder, however idle it is. Each builder has one build at a time, so if your
+   builder already has one in that list, the next one waits until it ends or goes to a clone of your
+   builder (rule 4 of "Starting a stopped seat, and cloning yourself"). There is no count of working
+   seats across OpenRig. The earlier limit of three was an unmeasured guess at keeping Claude's
+   five-hour usage window: it counted Codex builders, which draw nothing from Claude, and it ignored
+   context size, which is what actually drains the window. If the five-hour limit is hit again, the
+   fix goes at the token rate, with smaller contexts and heavy jobs moved off Claude, and not back
+   to a seat count.
 5. **Requests between seats go on the queue,** with
    `rig queue create --destination <OpenRig address>`. Every queue task you create carries two
    tags: `project:<slug>`, the project note's file name in lower case with hyphens, and
@@ -163,7 +165,8 @@ already apply to every session: the vault rules, and the pane and testing rules.
 
 ## Starting a stopped seat, and cloning yourself
 
-These three rules come from runs on the laptop on 2026-11-26 (Workflow engine decision 49).
+The first three rules come from runs on the laptop on 2026-11-26 (Workflow engine decision 49), and
+the fourth from the first clone of a builder, on 2026-12-30.
 
 1. **Start a stopped seat before you send it work.** Most seats are recorded but not running until
    work arrives. A row sent to a stopped or never-started seat goes nowhere: its nudge comes back
@@ -197,14 +200,29 @@ These three rules come from runs on the laptop on 2026-11-26 (Workflow engine de
      same decision or the same machine at once, clones included.
    - A clone counts against the same limits as any worker, such as the Claude allowance. When
      those are full, the task waits in order.
-   - Builds still go to the builder seat through the build workflow, and check jobs still go to
-     fresh workers, not to clones. A clone re-reads all of your context on every turn, so long
-     hands-on work is cheaper in a fresh worker.
+   - Builds still go to the builder seat, or a clone of it (rule 4), through the build workflow.
+     Check jobs still go to fresh workers, not to clones. A clone re-reads all of your context on
+     every turn, so long hands-on work is cheaper in a fresh worker.
    - When the clone finishes, read its answer on the row, and fold anything that lasts into your
      notes or LEARNED.md.
 3. **After `rig fork`, check `rig ps`.** The command can give up after five seconds with "outcome
    is UNKNOWN" while the clone was in fact created. Trust `rig ps --nodes -A`, not the exit, before
    you send the clone anything.
+4. **A project that needs a second builder clones its own.** Do this only when a build is ready and
+   shares no file with a build in flight, and the laptop has memory for it.
+   - Make the build's worktree first. Then run `rig fork <pod>-builder@<rig> --rig <rig> --pod <pod>
+     --member builder-<item> --rig-root ~/Documents/workflow-engine/rigs`, and check it as rule 3
+     says. Without `--rig-root` the fork is refused, because the builder's agent folder isn't found.
+   - Before it gets work, check its rules with `rig seat status <clone> --json`: the deny list must
+     be the builder's own, and its screen must show auto mode. If either is wrong, give it nothing,
+     and tell Operator.
+   - Its first message says: "You are a fork of <builder address>. Run rig whoami and work only as
+     the address it gives." It also names its one task, and says that its parent's rows, worktrees
+     and running jobs aren't its own.
+   - Start its build with `rig workflow instantiate`, as for any build, with `--entry-owner <clone
+     address>`. The workflow sends a failed review or a red CI run to the pod's first builder, so the
+     reviewer and you return it with `--next-owner <clone address>`. Say so in the root objective.
+   - Your own reviewer reviews it. When the build has merged, remove the clone as rule 2 says.
 
 ## When a project hands you a system
 
