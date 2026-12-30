@@ -129,12 +129,14 @@ pods:
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
             "~/.claude.json": deny
+            "~/.claude/backups": deny
             "~/.codex/auth.json": deny
             "~/.config/Bitwarden CLI": deny
             "~/.config/BraveSoftware": deny
             "~/.config/chromium": deny
             "~/.config/google-chrome": deny
             "~/.config/herdr": deny
+            "~/.config/kdeconnect": deny
             "~/.gnupg": deny
             "~/.kimi-code": deny
             "~/.local/share/kwalletd": deny
@@ -300,12 +302,14 @@ pods:
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
             "~/.claude.json": deny
+            "~/.claude/backups": deny
             "~/.codex/auth.json": deny
             "~/.config/Bitwarden CLI": deny
             "~/.config/BraveSoftware": deny
             "~/.config/chromium": deny
             "~/.config/google-chrome": deny
             "~/.config/herdr": deny
+            "~/.config/kdeconnect": deny
             "~/.gnupg": deny
             "~/.kimi-code": deny
             "~/.local/share/kwalletd": deny
@@ -447,12 +451,14 @@ pods:
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
             "~/.claude.json": deny
+            "~/.claude/backups": deny
             "~/.codex/auth.json": deny
             "~/.config/Bitwarden CLI": deny
             "~/.config/BraveSoftware": deny
             "~/.config/chromium": deny
             "~/.config/google-chrome": deny
             "~/.config/herdr": deny
+            "~/.config/kdeconnect": deny
             "~/.gnupg": deny
             "~/.kimi-code": deny
             "~/.local/share/kwalletd": deny
@@ -594,12 +600,14 @@ pods:
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
             "~/.claude.json": deny
+            "~/.claude/backups": deny
             "~/.codex/auth.json": deny
             "~/.config/Bitwarden CLI": deny
             "~/.config/BraveSoftware": deny
             "~/.config/chromium": deny
             "~/.config/google-chrome": deny
             "~/.config/herdr": deny
+            "~/.config/kdeconnect": deny
             "~/.gnupg": deny
             "~/.kimi-code": deny
             "~/.local/share/kwalletd": deny
@@ -741,12 +749,14 @@ pods:
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
             "~/.claude.json": deny
+            "~/.claude/backups": deny
             "~/.codex/auth.json": deny
             "~/.config/Bitwarden CLI": deny
             "~/.config/BraveSoftware": deny
             "~/.config/chromium": deny
             "~/.config/google-chrome": deny
             "~/.config/herdr": deny
+            "~/.config/kdeconnect": deny
             "~/.gnupg": deny
             "~/.kimi-code": deny
             "~/.local/share/kwalletd": deny
@@ -887,12 +897,14 @@ pods:
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
             "~/.claude.json": deny
+            "~/.claude/backups": deny
             "~/.codex/auth.json": deny
             "~/.config/Bitwarden CLI": deny
             "~/.config/BraveSoftware": deny
             "~/.config/chromium": deny
             "~/.config/google-chrome": deny
             "~/.config/herdr": deny
+            "~/.config/kdeconnect": deny
             "~/.gnupg": deny
             "~/.kimi-code": deny
             "~/.local/share/kwalletd": deny
