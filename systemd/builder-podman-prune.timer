@@ -1,0 +1,10 @@
+[Unit]
+Description=Clear up the builders' own Podman every week
+
+[Timer]
+OnCalendar=weekly
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
