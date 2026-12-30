@@ -31,32 +31,50 @@ FULL_FIELDS = (
 OPTIONAL_FULL_FIELDS = {"tmuxServerArgs": None}
 REASON = "rig-converge: declared posture"
 NEEDS_ACTION = {"add", "posture", "error"}
+BUILDER_RULES = "rigs/claude-rules/builder.json"
 
 
 def entry(kind, seat, message, **details):
     return {"kind": kind, "seat": seat, "message": message, **details}
 
 
-def posture_kind(spec, member):
-    if (
-        member["runtime"] == "claude-code"
-        and spec.get("permission_policy") == "builtin:auto"
-        and not member.get("permission_policy")
-    ):
+def posture_kind(spec, member, runtime=None):
+    runtime = runtime or member["runtime"]
+    policy = member.get("permission_policy") or spec.get("permission_policy")
+    if runtime == "claude-code" and policy == "builtin:auto":
         return "claude-auto"
-    if member["runtime"] == "codex" and member.get("codex_permissions"):
+    if runtime == member["runtime"] == "codex" and member.get("codex_permissions"):
         return "codex-openrig-seat"
     return None
 
 
-def posture_commands(seat):
+def posture_commands(seat, rig, logical):
     return (
-        f"rig seat set-permissions {seat} --mode auto --operator <operator> --reason '{REASON}'; "
-        f"rig seat stop {seat} --reason '{REASON}'; rig seat launch {seat} --fresh --reason '{REASON}'"
+        f"rig policy apply auto --seat {seat} --reason '{REASON}'; "
+        f"rig seat stop {seat} --reason '{REASON}'; rig launch {rig} {logical}"
     )
 
 
-def make_plan(files, full, compact, markers, process_check):
+def rules_commands(seat, rig, logical, missing, shared):
+    first = (
+        ""
+        if shared
+        else ", after saving the member's claude_permissions as JSON in claude-rules.json"
+    )
+    path = (
+        "~/Documents/workflow-engine/rigs/claude-rules/builder.json"
+        if shared
+        else "claude-rules.json"
+    )
+    return (
+        f"missing deny rules: {', '.join(missing)}; "
+        f"for openrig-team-owner@workflow-engine to run{first}: "
+        f"rig seat set-permissions {seat} --rules {path} --reason '{REASON}'; "
+        f"rig seat stop {seat} --reason '{REASON}'; rig launch {rig} {logical}"
+    )
+
+
+def make_plan(files, full, compact, markers, process_check, rules_check=None):
     """Return ordered, observable entries from declared and recorded state."""
     for record in full:
         for field in FULL_FIELDS:
@@ -123,30 +141,64 @@ def make_plan(files, full, compact, markers, process_check):
                     differences.append(f"model differs for {seat}")
                 if differences:
                     result.append(entry("drift", seat, "; ".join(differences)))
-                if record["runtime"] != member["runtime"]:
+                if (
+                    record["runtime"] != member["runtime"]
+                    and record["runtime"] != "claude-code"
+                ):
                     continue
                 if record["intentionallyStopped"] and seat not in markers:
                     continue
-                kind = posture_kind(spec, member)
-                if not kind:
-                    continue
-                good, problem = process_check({"row": record, "kind": kind})
-                if not good:
-                    if seat in markers:
+                kind = posture_kind(spec, member, record["runtime"])
+                if kind:
+                    good, problem = process_check(
+                        {
+                            "row": record,
+                            "kind": kind,
+                            "moved": record["runtime"] != member["runtime"],
+                        }
+                    )
+                    if not good:
+                        if seat in markers and record["runtime"] == member["runtime"]:
+                            result.append(
+                                entry(
+                                    "posture",
+                                    seat,
+                                    problem
+                                    or posture_commands(seat, rig, record["logicalId"]),
+                                    row=record,
+                                    member=member,
+                                    spec=spec,
+                                    activity=activities.get(seat),
+                                )
+                            )
+                        else:
+                            result.append(
+                                entry(
+                                    "posture drift",
+                                    seat,
+                                    posture_commands(seat, rig, record["logicalId"]),
+                                )
+                            )
+                if record["runtime"] == "claude-code" and rules_check is not None:
+                    unheld, error = rules_check(record, member)
+                    if error:
+                        # One unusable shared list is one error, however many
+                        # builders need it.
+                        if not any(e["message"] == error for e in result):
+                            result.append(entry("error", seat, error))
+                    elif unheld:
                         result.append(
                             entry(
-                                "posture",
+                                "rules drift",
                                 seat,
-                                problem or posture_commands(seat),
-                                row=record,
-                                member=member,
-                                spec=spec,
-                                activity=activities.get(seat),
+                                rules_commands(
+                                    seat,
+                                    rig,
+                                    record["logicalId"],
+                                    unheld,
+                                    member["runtime"] == "codex",
+                                ),
                             )
-                        )
-                    else:
-                        result.append(
-                            entry("posture drift", seat, posture_commands(seat))
                         )
             if pod_rows and missing:
                 if all(r["intentionallyStopped"] for r in pod_rows):
@@ -287,6 +339,23 @@ def _json_object(text):
     return value if isinstance(value, dict) else {}
 
 
+def _deny_from_settings(command_line):
+    """Read the last inline Claude settings value, if it has a deny list."""
+    settings = None
+    for index, argument in enumerate(command_line):
+        if argument == "--settings":
+            settings = (
+                command_line[index + 1] if index + 1 < len(command_line) else None
+            )
+        elif argument.startswith("--settings="):
+            settings = argument.split("=", 1)[1]
+    permissions = _json_object(settings or "").get("permissions")
+    if not isinstance(permissions, dict):
+        return []
+    deny = permissions.get("deny")
+    return deny if isinstance(deny, list) else []
+
+
 def _refusal_message(result):
     """Name OpenRig's refusal as rig add's own text output does (add.js 129-131)."""
     if result.get("message"):
@@ -384,32 +453,90 @@ def run_mode(mode, runner, repo, home, processes, output):
             markers = {path.name for path in pending.iterdir() if path.is_file()}
             verified_markers = set()
 
-            def check(info):
-                record, kind = info["row"], info["kind"]
+            agents = {}
+
+            def seat_agent(record):
                 seat = record["canonicalSessionName"]
+                if seat in agents:
+                    return agents[seat]
                 server = record["tmuxServerArgs"]
                 if server is None:
-                    return False, "seat process not found"
+                    agents[seat] = (None, "seat process not found")
+                    return agents[seat]
                 if not isinstance(server, list):
                     raise ValueError("tmuxServerArgs must be a list or null")
                 code, pid_text, _ = command(
                     ["tmux", *server, "list-panes", "-t", seat, "-F", "#{pane_pid}"]
                 )
                 if code:
-                    return False, "seat process not found"
+                    agents[seat] = (None, "seat process not found")
+                    return agents[seat]
                 try:
                     pid = int(pid_text.strip())
                     agent = find_seat_process(pid, processes(pid), record["runtime"])
                 except (ValueError, OSError) as exc:
-                    return False, str(exc) if str(
-                        exc
-                    ) == "several seat processes" else "seat process not found"
+                    problem = (
+                        str(exc)
+                        if str(exc) == "several seat processes"
+                        else "seat process not found"
+                    )
+                    agents[seat] = (None, problem)
+                    return agents[seat]
+                agents[seat] = (agent, "")
+                return agents[seat]
+
+            def check(info):
+                record, kind = info["row"], info["kind"]
+                agent, problem = seat_agent(record)
+                if agent is None:
+                    return False, problem
                 good = _posture_ok(kind, agent["cmdline"])
-                if good and seat in markers:
+                seat = record["canonicalSessionName"]
+                # A right mode on another runtime confirms nothing about the
+                # declared one, so a moved seat keeps its marker.
+                if good and seat in markers and not info.get("moved"):
                     verified_markers.add(seat)
                 return good, "posture missing from seat process"
 
-            planned = make_plan(files, full, compact, markers, check)
+            shared_rules = None
+
+            def builder_rules():
+                nonlocal shared_rules
+                if shared_rules is None:
+                    code, source, error = command(
+                        ["git", "-C", str(repo), "show", f"origin/main:{BUILDER_RULES}"]
+                    )
+                    if code:
+                        shared_rules = (None, error.strip() or f"git show exit {code}")
+                    else:
+                        try:
+                            value = json.loads(source)
+                            if not isinstance(value, dict) or not isinstance(
+                                value.get("deny"), list
+                            ):
+                                raise ValueError("expected an object with a deny list")
+                            shared_rules = (value["deny"], None)
+                        except (ValueError, TypeError) as exc:
+                            shared_rules = (None, str(exc))
+                return shared_rules
+
+            def rules_check(record, member):
+                agent, _ = seat_agent(record)
+                if agent is None:
+                    return None, None
+                if member["runtime"] == "codex":
+                    declared, error = builder_rules()
+                    if error:
+                        return None, f"rules file unreadable: {BUILDER_RULES}: {error}"
+                else:
+                    permissions = member.get("claude_permissions") or {}
+                    declared = permissions.get("deny", [])
+                if not isinstance(declared, list):
+                    declared = []
+                observed = _deny_from_settings(agent["cmdline"])
+                return [rule for rule in declared if rule not in observed], None
+
+            planned = make_plan(files, full, compact, markers, check, rules_check)
         except (ValueError, TypeError, KeyError) as exc:
             say(f"running state unreadable: {exc}")
             return finish(1)
@@ -428,6 +555,9 @@ def run_mode(mode, runner, repo, home, processes, output):
         operator = None
         for item in planned:
             if item["kind"] not in NEEDS_ACTION:
+                continue
+            if item["kind"] == "error":
+                remaining = True
                 continue
             seat = item["seat"]
             if item["kind"] == "add":
@@ -497,11 +627,11 @@ def run_mode(mode, runner, repo, home, processes, output):
             sequence = [
                 [
                     "rig",
-                    "seat",
-                    "set-permissions",
-                    seat,
-                    "--mode",
+                    "policy",
+                    "apply",
                     "auto",
+                    "--seat",
+                    seat,
                     "--operator",
                     operator,
                     "--reason",
@@ -540,6 +670,8 @@ def run_mode(mode, runner, repo, home, processes, output):
                 if record is None or record.get("tmuxServerArgs") is None:
                     good, problem = False, "seat process not found"
                 else:
+                    # The relaunch replaced the process read before the repair.
+                    agents.pop(seat, None)
                     good, problem = check({"row": record, "kind": kind})
             except (ValueError, TypeError, KeyError) as exc:
                 good, problem = False, str(exc)
