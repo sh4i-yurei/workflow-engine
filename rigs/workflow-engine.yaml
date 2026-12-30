@@ -114,8 +114,6 @@ pods:
             "~/Documents/claude-config/.git": write
             "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
-            "~/Documents/codex-config/.git": write
-            "~/Documents/openrig-upstream/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/work-system-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/work": write
@@ -211,8 +209,9 @@ pods:
       # Neither seat publishes: the owner pushes, opens the pull request and merges.
       # The builder's codex_permissions is a filesystem policy. It reads the whole machine but the
       # lockbox, and writes only the worktrees, the git folders of the repositories that builds
-      # run in (a worktree's git folder lives in its main repository; they include codex-config and the
-      # fork clone of upstream OpenRig, because any pod in this rig may take such a build), the slice
+      # run in (a worktree's git folder lives in its main repository; for this pod that includes
+      # codex-config and the fork clone of upstream OpenRig, whose worktrees go under
+      # ~/Documents/worktrees), the slice
       # files under the OpenRig workspace, its seat folder, its pod's queue state, the cache and temporary
       # folders. So it can't write the vault, the team files, the role files or any .claude
       # folder. Network is on because `rig` reaches the daemon over 127.0.0.1, and a Codex
@@ -365,8 +364,6 @@ pods:
             "~/Documents/claude-config/.git": write
             "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
-            "~/Documents/codex-config/.git": write
-            "~/Documents/openrig-upstream/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/token-baseline-and-quick-wins-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/token": write
@@ -483,8 +480,6 @@ pods:
             "~/Documents/claude-config/.git": write
             "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
-            "~/Documents/codex-config/.git": write
-            "~/Documents/openrig-upstream/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/workstation-model-service-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/workstation": write
@@ -601,8 +596,6 @@ pods:
             "~/Documents/claude-config/.git": write
             "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
-            "~/Documents/codex-config/.git": write
-            "~/Documents/openrig-upstream/.git": write
             "~/Documents/jev-decision-layer/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/jev-decision-layer-builder": write
@@ -719,8 +712,6 @@ pods:
             "~/Documents/claude-config/.git": write
             "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
-            "~/Documents/codex-config/.git": write
-            "~/Documents/openrig-upstream/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/code-and-vault-lookup-tools-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/code-and-vault-lookup-tools": write
