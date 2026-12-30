@@ -213,6 +213,9 @@ the fourth from the first clone of a builder, on 2026-12-30.
    - Start its build with `rig workflow instantiate`, as for any build, with `--entry-owner <clone
      address>`. The workflow sends a failed review or a red CI run to the pod's first builder, so the
      reviewer and you return it with `--next-owner <clone address>`. Say so in the root objective.
+   - Two things haven't been run yet as of 2026-12-30: the `--next-owner` return to a clone, and a
+     fork of a builder that is on Codex. The first time you do either, check that it worked, and tell
+     the OpenRig team's owner what you saw.
    - Your own reviewer reviews it. When the build has merged, remove the clone as rule 2 says.
 
 ## When your project closes
