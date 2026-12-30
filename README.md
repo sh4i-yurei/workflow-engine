@@ -712,24 +712,37 @@ When the scanner is missing, fails, takes over 10 seconds for one scan or gives 
 report, `mask` raises `Unchecked`, and the caller must not give out any of those texts. A text over
 32 MiB comes back as `None`.
 
+Keys with a shape of their own are known by the scanner's rules. A typed password has no shape, so
+`mask` finds it by what stands before it, such as `PASSWORD=`, a `--password` option or the start of
+a web address. It reads the value to its end and then judges whether it looks like a password.
+
 It lowers the risk and doesn't remove it. These still pass:
 
 - a secret of a shape no rule knows;
 - the middle lines of a private key without its BEGIN line;
 - most lines of a private key that has no END line and whose lines are shorter than 48 characters;
 - part of a value longer than 8,000 bytes that isn't a private key;
+- the part of a password from its first blank on, when it isn't in quotes;
+- a password that starts with a whole placeholder, path, call or id and goes on with a written `\n`,
+  with `|` and a word, or with `,name=` or `&name=`;
+- part of a password in a web address when it holds a quote, a sign and the same quote again;
+- a password with `/` in it in a web address, where the first `/` ends the host;
+- the rest of a password in quotes when it holds the same quote once, unmarked, with a closing sign,
+  a blank, or a full stop and a blank right after it;
+- a sentence, so also a passphrase of ordinary words, with or without a number among them;
 - many keys and tokens shorter than about 20 characters, because the scanner takes them for ordinary
   words;
-- a value that is wholly a placeholder, such as `$NAME`, `{...}` or `<...>`, one that starts with
-  `${` or `$(`, and an unquoted value that starts with `=`;
-- a value that starts like a call, with four or more small letters and then `(` or `[`, unless a digit
-  stands between letters after that;
-- a value of letters only, or of small letters with signs, in which no two capitals stand together;
+- a value that is wholly `$NAME`, `{...}`, `(...)` or `<...>`, or that starts with `${` or `$(`;
+- a value that starts like a call, with four or more small letters, dots or underscores and then `(`
+  or `[`, unless a digit stands between letters after that;
+- a value with no digit, when it has letters only or small letters with signs and no two capitals
+  stand together;
 - a value with little variety, in which the same few characters come again and again;
-- a password with `/` in it in a web address, where the first `/` ends the host;
 - a token with a no-break space or a terminal's link code inside it.
 
-Some ordinary text is held back by mistake.
+Some ordinary text is held back by mistake. The scanner's own rule for the word `password` takes more
+than `mask`'s own search does, such as a placeholder between `**`. A web address with a port and a
+later `@` before the next blank loses what stands between them.
 
 `tests/test_secret_text.py` runs the real scanner on fakes made at random during the run. It
 downloads the release once and keeps it in `~/.cache/workflow-engine/`.
