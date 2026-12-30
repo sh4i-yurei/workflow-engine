@@ -956,6 +956,72 @@
     wake_cause asks for the newest stop only after deciding_stop_reason has read
     a stop of the same seat from the same table, so a row always comes back and
     the None branch is not taken.
+- mutant: tools.start_brief.x_read__mutmut_2
+  reason: >-
+    Without an encoding the file is read with the locale's, which is UTF-8 where the
+    program runs, so the same text comes out. A test would only pin the locale.
+- mutant: tools.start_brief.x_read__mutmut_4
+  reason: >-
+    Without an encoding the file is read with the locale's, which is UTF-8 where the
+    program runs, so the same text comes out. A test would only pin the locale.
+- mutant: tools.start_brief.x_read__mutmut_6
+  reason: >-
+    UTF-8 and utf-8 are names of one codec.
+- mutant: tools.start_brief.x_slug__mutmut_12
+  reason: >-
+    A slug is lower case and holds no X, so stripping X and - removes what stripping -
+    does.
+- mutant: tools.start_brief.xǁVaultǁfind__mutmut_10
+  reason: >-
+    The flag says whether a note is archived and only breaks a tie between two notes of
+    one name, at the top of 10_Projects and in a numbered folder. Nothing says which of
+    the two a citation means.
+- mutant: tools.start_brief.x_age__mutmut_7
+  reason: >-
+    No age under a minute is printed as anything but 0 min, so a floor of one second
+    prints the same.
+- mutant: tools.start_brief.x_item_text__mutmut_2
+  reason: >-
+    blank is only tested for truth, and None is as false as False.
+- mutant: tools.start_brief.x_item_text__mutmut_33
+  reason: >-
+    blank is only tested for truth, and None is as false as False.
+- mutant: tools.start_brief.x_assemble__mutmut_38
+  reason: >-
+    When no room is short there is nothing to take, so going round the parts once more
+    at 0 removes nothing from any of them.
+- mutant: tools.start_brief.x_assemble__mutmut_39
+  reason: >-
+    When no room is short there is nothing to take, so going round the parts once more
+    at 0 removes nothing from any of them.
+- mutant: tools.start_brief.x_cut__mutmut_18
+  reason: >-
+    The extra first pass shows every line and a cut line as well, which is longer
+    than the whole part, so it never fits.
+- mutant: tools.start_brief.x_decisions__mutmut_9
+  reason: >-
+    The entry it starts with gathers the lines before the first decision and is never
+    read.
+- mutant: tools.start_brief.x_decisions__mutmut_10
+  reason: >-
+    The entry it starts with gathers the lines before the first decision and is never
+    read.
+- mutant: tools.start_brief.x_minimum_size__mutmut_12
+  reason: >-
+    No part fits in 0 or in 1, and both leave no room for the first line, so the same
+    shortest form comes out.
+- mutant: tools.start_brief.x_named_folders__mutmut_22
+  reason: >-
+    Only the keys of the mapping are read.
+- mutant: tools.start_brief.x_named_folders__mutmut_28
+  reason: >-
+    Only the keys of the mapping are read.
+- mutant: tools.start_brief.x_rig__mutmut_30
+  reason: >-
+    UTF-8 and utf-8 are names of one codec.
+- mutant: tools.start_brief.x_rig__mutmut_42
+  reason: >-
+    UTF-8 and utf-8 are names of one codec.
 - mutant: tools.seat_handover.x_marker_path__mutmut_2
   reason: >-
     The extra character it keeps, X, is an ASCII letter, which is kept anyway,

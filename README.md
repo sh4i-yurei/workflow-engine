@@ -306,6 +306,47 @@ rm ~/.local/bin/seat-handover ~/.config/systemd/user/seat-handover.service ~/.co
 systemctl --user daemon-reload
 ```
 
+## Reading a seat's start brief
+
+A fresh seat used to read its whole project note, its charter, all its rows and several
+buildlogs before it did anything. `start-brief` prints an index of them in at most 12,000
+characters, so the seat reads in full only what its next step rests on:
+
+| Part | What it lists |
+|---|---|
+| `next-step` | the next step in the seat's recap, and how old the recap is |
+| `rows` | the seat's open queue rows, ready ones first |
+| `cited` | each decision those rows name by number, with its title |
+| `project`, `standing` | "What it is", and "Where it stands" or "Roadmap", from the project note |
+| `next-items` | the open items under every heading that starts with "Next" |
+| `charter` | the program charter's path and number of decisions |
+| `decisions` | the project note's decisions, newest first, with a mark on each one that was superseded, withdrawn, replaced or amended |
+| `buildlogs` | the latest entry of each of the project's logs |
+| `slices` | the seat's builds that are active, waiting or failed, and the slice folders they and the rows name |
+
+It is an index, not the record. A decision's title can hide a rule, and a build that is stuck
+still shows as active. The first lines name every part that was cut or couldn't be read, and
+such a part says so itself, so an empty part that says `None.` means its source answered.
+
+```bash
+start-brief                                    # the seat it runs in
+start-brief --seat <address>                   # another seat
+start-brief --part decisions                   # one part, whole
+start-brief --part charter                     # the charter's decision titles
+```
+
+It only reads. It exits 1, with one line saying what to read instead, when `rig whoami` can't
+say which seat it is, and 2 for wrong arguments.
+
+Installing it waits for a yes after the merge. From the merged checkout:
+
+```bash
+install -D -m 0755 tools/start_brief.py ~/.local/bin/start-brief
+```
+
+The role files name the command, so they change in a pull request of their own, after the copy is
+installed. To undo it, revert that change first, then `rm ~/.local/bin/start-brief`.
+
 ## Running a job in a pane
 
 A seat runs each job with one line, `job-pane run <item> <job> <log> -- <command>`, from its own
