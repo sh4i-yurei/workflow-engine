@@ -348,8 +348,10 @@ class Part:
     def __init__(self, name, title=""):
         self.name = name
         self.title = title
-        # Lines under the heading that are never cut.
+        # Heading-adjacent lines; source notices can be cut if room runs out.
         self.top = []
+        # Unreadable-source details can be found in full with --part if room runs out.
+        self.notices = []
         self.body = []
 
     def heading(self):
@@ -359,6 +361,7 @@ class Part:
         line = f"[COULD NOT READ: {words(reason, REASON)}]"
         if line not in self.top:
             self.top.append(line)
+            self.notices.append(line)
         self.unreadable = True
 
     def bad(self, message):
@@ -381,28 +384,30 @@ def size(part):
 
 def cut(part, limit, command):
     """The part's text within ``limit``, and whether lines had to be left out."""
-    total = len(part.body)
+    protected = [line for line in part.top if line not in part.notices]
+    optional = [*part.notices, *part.body]
+    total = len(optional)
     if size(part) <= limit or not total:
         return part.whole(), False
 
     def text(shown, note=""):
         left = total - len(shown)
         line = f"[CUT: {left} of {total} lines left out{note}. All of it: {command}]"
-        return "\n".join([part.heading(), *part.top, *shown, line])
+        return "\n".join([part.heading(), *protected, *shown, line])
 
     for left in range(1, total):
-        candidate = text(part.body[: total - left])
+        candidate = text(optional[: total - left])
         if len(candidate) + 2 <= limit:
             return candidate, True
-    first = part.body[0]
+    first = optional[0]
     note = ", 1 line shortened"
     room = limit - len(text([""], note)) - 2
     return text([first[: max(room - 1, 0)] + "…"], note), True
 
 
 def minimum_size(part, command):
-    """The room needed to keep the heading and source notices, even after a cut."""
-    if not part.body:
+    """The room needed to keep protected lines and a cut marker."""
+    if not part.body and not part.notices:
         return size(part)
     shortest, _ = cut(part, 0, command)
     return min(size(part), len(shortest) + 2)
@@ -1089,36 +1094,48 @@ def assemble(seat, note_line, parts, command):
     """The header and the parts, the parts cut to fit ``TOTAL``."""
     unread = [part.name for part in parts if part.unreadable]
     floor = {part.name: minimum_size(part, command(part.name)) for part in parts}
-    give = {
-        part.name: min(size(part), max(LIMITS[part.name], floor[part.name]))
-        for part in parts
-    }
-    # The longest the header can be: every part that may be cut is in its list.
-    may_cut = [p.name for p in parts if p.full or size(p) > LIMITS[p.name]]
-    room = TOTAL - len(header(seat, note_line, may_cut, unread)) - 2
-    room -= sum(give.values())
     by_name = {part.name: part for part in parts}
-    # Source notices cannot be dropped. Take their extra room from cuttable
-    # lines, starting with the parts that receive spare room last.
-    order = (*ROOM_ORDER, "charter")
-    for name in sorted(give, key=order.index, reverse=True):
-        if room >= 0:
-            break
-        removed = min(-room, give[name] - floor[name])
-        give[name] -= removed
-        room += removed
-    for name in ROOM_ORDER:
-        if name in by_name:
-            more = min(max(room, 0), size(by_name[name]) - give[name])
-            give[name] += more
-            room -= more
-    texts, cut_parts = [], []
-    for part in parts:
-        text, was_cut = cut(part, give[part.name], command(part.name))
-        texts.append(text)
-        if was_cut or part.full:
-            cut_parts.append(part.name)
-    return "\n\n".join([header(seat, note_line, cut_parts, unread), *texts])
+    predicted = {p.name for p in parts if p.full or size(p) > LIMITS[p.name]}
+    while True:
+        give = {
+            part.name: min(size(part), max(LIMITS[part.name], floor[part.name]))
+            for part in parts
+        }
+        room = (
+            TOTAL
+            - len(
+                header(
+                    seat,
+                    note_line,
+                    [p.name for p in parts if p.name in predicted],
+                    unread,
+                )
+            )
+            - 2
+        )
+        room -= sum(give.values())
+        # Reserve protected lines and cut markers before giving lines spare room.
+        order = (*ROOM_ORDER, "charter")
+        for name in sorted(give, key=order.index, reverse=True):
+            if room >= 0:
+                break
+            removed = min(-room, give[name] - floor[name])
+            give[name] -= removed
+            room += removed
+        for name in ROOM_ORDER:
+            if name in by_name:
+                more = min(max(room, 0), size(by_name[name]) - give[name])
+                give[name] += more
+                room -= more
+        texts, cut_parts = [], []
+        for part in parts:
+            text, was_cut = cut(part, give[part.name], command(part.name))
+            texts.append(text)
+            if was_cut or part.full:
+                cut_parts.append(part.name)
+        if set(cut_parts) <= predicted:
+            return "\n\n".join([header(seat, note_line, cut_parts, unread), *texts])
+        predicted.update(cut_parts)
 
 
 def brief(asked, part_name):

@@ -539,6 +539,54 @@ def test_unreadable_lines_count_toward_the_whole_brief_limit(world, failure):
     assert "COULD NOT READ: " in sections(out)["header"]
 
 
+@pytest.mark.parametrize("log_count", [28, 100])
+def test_source_notices_and_new_cuts_share_the_whole_limit(world, log_count):
+    line = "word word word word word end"
+    note_with(
+        world,
+        What_it_is="\n".join([line] * 14),
+        Where_it_stands="\n".join([line] * 47),
+        Decisions=decisions_note(35, "Rule"),
+        Next="\n".join(f"- [ ] item number {n} of the list" for n in range(31)),
+    )
+    world.write(world.recap, "## Next step\n" + "\n".join([line] * 65))
+    world.rows(*(row(f"qitem-{n}") for n in range(43)))
+    for number in range(log_count):
+        (world.log.parent / f"openrig-team-{number:02}-log.md").write_bytes(b"\xff")
+
+    out = world.brief()
+    whole_logs = world.brief("--part", "buildlogs")
+
+    assert len(out) <= 12_000
+    assert whole_logs.count("[COULD NOT READ:") == log_count
+    assert "buildlogs" in names(out, "COULD NOT READ: ")
+    if log_count == 100:
+        assert "buildlogs" in names(out, "CUT: ")
+
+
+def test_the_header_counts_parts_cut_only_after_notices_take_room(world):
+    world.monkeypatch.setattr(start_brief, "TOTAL", 650)
+    world.monkeypatch.setattr(
+        start_brief,
+        "LIMITS",
+        {"project": 200, "standing": 200, "buildlogs": 100},
+    )
+    project = start_brief.Part("project")
+    project.body = ["x" * 5] * 30
+    standing = start_brief.Part("standing")
+    standing.body = ["y" * 5] * 30
+    buildlogs = start_brief.Part("buildlogs")
+    buildlogs.top = ["[COULD NOT READ: " + "z" * 110 + "]"]
+    buildlogs.unreadable = True
+
+    out = start_brief.assemble(
+        "s", "note", [project, standing, buildlogs], lambda _: "CMD"
+    )
+
+    assert len(out) <= 650
+    assert names(out, "CUT: ") == ["project", "standing"]
+
+
 def test_a_missing_charter_decisions_heading_is_named(world):
     world.write(world.charter, "## What it is\n\nA charter.\n")
 
