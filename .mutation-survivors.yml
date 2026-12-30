@@ -994,11 +994,6 @@
   reason: >-
     When no room is short there is nothing to take, so going round the parts once more
     at 0 removes nothing from any of them.
-- mutant: tools.start_brief.x_assemble__mutmut_82
-  reason: >-
-    This one times out. With < the loop waits for the header to hold room for more
-    names than are cut, so where < would end it the brief is the one <= gives, and
-    where they match it never ends. No test can finish and see a different brief.
 - mutant: tools.start_brief.x_cut__mutmut_18
   reason: >-
     The extra first pass shows every line and a cut line as well, which is longer
