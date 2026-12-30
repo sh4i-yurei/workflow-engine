@@ -1095,7 +1095,9 @@ def assemble(seat, note_line, parts, command):
     unread = [part.name for part in parts if part.unreadable]
     floor = {part.name: minimum_size(part, command(part.name)) for part in parts}
     by_name = {part.name: part for part in parts}
-    predicted = {p.name for p in parts if p.full or size(p) > LIMITS[p.name]}
+    # The parts whose names the header holds room for. A part is named only once it
+    # is cut, so that a brief with room for all of a part never cuts it.
+    predicted = set()
     while True:
         give = {
             part.name: min(size(part), max(LIMITS[part.name], floor[part.name]))

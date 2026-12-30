@@ -50,7 +50,11 @@ if "sleep" in answer:
     with open(root + "/pids", "a") as stream:
         stream.write(str(os.getpid()) + "\\n")
     time.sleep(answer["sleep"])
+if "stdin" in answer:
+    sys.stdin.read()
 sys.stderr.write(answer.get("err", ""))
+sys.stderr.flush()
+sys.stderr.buffer.write(bytes(answer.get("err_bytes", [])))
 sys.stdout.write(answer.get("out", ""))
 sys.stdout.flush()
 sys.stdout.buffer.write(bytes(answer.get("bytes", [])))
@@ -341,6 +345,8 @@ def test_another_seat_is_asked_for_by_name_and_named_in_every_command(world):
             "rig whoami gave JSON of another shape",
         ),
         ({"out": "[]"}, "rig whoami gave JSON of another shape"),
+        (whoami(pod=""), "rig whoami gave JSON of another shape"),
+        (whoami(rig=7), "rig whoami gave JSON of another shape"),
     ],
 )
 def test_an_unidentified_seat_gets_one_line_and_exit_1(world, answer, reason):
@@ -2018,3 +2024,265 @@ def test_punctuation_around_a_notes_name_does_not_count(world):
     out = world.brief()
 
     assert body(out, "project") == ["found"]
+
+
+# --- The command line and the rig calls ---
+
+
+def test_the_help_says_what_the_program_and_its_options_do(world):
+    world.monkeypatch.setenv("COLUMNS", "200")
+
+    code, out, err = world.run("--help")
+
+    said = " ".join(out.split())
+    assert (code, err) == (0, "")
+    assert said.startswith("usage: start-brief [-h] [--seat SEAT] [--part {")
+    assert "] Print the start brief of an OpenRig seat. options:" in said
+    assert "--seat SEAT another seat's address --part {" in said
+    assert said.endswith("} print one part whole")
+
+
+def test_rig_gets_no_input_from_whoever_starts_the_brief(world):
+    """A rig that reads its input would else wait on the seat's terminal."""
+    world.monkeypatch.setattr(start_brief, "CALL_SECONDS", 2)
+    world.answers[WHOAMI] = {**whoami(), "stdin": True}
+    read, write = os.pipe()  # open, and nothing is ever written
+    kept = os.dup(0)
+    os.dup2(read, 0)
+    try:
+        code, _, err = world.run()
+    finally:
+        os.dup2(kept, 0)
+        for descriptor in (kept, read, write):
+            os.close(descriptor)
+
+    assert (code, err) == (0, "")
+
+
+def test_an_error_that_is_not_utf8_is_still_named(world):
+    world.answers[world.queue()] = {"exit": 1, "err_bytes": list(b"no \xff here\n")}
+
+    out = world.brief()
+
+    assert body(out, "rows") == [
+        "[COULD NOT READ: rig queue list exited 1: no \ufffd here]"
+    ]
+
+
+# --- Room ---
+
+
+def assembled(parts, total, monkeypatch):
+    monkeypatch.setattr(start_brief, "TOTAL", total)
+    return start_brief.assemble("s", "note", parts, lambda name: f"see --part {name}")
+
+
+def made(name, *lines, notices=()):
+    part = start_brief.Part(name)
+    part.body = list(lines)
+    for notice in notices:
+        part.cannot(notice, start_brief.IN_BRIEF)
+    return part
+
+
+def test_a_part_over_its_limit_is_whole_when_the_brief_has_room_for_it(monkeypatch):
+    monkeypatch.setattr(start_brief, "LIMITS", {"project": 20})
+    lines = ["a line of the project"] * 5
+    whole = assembled([made("project", *lines)], 10_000, monkeypatch)
+
+    # The blank line after the last part is allowed for, and isn't printed.
+    out = assembled([made("project", *lines)], len(whole) + 2, monkeypatch)
+
+    assert out == whole
+    assert "CUT" not in out
+
+
+def test_room_is_taken_from_the_last_in_the_order_and_no_more_than_needed(monkeypatch):
+    def parts():
+        return [made("rows", *["r" * 9] * 5), made("charter", *["c" * 9] * 20)]
+
+    whole = assembled(parts(), 10_000, monkeypatch)
+
+    out = assembled(parts(), len(whole), monkeypatch)
+
+    assert part(out, "rows") == "\n".join(["## rows", *["r" * 9] * 5])
+    # 15 characters short: the header's CUT line and the last blank line. Eight lines
+    # of 10 make that up, with the charter's own cut line of 61.
+    assert body(out, "charter") == [
+        *["c" * 9] * 12,
+        "[CUT: 8 of 20 lines left out. All of it: see --part charter]",
+    ]
+
+
+@pytest.mark.parametrize("spare", [0, 1, 7, 60])
+def test_a_brief_short_of_room_fills_it_exactly(monkeypatch, spare):
+    def parts():
+        return [
+            made("rows", "r" * 500),
+            made("buildlogs", "b" * 500),
+            made("project", "p" * 500),
+            made("standing", notices=["n" * 250, "m" * 250]),
+        ]
+
+    shortest = assembled(parts(), 0, monkeypatch)
+    # Each part is counted with a blank line after it, and the last has none.
+    total = len(shortest) + 2 + spare
+
+    out = assembled(parts(), total, monkeypatch)
+
+    assert len(out) + 2 == total
+    assert names(out, "CUT: ") == ["rows", "buildlogs", "project", "standing"]
+
+
+def test_a_brief_with_no_room_keeps_only_a_mark_of_each_long_line(monkeypatch):
+    long = [made("rows", "r" * 500), made("project", "p" * 500)]
+
+    out = assembled(long, 0, monkeypatch)
+
+    for name in ("rows", "project"):
+        assert body(out, name) == [
+            "…",
+            "[CUT: 0 of 1 lines left out, 1 line shortened. "
+            f"All of it: see --part {name}]",
+        ]
+
+
+def test_only_the_part_last_in_the_room_order_is_cut_when_it_can_give_enough(
+    monkeypatch,
+):
+    # The room order is cited, rows, decisions, which is not the alphabet's.
+    parts = [
+        made("rows", *["r" * 99] * 5),
+        made("decisions", *["d" * 99] * 5),
+        made("cited", *["c" * 99] * 5),
+    ]
+    whole = assembled(parts, 10_000, monkeypatch)
+
+    out = assembled(parts, len(whole), monkeypatch)
+
+    assert names(out, "CUT: ") == ["decisions"]
+    assert part(out, "rows") == part(whole, "rows")
+    assert part(out, "cited") == part(whole, "cited")
+
+
+# --- Bad entries, and going on after one ---
+
+
+@pytest.mark.parametrize(
+    "bad, said", [(1, "1 entry has"), (2, "2 entries have")], ids=["one", "two"]
+)
+def test_every_part_that_reads_rows_counts_the_bad_ones(world, bad, said):
+    world.rows(*["not a row"] * bad)
+
+    out = world.brief()
+
+    for name in ("rows", "cited", "slices"):
+        assert body(out, name) == [f"[COULD NOT READ: {said} no qitemId]"]
+
+
+def test_one_bad_build_is_counted_in_the_singular(world):
+    world.builds("active", "text")
+
+    out = world.brief()
+
+    assert body(out, "slices") == [
+        "[COULD NOT READ: 1 entry of rig workflow list --status active has no instanceId]"
+    ]
+
+
+def test_builds_are_listed_after_a_list_that_fails_and_a_build_of_another(world):
+    world.answers[WORKFLOWS[0]] = {"exit": 1}
+    world.builds("waiting", build("X1", pod="other"), build("W1"))
+    world.builds("failed", build("F1"))
+
+    out = world.brief()
+
+    assert body(out, "slices") == [
+        "[COULD NOT READ: rig workflow list --status active exited 1]",
+        "build waiting W1 step build -/-",
+        "build failed F1 step build -/-",
+    ]
+
+
+@pytest.mark.parametrize(
+    "scope, shown",
+    [
+        ({"project": POD, "mission": ["m"], "slice": "s"}, "-/s"),
+        ({"project": POD, "mission": "m", "slice": {"s": 1}}, "m/-"),
+    ],
+)
+def test_a_mission_or_slice_that_is_not_text_is_left_blank(world, scope, shown):
+    world.builds("active", build("A1", scope=scope))
+
+    out = world.brief()
+
+    assert body(out, "slices")[0] == f"build active A1 step build {shown}"
+
+
+def test_a_folder_that_can_not_be_read_does_not_hide_the_next(world):
+    locked = world.workspace / f"projects/{POD}/missions/locked"
+    locked.mkdir(parents=True)
+    world.rows(row("q1", body="locked/slices/a and open/slices/b"))
+    locked.chmod(0)
+    try:
+        out = world.brief()
+    finally:
+        locked.chmod(0o755)
+
+    assert body(out, "slices") == [
+        f"[COULD NOT READ: {locked}/slices/a can't be read]",
+        f"slice {POD}/open/b: folder missing",
+    ]
+
+
+def test_slice_names_keep_their_letters_and_a_single_dot_is_no_folder(world):
+    world.rows(row("q1", body="m/slices/APEX and ./slices/x"))
+
+    out = world.brief()
+
+    assert body(out, "slices") == [f"slice {POD}/m/APEX: folder missing"]
+
+
+def test_other_files_and_an_unreadable_folder_do_not_hide_a_log(world):
+    logs = world.vault / "20_Buildlogs"
+    world.write(logs / "README.md", "not a folder\n")
+    world.write(world.log.parent / "aaa-outline.md", "not a log\n")
+    locked = logs / "aaa"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        out = world.brief()
+    finally:
+        locked.chmod(0o755)
+
+    assert body(out, "buildlogs") == [
+        f"[COULD NOT READ: {locked} can't be read]",
+        "20_Buildlogs/openrig-team/openrig-team-log.md:7 2026-12-02 Second entry",
+    ]
+
+
+def test_the_header_says_when_the_project_note_was_not_read(world):
+    (world.vault / "10_Projects").rename(world.root / "moved")
+
+    out = world.brief()
+
+    assert header_line(out, "Project note: ") == "not read"
+
+
+def test_a_charter_without_decisions_says_only_that(world):
+    world.write(world.charter, "## What it is\n\nA charter.\n")
+
+    out = world.brief()
+
+    assert body(out, "charter") == ["No ## Decisions heading."]
+
+
+def test_the_heading_of_a_recap_with_no_next_step(world):
+    world.write(world.recap, "## Done\n\nx\n")
+    os.utime(world.recap, (NOW - 7200, NOW - 7200))
+
+    out = world.brief()
+
+    assert part(out, "next-step").split("\n")[0] == (
+        f"## next-step: {world.recap}, written 2 h ago"
+    )
