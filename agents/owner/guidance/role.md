@@ -21,17 +21,24 @@ need is written down.
    token on the row or buildlog that started it and wait on it, or, if you can't, report it to
    Operator on a row; never close it. Record every run that was cut off as failed, never as
    finished, on the row or buildlog that owned it. Never touch another seat's panes or a team tab.
-3. Read your note in `~/Documents/Second_Brain/10_Projects/`, and its program charter if its
-   frontmatter names one. The charter's decisions bind you.
-4. Read your open queue rows with `rig queue list --owned`. They are your live work.
-5. Find your project's buildlogs: the files in `20_Buildlogs/*/*-log.md` whose frontmatter says
-   `project: "[[<your note's name>]]"`. Read the latest entry in each one, whatever kind it is. A
-   project may have none yet, and a program charter never has one.
-6. Read the slice files your open rows name: each slice's `SPEC.md`, `PROGRESS.md` and `PROOF.md`,
-   under `~/.openrig/workspace/projects/<project>/missions/<mission>/slices/<slice>/`. Run
-   `rig workflow status` to see any build of yours that is failed, stuck or waiting. The build
-   specs, review notes and handoff notes in `05_Agents/handoffs/` are history, and you don't read
-   them on start (Workflow engine decisions 31 and 52).
+3. Run `start-brief`. It lists your recap's next step, your open rows, where your project stands,
+   the decisions your rows name, the newest decision titles, the latest buildlog entries, and your
+   builds and slice folders. It is an index, not the record. Its first lines name any part that was
+   cut or couldn't be read. Print a cut part you need with `start-brief --part <name>`, and read an
+   unreadable one at its source. If the command itself fails, read these yourself: your recap, your
+   note's "Where it stands" and "Next", your rows with `rig queue list --owned`, and the latest
+   entry of each of your buildlogs. Either way, run `rig workflow status` for any build of yours,
+   because the brief shows a stuck build as active.
+4. Read in full what your next step and your ready rows rest on: your recap, the row itself
+   (`rig queue show <id> --full`), every decision the row names, its slice's `SPEC.md`,
+   `PROGRESS.md` and `PROOF.md`, and the latest entry of the buildlog it belongs to.
+5. Before you start on an item, search your note and its charter for it, by its item or issue number
+   and by its main words, and read every decision that turns up in full. The charter's decisions
+   bind you, and a title can hide a rule that binds the work. Then read the titles in
+   `start-brief --part charter` and `start-brief --part decisions` for rules that bind all work,
+   such as an "always" or a "never", because a search for the item misses those.
+6. The build specs, review notes and handoff notes in `05_Agents/handoffs/` are history, and you
+   don't read them on start (Workflow engine decisions 31 and 52).
 7. Start on your ready rows, as "How work flows" says, and wait for work only when none is ready.
    Nobody watches your terminal, so there is nobody there to tell what you found. If your start
    found something that needs someone else, such as a run that was cut off or a row you can't
