@@ -685,6 +685,55 @@ to `workstation-model-service-owner@workflow-engine` after OpenRig's 30-minute o
 on the laptop with `npm install -g @earendil-works/pi-coding-agent@1.9.1`, so that `pi` is in
 `~/.npm-global/bin`, which the sandbox binds.
 
+## Holding back secrets in text
+
+A key can be pasted into a log or a note, where no file name warns of it. `tools/secret_text.py` cuts
+such values out of a text before the text is given to a model. Its `mask` function takes texts as
+bytes and returns each one with every match replaced by `[held back: possible secret]`, and the
+number of places it replaced. Everything else, line breaks included, stays as it was, except that
+bytes that aren't valid UTF-8 are replaced. Nothing calls it yet; the reader will.
+
+The matching is done by [Betterleaks](https://github.com/betterleaks/betterleaks) 2.0.3 with its own
+rules and the ones in `agents/reader/secret-rules.toml`, which cover forms its rules missed. `mask`
+also looks for private keys itself, because the scanner can miss part of a long one. Install the
+scanner once on each computer that uses `mask`:
+
+```bash
+/usr/bin/python3 tools/secret_text.py install
+```
+
+That downloads the release, checks the archive and the program in it against the SHA-256 hashes in
+the file, and puts the program in `~/.local/share/workflow-engine/betterleaks-2.0.3/`.
+`--archive FILE` uses a copy that is already on the disk. `mask` never downloads anything. It starts
+the scanner with an empty environment, without the options that contact outside services, and with
+comments such as `betterleaks:allow` ignored.
+
+When the scanner is missing, fails, takes over 10 seconds for one scan or gives an incomplete
+report, `mask` raises `Unchecked`, and the caller must not give out any of those texts. A text over
+32 MiB comes back as `None`.
+
+It lowers the risk and doesn't remove it. These still pass:
+
+- a secret of a shape no rule knows;
+- the middle lines of a private key without its BEGIN line;
+- most lines of a private key that has no END line and whose lines are shorter than 48 characters;
+- part of a value longer than 8,000 bytes that isn't a private key;
+- many keys and tokens shorter than about 20 characters, because the scanner takes them for ordinary
+  words;
+- a value that is wholly a placeholder, such as `$NAME`, `{...}` or `<...>`, one that starts with
+  `${` or `$(`, and an unquoted value that starts with `=`;
+- a value that starts like a call, with four or more small letters and then `(` or `[`, unless a digit
+  stands between letters after that;
+- a value of letters only, or of small letters with signs, in which no two capitals stand together;
+- a value with little variety, in which the same few characters come again and again;
+- a password with `/` in it in a web address, where the first `/` ends the host;
+- a token with a no-break space or a terminal's link code inside it.
+
+Some ordinary text is held back by mistake.
+
+`tests/test_secret_text.py` runs the real scanner on fakes made at random during the run. It
+downloads the release once and keeps it in `~/.cache/workflow-engine/`.
+
 ## The checker helper seat
 
 A report can say something its source does not, such as "the tests passed" about a log where one
