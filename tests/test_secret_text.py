@@ -448,6 +448,44 @@ def test_an_empty_password_in_quotes_ends_there(scanner):
     assert mask([text.encode()]) == [Masked(text)]
 
 
+@pytest.mark.parametrize(
+    "template",
+    ['password="" note="{}"\n', 'DB_PASS="" MSG="a1B2 ordinary words here ok"\n'],
+)
+def test_the_quoted_text_after_an_empty_password_is_not_taken_for_it(scanner, template):
+    text = template.format(varied(20))
+    assert mask([text.encode()]) == [Masked(text)]
+
+
+@pytest.mark.parametrize("setting", ["DB_PASS=", "mysql --password "])
+def test_a_password_of_digits_only_is_held_back(scanner, setting):
+    # All nine digits and five of them again: enough variety in every run.
+    value = "".join(secrets.SystemRandom().sample(DIGITS, 9) + secrets.SystemRandom().sample(DIGITS, 5))
+    (result,) = mask([f"{setting}{value}\n".encode()])
+    assert result.held == 1 and not leaks(value, result.text)
+
+
+def test_a_quoted_password_with_a_blank_may_be_followed_by_a_full_stop(scanner):
+    first, second = varied(12), varied(12)
+    (result,) = mask([f'Set DB_PASS="{first} {second}". Then run.\n'.encode()])
+    assert not leaks(first, result.text) and not leaks(second, result.text)
+    assert result.text.endswith('". Then run.\n')
+
+
+@pytest.mark.parametrize("setting", ["DB_PASS=", "mysql --password ", "sshpass -p "])
+def test_all_of_a_quoted_password_is_held_back_with_its_closing_signs(scanner, setting):
+    value = varied(14) + ")]}>."
+    (result,) = mask([f'{setting}"{value}"\n'.encode()])
+    assert result == Masked(f'{setting}"{M}"\n', 1)
+
+
+def test_a_quote_on_a_later_line_does_not_close_a_password(scanner):
+    later = 'then a line\nsay "hi" now\n'
+    value = varied(14)
+    (result,) = mask([f'DB_PASS="{value}\n{later}'.encode()])
+    assert not leaks(value, result.text) and result.text.endswith(f"\n{later}")
+
+
 def letters(count, alphabet):
     return "".join(secrets.SystemRandom().sample(alphabet, count))
 
