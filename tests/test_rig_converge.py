@@ -2235,3 +2235,8 @@ def test_marked_builder_on_claude_keeps_its_marker(tmp_path):
     )
     assert "posture verified" not in output
     assert (tmp_path / ".openrig/state/rig-converge/pending" / BUILDER).exists()
+
+
+def test_a_deny_value_that_is_not_a_list_declares_no_rules(tmp_path):
+    files = declared([member("owner", claude_permissions={"deny": "Agent"})])
+    assert plan_mode(tmp_path, files, [row()], claude_processes("auto")) == (0, "")
