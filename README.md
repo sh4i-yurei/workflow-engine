@@ -353,6 +353,58 @@ rm ~/.local/bin/pytest-tidy ~/.config/systemd/user/pytest-tidy.service ~/.config
 systemctl --user daemon-reload
 ```
 
+## A separate Podman for the builders
+
+A Codex builder's sandbox closes the laptop's own Podman socket, because anything that can use that
+socket can mount any folder into a container. The builders get a second Podman instead. It runs
+inside an unprivileged container, `builder-podman`, that holds none of the laptop's files, so a
+folder that a build asks to mount is looked up in there and not on the laptop.
+
+The first connection to `~/.local/share/builder-podman/podman.sock` starts it. If it stops or
+crashes, the next connection starts it again. In a builder's shell:
+
+```bash
+export XDG_RUNTIME_DIR=$(mktemp -d)
+podman-remote --url unix://$HOME/.local/share/builder-podman/podman.sock run --rm docker.io/library/alpine:3 true
+```
+
+`podman-remote` needs a runtime folder that it can write, and the usual one is closed in the sandbox.
+
+What to know before using it:
+
+- Building an image, running containers, publishing a port on 127.0.0.1 and pushing to a registry
+  there work. `--privileged` is refused, and so are the laptop's devices.
+- `--volume` with a folder of the laptop fails, because that folder doesn't exist in there. Use
+  `podman-remote cp`, a build context or a named volume.
+- All builders share the engine and its limits: 4 GB of memory, four processors and 2,048 processes
+  for everything together. Any builder can read, change and remove another's images, containers and
+  volumes, so put no secret in there. Give what you make names of your own, and remove only that.
+- A timer removes stopped containers, unused images and unused volumes older than two days, once a
+  week. An image counts from the day it was built, so a base image is downloaded again after that.
+  Nothing caps the disk space in between.
+
+Installing it waits for a yes after the merge. Then, from the merged checkout on the host:
+
+```bash
+install -D -m 0644 systemd/builder-podman.containers.conf ~/.config/builder-podman/containers.conf
+install -D -m 0644 -t ~/.config/containers/systemd/ systemd/builder-podman.container
+install -D -m 0644 -t ~/.config/systemd/user/ systemd/builder-podman.socket systemd/builder-podman-prune.service systemd/builder-podman-prune.timer
+systemctl --user daemon-reload
+systemctl --user enable --now builder-podman.socket builder-podman-prune.timer
+```
+
+To undo it, which also deletes the builders' images and containers:
+
+```bash
+systemctl --user disable --now builder-podman.socket builder-podman-prune.timer
+systemctl --user stop builder-podman.service
+rm ~/.config/containers/systemd/builder-podman.container ~/.config/systemd/user/builder-podman.socket
+rm ~/.config/systemd/user/builder-podman-prune.service ~/.config/systemd/user/builder-podman-prune.timer
+rm -r ~/.config/builder-podman ~/.local/share/builder-podman
+systemctl --user daemon-reload
+podman volume rm builder-podman
+```
+
 ## Sampling each seat's context size
 
 `tools/context_sample.py` sends each OpenRig Claude seat's context size to OpenRig about once a

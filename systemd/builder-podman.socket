@@ -1,0 +1,10 @@
+[Unit]
+Description=Socket of the builders' own Podman
+
+[Socket]
+ListenStream=%h/.local/share/builder-podman/podman.sock
+SocketMode=0600
+DirectoryMode=0700
+
+[Install]
+WantedBy=sockets.target

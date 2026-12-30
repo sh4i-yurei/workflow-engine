@@ -1,0 +1,39 @@
+# Podman Quadlet user unit: a second Podman, inside an unprivileged container, for the Codex
+# builders' container work. A folder that a builder asks to mount is looked up inside this
+# container, which holds none of the laptop's files. The first connection to the socket starts it.
+[Unit]
+Description=The builders' own Podman
+Requires=builder-podman.socket
+After=builder-podman.socket
+
+[Container]
+ContainerName=builder-podman
+# Pinned by version and digest. An upgrade edits this line.
+Image=quay.io/podman/stable:v6.2.1-immutable@sha256:1e0371fee6f525d3cc961036a1b5bfe664a2932218aebc461f8264004f7a6896
+# systemd passes the socket in as an open file, so no folder of the laptop is mounted for it.
+Exec=podman system service --time=0
+User=podman
+# A port that a build publishes on 127.0.0.1 has to be reachable from the builder.
+Network=host
+# Containers inside a container need FUSE, a tunnel device and no SELinux label on the outer one.
+AddDevice=/dev/fuse
+AddDevice=/dev/net/tun
+SecurityLabelDisable=true
+Volume=builder-podman:/home/podman/.local/share/containers:U
+Volume=%h/.config/builder-podman/containers.conf:/etc/builder-podman.conf:ro
+Environment=CONTAINERS_CONF_OVERRIDE=/etc/builder-podman.conf
+
+[Service]
+TimeoutStartSec=15min
+# Limits for everything the builders run in it, together.
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=2048
+CPUQuota=400%
+CPUWeight=20
+# Running out of memory ends the process that the kernel picks, not the whole unit.
+OOMPolicy=continue
+
+[Quadlet]
+# Without this the unit waits up to 90 seconds for the network at every start.
+DefaultDependencies=false

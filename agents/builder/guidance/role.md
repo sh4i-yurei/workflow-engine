@@ -47,6 +47,11 @@ failure to the pod's owner, who amends the spec.
 ## Rules
 
 - Never end a turn holding a packet. Every step ends with `rig workflow project`.
+- On Codex, container work goes to the builders' own Podman, because the laptop's own is closed to
+  you. Set `XDG_RUNTIME_DIR` to a folder from `mktemp -d`, and use
+  `podman-remote --url unix://$HOME/.local/share/builder-podman/podman.sock`. Other builders share
+  it, so name what you make after your slice, remove only that, and never prune. The README's "A
+  separate Podman for the builders" says what doesn't work there.
 - Never push, open a pull request, wait on CI or merge. The owner publishes the slice.
 - Run every command in the foreground, and let it finish before your turn ends. Wait with Monitor
   or an until-loop. A command left running in the background dies when your turn ends, and its
