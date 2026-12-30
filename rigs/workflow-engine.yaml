@@ -126,6 +126,30 @@ pods:
             "~/.openrig/shared-docs/rigs/workflow-engine/state/work": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -216,7 +240,7 @@ pods:
       # Neither seat publishes: the owner pushes and opens the pull request. The user merges every
       # pull request, and no agent ever does.
       # The builder's codex_permissions is a filesystem policy. It reads the whole machine but the
-      # lockbox, and writes only the worktrees, the git folder of every code repository under
+      # paths marked deny, and writes only the worktrees, the git folder of every code repository under
       # ~/Documents, the slice files under the OpenRig workspace, its seat folder, its pod's queue
       # state, the cache and temporary folders. So it can't write the vault, the team files, the
       # role files or any .claude folder.
@@ -226,6 +250,9 @@ pods:
       # builder, in the pull request that first gives it work. The vault, Second_Brain, is a git
       # repository too and stays off the list. Only the Vault system's builder has it, because it
       # builds the vault checker.
+      # The denies are those of codex-config's `mark` profile (Workflow upkeep decision 97), with a
+      # few of the same kind added. They are repeated here because this policy replaces that profile
+      # and doesn't add to it. Every Codex builder in every team file has all of them.
       # Network is on because `rig` reaches the daemon over 127.0.0.1, and a Codex
       # sandbox with network off can't (OpenRig #275). That also leaves git push, gh and the web
       # open: Codex has no command deny list, so the role text carries those rules.
@@ -270,6 +297,30 @@ pods:
             "~/.openrig/shared-docs/rigs/workflow-engine/state/openrig": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -393,6 +444,30 @@ pods:
             "~/.openrig/shared-docs/rigs/workflow-engine/state/token": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -516,6 +591,30 @@ pods:
             "~/.openrig/shared-docs/rigs/workflow-engine/state/workstation": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -639,6 +738,30 @@ pods:
             "~/.openrig/shared-docs/rigs/workflow-engine/state/jev": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -761,6 +884,30 @@ pods:
             "~/.openrig/shared-docs/rigs/workflow-engine/state/code-and-vault-lookup-tools": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
