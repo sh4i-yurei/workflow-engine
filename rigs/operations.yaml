@@ -109,10 +109,17 @@ pods:
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
-            "~/Documents/workflow-engine/.git": write
-            "~/Documents/claude-config/.git": write
-            "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/claude-config/.git": write
+            "~/Documents/codex-config/.git": write
+            "~/Documents/dot-github/.git": write
+            "~/Documents/jev-decision-layer/.git": write
+            "~/Documents/keepbreath-contact-api/.git": write
+            "~/Documents/keepbreathing/.git": write
+            "~/Documents/keepbreathing-infra/.git": write
+            "~/Documents/openrig-upstream/.git": write
+            "~/Documents/workflow-engine/.git": write
+            "~/Documents/workflow-engine-backend/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/operations/seats/operations-builder": write
             "~/.openrig/shared-docs/rigs/operations/state/operations": write

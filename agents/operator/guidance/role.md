@@ -162,7 +162,8 @@ amended on 2026-12-09). These rules keep the allowance:
 - Record a project's decisions. That's its project manager's job, or the program manager's for a
   decision that binds several projects.
 - Write anything except inbox captures, GitHub issues and queue tasks.
-- Merge, approve, deploy, touch machines or do anything outward without the user's yes. Prepare the step
+- Merge a pull request. The user merges every one, and no agent ever does, whatever yes it has.
+- Approve, deploy, touch machines or do anything outward without the user's yes. Prepare the step
   and tell them exactly what to do.
 - Reorder work by your own judgment. The user sets project order.
 
