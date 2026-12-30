@@ -23,6 +23,7 @@ import tarfile
 import tempfile
 import threading
 import urllib.request
+import uuid
 
 import pytest
 
@@ -241,14 +242,22 @@ PASSWORD_PLACES = {
 }
 
 
-@pytest.mark.parametrize("sign", "$(){}[]<>*/,;:@!#%&")
-def test_a_password_with_a_sign_in_it_is_held_back(scanner, sign):
+@pytest.mark.parametrize("sign", "$(){}[]<>*/,;:@!#%&\"'`")
+@pytest.mark.parametrize("position", ["start", "middle"])
+def test_a_password_with_a_sign_in_it_is_held_back(scanner, sign, position):
     places = dict(PASSWORD_PLACES)
     if sign == "/":  # A slash ends the name and password of an address.
         del places["database address"]
     halves = {place: varied(20) for place in places}
-    value = {place: f"{half[:10]}{sign}{half[10:]}" for place, half in halves.items()}
-    texts = [f"{before}{value[place]}{after}" for place, (before, after) in places.items()]
+    value = {
+        place: f"{sign}{half}"
+        if position == "start"
+        else f"{half[:10]}{sign}{half[10:]}"
+        for place, half in halves.items()
+    }
+    texts = [
+        f"{before}{value[place]}{after}" for place, (before, after) in places.items()
+    ]
     results = mask([text.encode() for text in texts])
     bad = [
         place
@@ -256,6 +265,14 @@ def test_a_password_with_a_sign_in_it_is_held_back(scanner, sign):
         if result.held != 1 or leaks(value[place], result.text)
     ]
     assert bad == []
+
+
+@pytest.mark.parametrize("separator", [":", "!"])
+@pytest.mark.parametrize("setting", ['export API_KEY="{}"', "client_secret: {}"])
+def test_a_uuid_prefix_does_not_hide_the_rest_of_a_secret(scanner, separator, setting):
+    value = f"{uuid.uuid4()}{separator}{varied(24)}"
+    (result,) = mask([setting.format(value).encode()])
+    assert result.held == 1 and not leaks(value, result.text)
 
 
 @pytest.mark.parametrize(
