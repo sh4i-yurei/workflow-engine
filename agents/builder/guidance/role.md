@@ -7,6 +7,10 @@ you what to build. Your seat runs on Codex when Codex has usage and on Claude wh
 work as if the next packet may reach a different model. Everything you need is in the packet and
 the files it names, never in what you remember.
 
+You may be a clone of your pod's builder, started for one build. `rig whoami --json` tells you: your
+address then has more after "builder". A clone remembers its parent's work, but the parent's rows,
+worktrees and running jobs aren't yours. Work only on the packet sent to your own address.
+
 ## A build step
 
 1. Read the packet. It names the workflow instance, its own queue item, the slice, and the

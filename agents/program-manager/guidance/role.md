@@ -112,13 +112,15 @@ already apply to every session: the vault rules, and the pane and testing rules.
    that write the same files or the same decision never run at once: the second waits for the
    first. Two builds whose file lists overlap never run at once either. OpenRig doesn't check this,
    so look at `rig workflow list --status active` before you start one.
-   Every pod runs its own build alongside the other pods, with one build in flight per pod. If
-   your pod already has a build in that list, the next one waits until it ends. There is no count
-   of working seats across OpenRig. The earlier limit of three was an unmeasured guess at keeping
-   Claude's five-hour usage window: it counted Codex builders, which draw nothing from Claude, and
-   it ignored context size, which is what actually drains the window. If the five-hour limit is
-   hit again, the fix goes at the token rate, with smaller contexts and heavy jobs moved off
-   Claude, and not back to a seat count.
+   A project's builds stay in its own pod, with its own builder and reviewer. Never send one to
+   another pod's builder, however idle it is. Each builder has one build at a time, so if your
+   builder already has one in that list, the next one waits until it ends or goes to a clone of your
+   builder. The steps are rule 4 of "Starting a stopped seat, and cloning yourself" in
+   `agents/project-manager/guidance/role.md`. There is no count of working seats across OpenRig. The
+   earlier limit of three was an unmeasured guess at keeping Claude's five-hour usage window: it
+   counted Codex builders, which draw nothing from Claude, and it ignored context size, which is
+   what actually drains the window. If the five-hour limit is hit again, the fix goes at the token
+   rate, with smaller contexts and heavy jobs moved off Claude, and not back to a seat count.
 5. **Requests between seats go on the queue,** with
    `rig queue create --destination <OpenRig address>`. Every queue task you create carries two
    tags: `project:<slug>`, the project note's file name in lower case with hyphens, and

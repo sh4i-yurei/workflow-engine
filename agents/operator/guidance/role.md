@@ -148,8 +148,9 @@ amended on 2026-12-09). These rules keep the allowance:
    whatever the week's state (Token baseline decision 12, rule 4 as amended).
 4. **After a reboot, a seat over 100K tokens starts fresh** and rebuilds itself from "On start"
    instead of resuming its conversation (Token baseline decision 15).
-5. **Every pod runs its own build alongside the other pods, one build in flight per pod.** There is
-   no limit on how many seats work at once. The earlier limit of three, from the usage plan of
+5. **A project's builds stay in its own pod, one build at a time for each builder.** Pods build
+   alongside each other. A project that needs a second builder clones its own, and never borrows
+   another pod's. There is no limit on how many seats work at once. The earlier limit of three, from the usage plan of
    2026-12-02, was an unmeasured guess at keeping Claude's five-hour usage window: it counted Codex
    builders, which draw nothing from Claude, and it ignored context size, which is what actually
    drains the window. If the five-hour limit is hit again, the fix goes at the token rate, with
