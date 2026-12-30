@@ -110,10 +110,17 @@ pods:
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
-            "~/Documents/workflow-engine/.git": write
-            "~/Documents/claude-config/.git": write
-            "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/claude-config/.git": write
+            "~/Documents/codex-config/.git": write
+            "~/Documents/dot-github/.git": write
+            "~/Documents/jev-decision-layer/.git": write
+            "~/Documents/keepbreath-contact-api/.git": write
+            "~/Documents/keepbreathing/.git": write
+            "~/Documents/keepbreathing-infra/.git": write
+            "~/Documents/openrig-upstream/.git": write
+            "~/Documents/workflow-engine/.git": write
+            "~/Documents/workflow-engine-backend/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/work-system-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/work": write
@@ -206,14 +213,20 @@ pods:
       # decision 13). The builder runs on Codex at the account's default model, because builds go
       # to Codex whenever it has usage (decision 51). While Codex is out, the pod's owner moves it
       # to Claude with `rig seat set-runtime` and notes the switch on the row.
-      # Neither seat publishes: the owner pushes, opens the pull request and merges.
+      # Neither seat publishes: the owner pushes and opens the pull request. The user merges every
+      # pull request, and no agent ever does.
       # The builder's codex_permissions is a filesystem policy. It reads the whole machine but the
-      # lockbox, and writes only the worktrees, the git folders of the repositories that builds
-      # run in (a worktree's git folder lives in its main repository; for this pod that includes the
-      # fork clone of upstream OpenRig, whose worktrees go under ~/Documents/worktrees), the slice
-      # files under the OpenRig workspace, its seat folder, its pod's queue state, the cache and temporary
-      # folders. So it can't write the vault, the team files, the role files or any .claude
-      # folder. Network is on because `rig` reaches the daemon over 127.0.0.1, and a Codex
+      # lockbox, and writes only the worktrees, the git folder of every code repository under
+      # ~/Documents, the slice files under the OpenRig workspace, its seat folder, its pod's queue
+      # state, the cache and temporary folders. So it can't write the vault, the team files, the
+      # role files or any .claude folder.
+      # A worktree keeps its git data in its main repository, so a commit needs that repository's
+      # git folder. Every Codex builder in every team file has the same list of them, because Codex
+      # refuses a wildcard in a write rule. A new code repository gets one line on every Codex
+      # builder, in the pull request that first gives it work. The vault, Second_Brain, is a git
+      # repository too and stays off the list. Only the Vault system's builder has it, because it
+      # builds the vault checker.
+      # Network is on because `rig` reaches the daemon over 127.0.0.1, and a Codex
       # sandbox with network off can't (OpenRig #275). That also leaves git push, gh and the web
       # open: Codex has no command deny list, so the role text carries those rules.
       # Moving the builder back to Claude drops this policy and records no Claude rules, so
@@ -241,11 +254,17 @@ pods:
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
-            "~/Documents/workflow-engine/.git": write
-            "~/Documents/claude-config/.git": write
-            "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/claude-config/.git": write
+            "~/Documents/codex-config/.git": write
+            "~/Documents/dot-github/.git": write
+            "~/Documents/jev-decision-layer/.git": write
+            "~/Documents/keepbreath-contact-api/.git": write
+            "~/Documents/keepbreathing/.git": write
+            "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/openrig-upstream/.git": write
+            "~/Documents/workflow-engine/.git": write
+            "~/Documents/workflow-engine-backend/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/openrig-team-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/openrig": write
@@ -358,10 +377,17 @@ pods:
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
-            "~/Documents/workflow-engine/.git": write
-            "~/Documents/claude-config/.git": write
-            "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/claude-config/.git": write
+            "~/Documents/codex-config/.git": write
+            "~/Documents/dot-github/.git": write
+            "~/Documents/jev-decision-layer/.git": write
+            "~/Documents/keepbreath-contact-api/.git": write
+            "~/Documents/keepbreathing/.git": write
+            "~/Documents/keepbreathing-infra/.git": write
+            "~/Documents/openrig-upstream/.git": write
+            "~/Documents/workflow-engine/.git": write
+            "~/Documents/workflow-engine-backend/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/token-baseline-and-quick-wins-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/token": write
@@ -474,10 +500,17 @@ pods:
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
-            "~/Documents/workflow-engine/.git": write
-            "~/Documents/claude-config/.git": write
-            "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/claude-config/.git": write
+            "~/Documents/codex-config/.git": write
+            "~/Documents/dot-github/.git": write
+            "~/Documents/jev-decision-layer/.git": write
+            "~/Documents/keepbreath-contact-api/.git": write
+            "~/Documents/keepbreathing/.git": write
+            "~/Documents/keepbreathing-infra/.git": write
+            "~/Documents/openrig-upstream/.git": write
+            "~/Documents/workflow-engine/.git": write
+            "~/Documents/workflow-engine-backend/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/workstation-model-service-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/workstation": write
@@ -590,11 +623,17 @@ pods:
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
-            "~/Documents/workflow-engine/.git": write
-            "~/Documents/claude-config/.git": write
-            "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/claude-config/.git": write
+            "~/Documents/codex-config/.git": write
+            "~/Documents/dot-github/.git": write
             "~/Documents/jev-decision-layer/.git": write
+            "~/Documents/keepbreath-contact-api/.git": write
+            "~/Documents/keepbreathing/.git": write
+            "~/Documents/keepbreathing-infra/.git": write
+            "~/Documents/openrig-upstream/.git": write
+            "~/Documents/workflow-engine/.git": write
+            "~/Documents/workflow-engine-backend/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/jev-decision-layer-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/jev": write
@@ -706,10 +745,17 @@ pods:
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
-            "~/Documents/workflow-engine/.git": write
-            "~/Documents/claude-config/.git": write
-            "~/Documents/keepbreathing-infra/.git": write
             "~/Documents/ci-workflows/.git": write
+            "~/Documents/claude-config/.git": write
+            "~/Documents/codex-config/.git": write
+            "~/Documents/dot-github/.git": write
+            "~/Documents/jev-decision-layer/.git": write
+            "~/Documents/keepbreath-contact-api/.git": write
+            "~/Documents/keepbreathing/.git": write
+            "~/Documents/keepbreathing-infra/.git": write
+            "~/Documents/openrig-upstream/.git": write
+            "~/Documents/workflow-engine/.git": write
+            "~/Documents/workflow-engine-backend/.git": write
             "~/.openrig/workspace": write
             "~/.openrig/topology/rigs/workflow-engine/seats/code-and-vault-lookup-tools-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/code-and-vault-lookup-tools": write
