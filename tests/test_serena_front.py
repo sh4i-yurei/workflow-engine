@@ -989,6 +989,15 @@ def test_138_a_base_file_changed_while_it_is_first_read(package, monkeypatch):
     assert len(package.lines("reads")) == 2
 
 
+def test_133_a_checkout_without_typescript_keeps_its_serena(seat):
+    """There are no settings to change, so a second call isn't a reason to start again."""
+    git(seat.tmp, "init", "-q", "py")
+    put(seat.tmp / "py", {"a.py": "x\n"})
+    seat.call(checkout=seat.tmp / "py")
+    assert seat.call(checkout=seat.tmp / "py") == "did None é"
+    assert len(seat.starts()) == 1
+
+
 def test_133_the_last_typescript_file_goes(package):
     """Serena is started again without copies of settings that are no longer there."""
     package.call(checkout=package.wt)

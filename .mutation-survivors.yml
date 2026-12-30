@@ -1421,3 +1421,29 @@
 - mutant: tools.serena_support.x_rules_of__mutmut_93
   reason: >-
     Only the folder that holds this path is used, and any name in the agent's folder has that same folder.
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_5
+  reason: >-
+    The reader starts as an empty string in place of None. It is only ever tested
+    for truth before it is killed, and both are false until a reader has started.
+- mutant: tools.serena_front.xǁSerenaǁfacts__mutmut_5
+  reason: >-
+    The reader's view is asked for with linked as None in place of False. The view
+    only tests it for truth, so the checkout is bound read-only either way.
+- mutant: tools.serena_front.xǁSerenaǁfacts__mutmut_26
+  reason: >-
+    Codec names are not case-sensitive, so UTF-8 and utf-8 encode the same bytes.
+- mutant: tools.serena_front.xǁSerenaǁsettings__mutmut_46
+  reason: >-
+    The empty answer used when no settings file is asked about renames its names
+    key. Names are only read for each settings file in the answer, and it holds
+    none.
+- mutant: tools.serena_front.xǁSerenaǁsettings__mutmut_47
+  reason: >-
+    The empty answer used when no settings file is asked about spells its names key
+    in capitals. Names are only read for each settings file in the answer, and it
+    holds none.
+- mutant: tools.serena_front.xǁSerenaǁwork__mutmut_17
+  reason: >-
+    The thread stops taking jobs after one that the session's end cut short, in
+    place of skipping the rest. The end never clears, so every later job would be
+    skipped unanswered, and Serena is stopped after the loop either way.
