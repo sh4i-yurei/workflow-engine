@@ -1186,3 +1186,11 @@ def test_the_file_ends_with_the_result_of_its_command(monkeypatch):
     with pytest.raises(SystemExit) as raised:
         runpy.run_path(secret_text.__file__, run_name="__main__")
     assert raised.value.code == 2
+
+
+def test_two_quoted_passwords_on_each_of_two_lines_are_held_back(scanner):
+    values = [varied(20) for _ in range(4)]
+    text = 'DB_PASS="{}" OLD_PASS="{}"\nDB_PASS="{}" OLD_PASS="{}"\n'.format(*values)
+    (result,) = mask([text.encode()])
+    assert not any(leaks(value, result.text) for value in values)
+    assert result.text.count("\n") == 2
