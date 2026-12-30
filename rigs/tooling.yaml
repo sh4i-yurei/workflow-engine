@@ -187,6 +187,30 @@ pods:
             "~/.openrig/shared-docs/rigs/tooling/state/workflow": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -315,6 +339,30 @@ pods:
             "~/.openrig/shared-docs/rigs/tooling/state/vault": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -441,6 +489,30 @@ pods:
             "~/.openrig/shared-docs/rigs/tooling/state/diagram": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"

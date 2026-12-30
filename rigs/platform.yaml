@@ -92,8 +92,8 @@ pods:
       # workflow-engine.yaml, which explains the model, the cold start and the permissions. They
       # work in ~/Documents/workflow-engine like that pair, because the owner's workspace folder isn't
       # a git repository and the idle reaper's clean-checkout check fails there. Each build still
-      # runs in the worktree its packet names. This builder's filesystem policy also lets it write
-      # the host's Podman socket folder, so keepbreathing-infra's local driver jobs reach Podman.
+      # runs in the worktree its packet names. The host's Podman socket is closed to it, so the owner
+      # runs keepbreathing-infra's local driver jobs (Workflow upkeep decision 97).
       - id: builder
         agent_ref: "local:../agents/builder"
         runtime: codex
@@ -124,8 +124,31 @@ pods:
             "~/.openrig/topology/rigs/platform/seats/ansible-configuration-management-builder": write
             "~/.openrig/shared-docs/rigs/platform/state/ansible": write
             "~/.cache": write
-            "/run/user/1000/podman": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -249,6 +272,30 @@ pods:
             "~/.openrig/shared-docs/rigs/platform/state/infrastructure": write
             "~/.cache": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -341,9 +388,8 @@ pods:
       # work in ~/Documents/workflow-engine like that pair, because the owner's workspace folder isn't
       # a git repository and the idle reaper's clean-checkout check fails there. Each build still
       # runs in the worktree its packet names.
-      # EngineServ is built from keepbreathing-infra, like the Ansible pod, so this builder's
-      # filesystem policy also lets it write the host's Podman socket folder for that
-      # repository's local driver jobs.
+      # EngineServ is built from keepbreathing-infra, like the Ansible pod, so its owner runs that
+      # repository's local driver jobs too.
       - id: builder
         agent_ref: "local:../agents/builder"
         runtime: codex
@@ -374,8 +420,31 @@ pods:
             "~/.openrig/topology/rigs/platform/seats/engineserv-builder": write
             "~/.openrig/shared-docs/rigs/platform/state/engineserv": write
             "~/.cache": write
-            "/run/user/1000/podman": write
             "~/Documents/lockbox": deny
+            "~/.ansible/galaxy_token": deny
+            "~/.claude/.credentials.json": deny
+            "~/.claude.json": deny
+            "~/.codex/auth.json": deny
+            "~/.config/Bitwarden CLI": deny
+            "~/.config/BraveSoftware": deny
+            "~/.config/chromium": deny
+            "~/.config/google-chrome": deny
+            "~/.config/herdr": deny
+            "~/.gnupg": deny
+            "~/.kimi-code": deny
+            "~/.local/share/kwalletd": deny
+            "~/.mozilla": deny
+            "~/.npmrc": deny
+            "~/.openrig/activity-hook-token": deny
+            "~/.openrig/private": deny
+            "~/.openrig/secrets": deny
+            "~/.pki": deny
+            "~/.ssh": deny
+            "~/.var/app": deny
+            "/home": deny
+            "/run/host": deny
+            "/run/user/1000": deny
+            "/tmp/tmux-1000": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
