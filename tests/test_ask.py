@@ -653,3 +653,119 @@ def test_the_real_sandbox_has_no_network_no_writes_and_no_denied_folder(world):
     command[0] = "/usr/bin/bwrap"
     done = subprocess.run(command, capture_output=True, text=True, timeout=60)
     assert done.stdout.splitlines() == ["Network is unreachable", "Read-only file system", "False ['alpha']"], done.stderr
+
+
+# The parts that run in other processes, run here too
+
+
+@pytest.mark.parametrize(
+    "toml",
+    [
+        None,
+        "default = ",
+        'default = "a"\nfallback = "a"\n[workers.a]\nkind = "nothing"\n',
+        'default = "a"\nfallback = "b"\n[workers.a]\nkind = "claude"\n',
+    ],
+    ids=["missing", "not TOML", "unknown kind", "unknown fallback"],
+)
+def test_bad_worker_settings_are_refused(tmp_path, toml):
+    def git(*args):
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        subprocess.run(["git", "-C", str(tmp_path), *identity, *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    if toml is not None:
+        (tmp_path / "agents/reader").mkdir(parents=True)
+        (tmp_path / "agents/reader/workers.toml").write_text(toml)
+        git("add", ".")
+    git("commit", "-q", "--allow-empty", "-m", "x")
+    with pytest.raises(ask.gatherer.GathererError, match="workers.toml"):
+        ask.load_workers(tmp_path, "HEAD")
+
+
+def test_kimi_without_its_list_cannot_start(world, cli):
+    (world.home / ".kimi-code/config.toml").unlink()
+    world.plans(claude=[["say", "not an event"], ["say", "{}"], *good(world)])
+    code, out, err = cli("which port?")
+    assert code == 0, out
+    assert "list of models can't be read" in err
+
+
+@pytest.fixture
+def chat_config(world, tmp_path):
+    """The config files that `ask` writes for a chat worker, with the server run as it is."""
+
+    def write(url, **spec):
+        out = tmp_path / "chat-out"
+        out.mkdir()
+        server = tmp_path / "server.json"
+        server.write_text(json.dumps({"roots": [str(world.alpha)], "secret_names": [".env"], "out": str(out)}))
+        config = tmp_path / "chat.json"
+        config.write_text(
+            json.dumps(
+                {
+                    "spec": {"kind": "chat", "url": url, "model": "m", **spec},
+                    "server": [sys.executable, str(ROOT / "tools/reader_server.py"), str(server)],
+                    "prompt": "Question: which port?",
+                    "out": str(out),
+                }
+            )
+        )
+        return str(config), out
+
+    return write
+
+
+def test_the_tool_loop_ends_at_an_accepted_answer(chat_config, endpoint, capsys):
+    config, out = chat_config(endpoint, room=450)
+    cited = {"found": True, "answer": "8080.", "citations": [{"path": "guide.md", "line": 2, "contains": "port 8080"}]}
+    Endpoint.replies = [
+        model(content="thinking"),
+        model(("read", '{"path": "guide.md"}'), ("read", '{"path": "guide.md"}'), ("search", "not json")),
+        model(("answer", json.dumps(cited))),
+    ]
+    assert ask.main(["chat-worker", config]) == 0
+    assert json.loads((out / "answer.json").read_text())["answer"] == "8080."
+    said = [m["content"] for m in Endpoint.asked[2]["messages"] if m["role"] == "tool"]
+    assert "8080" in said[0] and said[1] == ask.NO_ROOM and "bad arguments" in said[2]
+
+
+def test_the_tool_loop_stops_after_its_turns(chat_config, endpoint, monkeypatch):
+    monkeypatch.setattr(ask, "CHAT_TURNS", 2)
+    config, out = chat_config(endpoint)
+    Endpoint.replies = [model(), model()]
+    assert ask.chat_worker(config) == 0
+    assert len(Endpoint.asked) == 2 and not (out / "answer.json").exists()
+
+
+def test_the_tool_loop_says_why_the_endpoint_failed(chat_config, endpoint, capsys):
+    config, _ = chat_config(endpoint)
+    Endpoint.replies = [(429, {"error": "slow down"})]
+    assert ask.chat_worker(config) == 1
+    assert "429" in capsys.readouterr().err
+
+
+def test_a_process_that_is_already_gone_is_left_alone():
+    process = subprocess.Popen(["true"], start_new_session=True)
+    process.wait()
+    ask.kill_group(process)
+    assert process.returncode == 0
+
+
+def test_a_signal_becomes_an_exit():
+    with pytest.raises(SystemExit) as raised:
+        ask.stop(signal.SIGTERM, None)
+    assert raised.value.code == 128 + signal.SIGTERM
+
+
+def test_a_text_that_cannot_be_checked_is_not_printed(monkeypatch, tmp_path):
+    monkeypatch.setattr(secret_text, "PROGRAM", tmp_path / "absent")
+    assert ask.clean("port 8080").startswith("NOT ANSWERED:")
+    assert "8080" not in ask.clean("port 8080")
+
+
+def test_the_script_runs_as_a_program(world, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["ask", "count"])
+    with pytest.raises(SystemExit) as raised:
+        runpy.run_path(str(ROOT / "tools/ask.py"), run_name="__main__")
+    assert raised.value.code == 0 and capsys.readouterr().out == "no asks yet\n"

@@ -6,6 +6,7 @@ The server is built in this process, with the real secret scanner.
 import io
 import json
 import os
+import runpy
 import signal
 
 import pytest
@@ -457,3 +458,48 @@ def test_a_file_over_the_limit_is_refused_and_one_at_it_is_read(world, server, m
     found = ok(reader, "search", pattern="needle")
     assert "at.txt:1:needle" in found and "over.txt:1:needle" not in found
     assert "too large to check" in found
+
+
+def test_a_folder_is_not_read_as_a_file(world, server):
+    world.write("sub/a.md", "x\n")
+    assert "not a regular file" in refused(server(), "read", path="sub")
+
+
+def test_a_search_says_when_a_file_could_not_be_read_and_still_counts(world, server):
+    closed = world.write("closed.md", "needle\n")
+    closed.chmod(0)
+    reader = server()
+    assert "some files couldn't be read" in ok(reader, "search", pattern="needle")
+    assert list(reader.searches) == ["needle"]
+
+
+def test_a_search_that_runs_out_of_time_between_files_does_not_count(world, server, monkeypatch):
+    clock = iter([0.0, 0.0, 0.0])
+    monkeypatch.setattr(reader_server.time, "monotonic", lambda: next(clock, 1000.0))
+    reader = server()
+    assert "stopped" in refused(reader, "search", pattern="proxy")
+    assert reader.searches == {}
+
+
+def test_a_batch_of_only_large_files_is_named_and_not_searched(world, server, monkeypatch):
+    monkeypatch.setattr(secret_text, "MAX_BYTES", 2000)
+    monkeypatch.setattr(reader_server, "SEARCH_BATCH", 1)
+    world.write("big.txt", "needle " * 400 + "\n")
+    found = ok(server(), "search", pattern="needle")
+    assert found == f"{world.alpha / 'big.txt'}: too large to check for secrets, not searched"
+
+
+def test_a_result_too_large_to_check_is_not_given(world, server, monkeypatch):
+    monkeypatch.setattr(secret_text, "MAX_BYTES", 10)
+    said = refused(server(), "files")
+    assert "too large to check" in said and "guide" not in said
+
+
+def test_the_script_runs_as_a_program(world, tmp_path, monkeypatch, capsys):
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"roots": [str(world.alpha / "guide.md")], "secret_names": [], "out": str(tmp_path)}))
+    monkeypatch.setattr("sys.argv", ["reader_server.py", str(config)])
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with pytest.raises(SystemExit) as raised:
+        runpy.run_path(str(reader_server.__file__), run_name="__main__")
+    assert raised.value.code == 0
