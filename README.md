@@ -116,8 +116,8 @@ needs the container starts it again through `dev-container.service`.
 `rig-converge apply` adds missing seats only in pods that already have a running seat.
 It applies the declared auto permission posture to a new Claude seat and checks its
 launched process. A seat added by the command has a pending marker until that check
-passes. Existing seats, stopped pods, and undeployed pods are reported without
-changing them. A report-only difference does not make the command fail.
+passes, and a later run repairs a seat that still has its marker. All other existing
+seats, stopped pods, and undeployed pods are reported without changing them. A report-only difference does not make the command fail.
 
 It also reports a running seat whose permissions differ from its team file. It checks each seat on
 the runtime it is on now, and prints one line for each difference with the commands that repair it:
