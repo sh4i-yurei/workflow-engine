@@ -1438,16 +1438,20 @@ def test_the_command_reads_its_own_arguments(world, monkeypatch, capsys):
     assert ask.main() == 0 and capsys.readouterr().out == "no asks yet\n"
 
 
-@pytest.mark.parametrize("length", [70, 90, 200])
-def test_kimi_can_start_however_long_the_temporary_folders_path_is(world, cli, monkeypatch, tmp_path, length):
-    base = tmp_path / ("t" * max(1, length - len(str(tmp_path)) - 1))
-    base.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(base))
-    world.plans(kimi=good(world))
-    code, out, _ = cli("which port?", "--worker", "kimi")
-    assert code == 0, out
-    # A temporary folder that leaves room for the socket is still the one used.
-    assert Path(world.seen("kimi")["cwd"]).is_relative_to(base) == (len(str(base)) <= 77)
+# The socket's path is the temporary folder's and 30 bytes more, and holds 107.
+@pytest.mark.parametrize("length", [77, 78, 200])
+def test_kimi_can_start_however_long_the_temporary_folders_path_is(world, cli, monkeypatch, length):
+    base = Path(tempfile.mkdtemp(prefix="t" * (length - len("/tmp/") - 8), dir="/tmp"))
+    assert len(str(base)) == length
+    try:
+        monkeypatch.setattr(tempfile, "tempdir", str(base))
+        world.plans(kimi=good(world))
+        code, out, _ = cli("which port?", "--worker", "kimi")
+        assert code == 0, out
+        # A temporary folder that leaves room for the socket is still the one used.
+        assert Path(world.seen("kimi")["cwd"]).is_relative_to(base) == (length <= 77)
+    finally:
+        shutil.rmtree(base)
 
 
 def test_the_seats_project_comes_before_one_named_after_the_repository(world, cli, monkeypatch):
