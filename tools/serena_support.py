@@ -21,6 +21,10 @@ ASKER = "workflow-engine/asker"
 MANAGED = Path("/etc/claude-code")
 
 
+AGAIN = 70  # the exit code of an adapter that was asked something after its TypeScript server had gone, and did nothing
+STOPPED = "TypeScript stopped during this call, most likely because it ran out of memory, so its answer isn't given. The next call starts it again"
+
+
 class RenameError(Exception):
     """Why a rename didn't happen; its text goes to the agent."""
 

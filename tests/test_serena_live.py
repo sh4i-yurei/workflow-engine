@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -490,3 +491,146 @@ def test_102_what_can_be_written_in_the_view(tmp_path, linked):
     assert got[:-1] == [*([str(root)] if linked else []), "/tmp/serena", "lo"]
     assert int(got[-1]) < 8  # its own processes, not the machine's
     assert (root / "a").exists() is linked
+
+
+def member(name, **more):
+    return json.dumps({"name": name, "type": "module", "exports": {"./lib": {"types": "./dist/lib.d.ts", "import": "./dist/lib.js"}}, **more})
+
+
+SETTINGS = '{"compilerOptions": {"strict": true, "module": "nodenext", "target": "es2022", "declaration": true, "rootDir": "src", "outDir": "dist", "types": []}, "include": ["src"]}'
+WORKSPACE = {
+    "package.json": '{"private": true, "workspaces": ["packages/*"]}',
+    ".gitignore": "dist/\nnode_modules/\n",
+    "packages/a/package.json": member("@x/a"),
+    "packages/a/tsconfig.json": SETTINGS,
+    "packages/a/src/lib.ts": "export function greet(n: string): string { return n; }\nexport interface Shape { area(): number }\n",
+    "packages/a/src/own.ts": 'import { greet } from "./lib.js";\nexport const own = greet("own");\n',
+    "packages/a/test/lib.test.ts": 'import { greet, type Shape } from "../src/lib.js";\ngreet("a");\nexport class BoxA implements Shape { area() { return 1; } }\n',
+    "packages/b/package.json": member("@x/b", dependencies={"@x/a": "*"}),
+    "packages/b/tsconfig.json": SETTINGS,
+    "packages/b/src/use.ts": 'import { greet } from "@x/a/lib";\nexport const used = greet("b");\n',
+    "packages/b/test/name.test.ts": 'import { greet, type Shape } from "@x/a/lib";\ngreet("name");\nexport class BoxB implements Shape { area() { return 2; } }\n',
+    "packages/b/test/path.test.ts": 'import { greet } from "../../a/src/lib.js";\ngreet("path");\n',
+}
+USES = ["packages/a/src/own.ts", "packages/a/test/lib.test.ts", "packages/b/src/use.ts", "packages/b/test/name.test.ts", "packages/b/test/path.test.ts"]
+LIBRARY = "packages/a/src/lib.ts"
+
+
+def places(answer):
+    """The files a lookup names, one for each symbol it found."""
+    return sorted(re.findall(r'"relative_path": "([^"]+)"', answer))
+
+
+def test_153_tests_and_other_packages_in_the_first_lookup(seat):
+    s = seat(WORKSPACE)
+    answer = s.call("find_referencing_symbols", name_path="greet", relative_path=LIBRARY)
+    assert sorted(set(re.findall(r"packages/[\w./]+\.ts", answer))) == USES, answer
+    assert s.changed(s.wt) == s.changed(s.root) == []
+
+
+def test_154_implementations_in_every_package(seat):
+    s = seat(WORKSPACE)
+    answer = s.call("find_implementations", name_path="Shape", relative_path=LIBRARY)
+    assert places(answer) == ["packages/a/test/lib.test.ts", "packages/b/test/name.test.ts"], answer
+
+
+def test_155_a_first_rename_reaches_the_tests_of_every_package(seat):
+    s = seat(WORKSPACE)
+    assert s.rename("greet", LIBRARY, "hail") == "Renamed greet to hail: 11 places in 6 files. No line still holds the old name."
+    for file, text in WORKSPACE.items():
+        assert (s.wt / file).read_text() == text.replace("greet", "hail")
+    assert s.changed(s.wt) == [f" M {f}" for f in sorted([LIBRARY, *USES])]
+    assert s.changed(s.root) == []
+
+
+def test_156_a_test_is_checked_with_its_packages_settings(seat):
+    s = seat(WORKSPACE)
+    for file in USES:
+        assert json.loads(s.call("get_diagnostics_for_file", relative_path=file)) == {}
+    (s.wt / USES[1]).write_text(WORKSPACE[USES[1]].replace('greet("a")', "greet(1)"))
+    assert "not assignable to parameter of type 'string'" in s.call("get_diagnostics_for_file", relative_path=USES[1])
+
+
+def test_157_settings_replaced_with_the_same_text(seat):
+    """Git replaces a file rather than writing into it, and that takes away what Serena was shown in its place."""
+    s = seat(WORKSPACE)
+    ask = lambda: s.call("find_referencing_symbols", name_path="greet", relative_path=LIBRARY)
+    first = ask()
+    for name in ("a", "b"):
+        settings = s.wt / f"packages/{name}/tsconfig.json"
+        settings.with_name("new").write_text(settings.read_text())
+        settings.with_name("new").replace(settings)
+    time.sleep(3)  # long enough for the TypeScript server to have seen it
+    assert ask() == first and "packages/b/test/path.test.ts" in first
+
+
+def test_162_a_file_git_ignores_is_not_renamed(seat):
+    """The package's own exclude kept these out, and the copy replaces it."""
+    options = '{"compilerOptions": {"strict": true, "module": "nodenext", "target": "es2022", "allowJs": true, "types": []}, "exclude": ["build", "test", "gen/old"]}'
+    use = 'import { greet } from "../src/lib.js";\ngreet("a");\n'
+    s = seat({"package.json": '{"type": "module"}', ".gitignore": "build/\nout/\ngen/\n", "tsconfig.json": options, "src/lib.ts": WORKSPACE[LIBRARY], "test/a.test.ts": use})
+    made = {"build/out.js": use, "test/out/b.js": use.replace("../", "../../"), "gen/old/c.ts": use.replace("../", "../../")}
+    taken = s.wt / "gen/api.ts"  # the package takes this one in, so it is renamed as before
+    taken.parent.mkdir()
+    taken.write_text(use)
+    for name, text in made.items():
+        (s.wt / name).parent.mkdir()
+        (s.wt / name).write_text(text)
+    assert s.rename("greet", "src/lib.ts", "hail").startswith("Renamed greet to hail: 5 places in 3 files.")
+    assert {n: (s.wt / n).read_text() for n in made} == made
+    assert taken.read_text() == use.replace("greet", "hail")
+    assert s.changed(s.wt) == [" M src/lib.ts", " M test/a.test.ts", "!! build/", "!! gen/", "!! test/out/"]
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_163_a_settings_file_that_goes_away_is_not_put_back(tmp_path, linked):
+    root, common = tmp_path / "co", tmp_path / "git"
+    root.mkdir()
+    common.mkdir()
+    fds = [serena_front.in_memory({}) for _ in range(4)]
+    command = serena_front.view(str(root), str(common), linked, fds[:3], [(f"{root}/pkg/tsconfig.json", fds[3])])
+    done = subprocess.run([*command, "true"], pass_fds=fds, capture_output=True, text=True)
+    for fd in fds:
+        os.close(fd)
+    assert done.returncode == 1 and "Can't find source path" in done.stderr
+    assert list(root.iterdir()) == []
+
+
+def server_of(seat):
+    """The TypeScript server's processes under this seat's front."""
+    found = []
+    for pid in tree(seat.p.pid):
+        with contextlib.suppress(OSError):
+            if b"tsserver.js" in Path(f"/proc/{pid}/cmdline").read_bytes():
+                found.append(pid)
+    return found
+
+
+def test_171_typescript_stops_between_calls(seat):
+    s = seat(WORKSPACE)
+    ask = lambda: s.call("find_referencing_symbols", name_path="greet", relative_path=LIBRARY)
+    first, servers = ask(), server_of(s)
+    assert len(servers) == 1 and b"--max-old-space-size=6144" in Path(f"/proc/{servers[0]}/cmdline").read_bytes()
+    os.kill(servers[0], signal.SIGKILL)
+    time.sleep(1)
+    assert ask() == first and "packages/b/test/path.test.ts" in first
+
+
+@pytest.mark.parametrize("tool", ["find_symbol", "find_referencing_symbols", "rename_symbol"])
+def test_172_typescript_stops_during_a_call(seat, tool):
+    s = seat(WORKSPACE)
+    s.call("find_symbol", name_path_pattern="Shape")
+    (server,) = server_of(s)
+    os.kill(server, signal.SIGSTOP)  # held, so that it surely stops before it answers
+    given = {"find_symbol": {"name_path_pattern": "greet"}, "find_referencing_symbols": {"name_path": "greet", "relative_path": LIBRARY}}
+    given["rename_symbol"] = {**given["find_referencing_symbols"], "new_name": "hail"}
+    s.n += 1
+    s.send({"id": s.n, "method": "tools/call", "params": {"name": tool, "arguments": {"checkout": str(s.wt), **given[tool]}}})
+    time.sleep(1)
+    os.kill(server, signal.SIGKILL)
+    answer = json.loads(s.p.stdout.readline())
+    assert answer["id"] == s.n
+    assert "TypeScript stopped during this call" in answer["result"]["content"][0]["text"], answer
+    assert ("nothing changed" in answer["result"]["content"][0]["text"]) is (tool == "rename_symbol")
+    assert s.changed(s.wt) == []
+    assert s.rename("greet", LIBRARY, "hail").startswith("Renamed greet to hail: 11 places in 6 files.")

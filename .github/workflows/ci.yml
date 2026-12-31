@@ -37,3 +37,7 @@ jobs:
         env:
           GATHERER_PI: '1'
         run: python -m pytest tests/test_gatherer_pi.py -p no:cacheprovider -q
+      - name: Run the settings cases against the pinned TypeScript
+        env:
+          TYPESCRIPT: ${{ github.workspace }}/node_modules/typescript
+        run: python -m pytest tests/test_typescript_settings.py -p no:cacheprovider -q

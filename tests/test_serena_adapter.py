@@ -2,6 +2,7 @@
 
 import importlib
 import importlib.metadata
+import inspect
 import runpy
 import subprocess
 import sys
@@ -28,8 +29,32 @@ def serena(monkeypatch):
             return [f"{name_path_pattern}@{within_relative_path}"]
 
     class TypeScript:
+        """One package's answers at a time, as TypeScript gives them: only for the file it is asked about."""
+
+        _crash_message = None
+
         def _create_tsserver_initialization_options(self):
             return self.stock
+
+        def is_ignored_path(self, f):
+            return f.endswith((".py", ".md"))
+
+        @contextmanager
+        def open_file(self, f):
+            self.open.append(f)
+            self.opened.append(f)
+            try:
+                yield
+            finally:
+                self.open.remove(f)
+
+        def request_references(self, *at):
+            self.asked.append(("references", *at, *self.open))
+            return [{"relativePath": f, "range": {"start": {"line": line, "character": column}}} for f, line, column in self.uses]
+
+        def request_implementation(self, *at):
+            self.asked.append(("implementation", *at, *self.open))
+            return getattr(self, "answers", {}).get(at[0], [f"found from {at[0]}"])
 
     def top_level():
         seen.argv = list(sys.argv)
@@ -47,8 +72,24 @@ def serena(monkeypatch):
         def apply_ex(self, log_call=True, catch_exceptions=True, mcp_ctx=None, **kwargs):
             return self.own(log_call, catch_exceptions, mcp_ctx, **kwargs)
 
+    class Lookup(Tool):
+        def create_language_server_symbol_retriever(self):
+            return SimpleNamespace(get_language_server=self.servers.__getitem__)
+
+    class References(Lookup):
+        def apply(self, name_path: str, relative_path: str, include_kinds: list[int] = [], max_answer_chars: int = -1) -> str:  # noqa: B006
+            """Finds references."""
+            seen.found.append(("references", name_path, relative_path, include_kinds, max_answer_chars, *self.servers[relative_path].open))
+            return self.said
+
+    class Implementations(Lookup):
+        def apply(self, name_path: str, relative_path: str, include_info: bool = False) -> str:
+            """Finds implementations."""
+            seen.found.append(("implementations", name_path, relative_path, include_info, *self.servers[relative_path].open))
+            return self.said
+
     parts = {
-        "serena.tools": {"Tool": Tool},
+        "serena.tools": {"Tool": Tool, "FindReferencingSymbolsTool": References, "FindImplementationsTool": Implementations, "RenameSymbolTool": type("Rename", (Tool,), {}), "ToolCallError": type("ToolCallError", (Exception,), {})},
         "serena.task_executor": {"TaskExecutor": type("TaskExecutor", (), {"Task": Task})},
         "serena.code_editor": {"LanguageServerCodeEditor": type("Editor", (), {})},
         "serena.symbol": {"LanguageServerSymbolRetriever": Retriever},
@@ -125,6 +166,7 @@ def editor(serena, root, tmp_path):
             yield
 
         def request_rename_symbol_edit(self, relative_file_path, line, column, new_name):
+            editor.asked()
             assert (relative_file_path, line, column, is_open) == ("src/lib.ts", 0, 16, {"src/lib.ts", "src/use.ts"})
             at = lambda c: {"range": {"start": {"line": 0, "character": c}, "end": {"line": 0, "character": c + 6}}, "newText": new_name}
             return {"changes": {(root / "src/lib.ts").as_uri(): [at(16)], (root / "src/use.ts").as_uri(): [at(0)]}}
@@ -136,7 +178,7 @@ def editor(serena, root, tmp_path):
         {("addTwo", "src/lib.ts"): SimpleNamespace(location=SimpleNamespace(line=0, column=16))}[name, file] if is_open else None
     )
     editor.adapter = adapter
-    editor.asker = {"rules": []}
+    editor.asker, editor.asked = {"rules": []}, lambda: None
     return editor
 
 
@@ -147,7 +189,7 @@ def context(meta):
 def rename_in_a_task(editor, meta="own", **limit):
     """The task that a call queues, as Serena does: the tool runs on one thread, and its task on another."""
     assert hasattr(editor.adapter, "Tool"), "the adapter takes no rules from a tool call"
-    tool = editor.adapter.Tool()
+    tool = editor.adapter.RenameSymbolTool()
     tool.own = lambda *_, **__: editor.adapter.TaskExecutor.Task(lambda: editor.rename_symbol("addTwo", "src/lib.ts", "sum"), "RenameSymbolTool", **limit)
     return tool.apply_ex(mcp_ctx=context({"workflow-engine/asker": editor.asker} if meta == "own" else meta))
 
@@ -166,8 +208,8 @@ def test_24_a_rename(editor, root):
 @pytest.mark.parametrize(
     "stock, want",
     [
-        ({"a": 1}, {"a": 1, "tsserver": {"useSyntaxServer": "never"}}),
-        ({"tsserver": {"path": "/x", "useSyntaxServer": "auto"}}, {"tsserver": {"path": "/x", "useSyntaxServer": "never"}}),
+        ({"a": 1}, {"a": 1, "maxTsServerMemory": 6144, "tsserver": {"useSyntaxServer": "never"}}),
+        ({"tsserver": {"path": "/x", "useSyntaxServer": "auto"}}, {"maxTsServerMemory": 6144, "tsserver": {"path": "/x", "useSyntaxServer": "never"}}),
     ],
 )
 def test_25_one_typescript_server(serena, stock, want):
@@ -217,3 +259,197 @@ def test_48_the_time_limit_counts_from_when_the_call_was_queued(editor, root, mo
 def test_120_a_task_that_no_tool_call_queued(serena):
     # Serena queues tasks of its own as it starts, on a thread no call has passed through.
     assert serena.load().TaskExecutor.Task(lambda: "ran", "startup").run() == "ran"
+
+
+@pytest.fixture
+def lookup(serena, root):
+    """Makes one of the two lookup tools on a checkout with three packages, a file on its own, and a file Serena doesn't cover."""
+    texts = {f"packages/{p}/tsconfig.json": "{}" for p in "abc"}
+    texts |= {f"packages/a/src/{n}.ts": "addTwo();\n" for n in ("lib", "one", "two")} | {"packages/b/test/x.test.ts": "addTwo();\n", "packages/c/no.ts": "x;\n"}
+    texts |= {"packages/b/run.js": "addTwo();\n", "packages/c/built.d.ts": "addTwo;\n", "s.py": "addTwo\n"}
+    for name, text in texts.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    adapter = serena.load()
+
+    def make(tool, server=None):
+        one = getattr(adapter, tool)()
+        one.project, one.said = SimpleNamespace(project_root=str(root)), "said"
+        one.server = server or adapter.TypeScript()
+        one.server.open, one.server.opened, one.server.asked = [], [], []
+        one.servers = {"packages/a/src/lib.ts": one.server, "s.py": one.server}
+        return one
+
+    make.adapter = adapter
+    return make
+
+
+# One of each package's files, then those that TypeScript may not take as part of a package.
+OPENED = ["packages/a/src/lib.ts", "packages/b/test/x.test.ts", "packages/b/run.js", "packages/c/built.d.ts", "src/lib.ts", "src/use.ts"]
+TOOLS = ["FindReferencingSymbolsTool", "FindImplementationsTool"]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_145_a_lookup_has_every_package_that_holds_the_name_open(serena, lookup, tool):
+    one = lookup(tool)
+    assert one.apply("Some/addTwo[1]", "packages/a/src/lib.ts") == "said"
+    assert (one.server.opened, one.server.open) == (OPENED, [])
+    assert serena.found == [
+        ("references", "Some/addTwo[1]", "packages/a/src/lib.ts", [], -1, *OPENED)
+        if tool == TOOLS[0]
+        else ("implementations", "Some/addTwo[1]", "packages/a/src/lib.ts", False, *OPENED)
+    ]
+
+
+def test_146_a_lookup_passes_on_everything_it_was_given(serena, lookup):
+    lookup(TOOLS[0]).apply("addTwo", "packages/a/src/lib.ts", [5], max_answer_chars=9)
+    lookup(TOOLS[1]).apply(name_path="addTwo", relative_path="packages/a/src/lib.ts", include_info=True)
+    assert [found[1:5] for found in serena.found] == [("addTwo", "packages/a/src/lib.ts", [5], 9), ("addTwo", "packages/a/src/lib.ts", True, OPENED[0])]
+
+
+@pytest.mark.parametrize("most, more", [(6, ""), (5, "\n1 more files hold the name and weren't opened, so uses in them may be missing. Search the text for it."), (2, "\n4 more files hold the name and weren't opened, so uses in them may be missing. Search the text for it.")])
+@pytest.mark.parametrize("tool", TOOLS)
+def test_147_a_lookup_that_cannot_open_every_file_says_so(lookup, monkeypatch, tool, most, more):
+    assert lookup.adapter.support.MOST_FILES == 300
+    monkeypatch.setattr(lookup.adapter.support, "MOST_FILES", most)
+    one = lookup(tool)
+    assert one.apply("addTwo", "packages/a/src/lib.ts") == "said" + more
+    assert (one.server.opened, one.server.open) == (OPENED[:most], [])
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_148_a_lookup_that_fails_leaves_no_file_open(lookup, tool):
+    one = lookup(tool)
+    del one.said
+    with pytest.raises(AttributeError, match="said"):
+        one.apply("addTwo", "packages/a/src/lib.ts")
+    assert (one.server.opened, one.server.open) == (OPENED, [])
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_149_a_lookup_in_another_language_is_serenas_own(serena, lookup, tool):
+    one = lookup(tool, SimpleNamespace(is_ignored_path=lambda f: False))  # it has no open_file, so opening one fails
+    assert one.apply("addTwo", "s.py") == "said"
+    assert [found[:3] for found in serena.found] == [("references" if tool == TOOLS[0] else "implementations", "addTwo", "s.py")]
+
+
+def test_150_serena_describes_the_lookups_to_the_agent_as_before(lookup):
+    # Serena makes a tool's description and its inputs from these.
+    references, implementations = (getattr(lookup.adapter, tool).apply for tool in TOOLS)
+    assert (references.__doc__, implementations.__doc__) == ("Finds references.", "Finds implementations.")
+    assert list(inspect.signature(references).parameters) == ["self", "name_path", "relative_path", "include_kinds", "max_answer_chars"]
+    assert inspect.signature(implementations).parameters["include_info"].default is False
+    assert inspect.signature(implementations).return_annotation is str
+
+
+def test_151_implementations_are_asked_for_once_in_each_package(lookup):
+    server = lookup(TOOLS[1]).server
+    server.repository_root_path = lookup(TOOLS[1]).project.project_root
+    server.uses = [("packages/b/test/x.test.ts", 8, 9), ("packages/a/src/two.ts", 1, 2), ("packages/a/src/early.ts", 3, 4), ("src/use.ts", 5, 6)]
+    assert server.request_implementation("packages/a/src/lib.ts", 0, 16) == [
+        "found from packages/a/src/lib.ts",
+        "found from packages/b/test/x.test.ts",
+        "found from src/use.ts",
+    ]
+    # In the package it is defined in, the definition stands for the uses. In the others, one use does, in a file that is open.
+    assert server.asked == [
+        ("implementation", "packages/a/src/lib.ts", 0, 16),
+        ("references", "packages/a/src/lib.ts", 0, 16),
+        ("implementation", "packages/b/test/x.test.ts", 8, 9, "packages/b/test/x.test.ts"),
+        ("implementation", "src/use.ts", 5, 6, "src/use.ts"),
+    ]
+    assert server.open == []
+
+
+def test_154_each_implementation_is_named_once(lookup):
+    """A JavaScript file is opened by itself, so TypeScript is asked twice in its package and answers the same both times."""
+    server = lookup(TOOLS[1]).server
+    server.repository_root_path = lookup(TOOLS[1]).project.project_root
+    server.uses = [("packages/b/test/x.test.ts", 8, 9), ("packages/b/test/helper.js", 1, 1)]
+    server.answers = dict.fromkeys(["packages/b/test/x.test.ts", "packages/b/test/helper.js"], ["found in b"])
+    assert server.request_implementation("packages/a/src/lib.ts", 0, 16) == ["found from packages/a/src/lib.ts", "found in b"]
+    assert [asked[1] for asked in server.asked if asked[0] == "implementation"][1:] == ["packages/b/test/x.test.ts", "packages/b/test/helper.js"]
+
+
+def test_152_implementations_with_no_use_elsewhere(lookup):
+    server = lookup(TOOLS[1]).server
+    server.repository_root_path, server.uses = lookup(TOOLS[1]).project.project_root, []
+    assert server.request_implementation("packages/a/src/lib.ts", 0, 16) == ["found from packages/a/src/lib.ts"]
+    assert server.opened == []
+
+
+STOPPED = "TypeScript stopped during this call, most likely because it ran out of memory, so its answer isn't given. The next call starts it again"
+
+
+def typescript(adapter):
+    """The TypeScript server as Serena starts it."""
+    server = adapter.TypeScript()
+    server.stock = {}
+    server._create_tsserver_initialization_options()
+    return server
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_165_a_lookup_while_typescript_stops_has_no_answer(serena, fails):
+    adapter = serena.load()
+    typescript(adapter)  # an older one, which Serena has replaced
+    server, tool = typescript(adapter), adapter.FindReferencingSymbolsTool()
+
+    def own(*_, **__):
+        server._crash_message = "Exited"
+        if fails:
+            raise ValueError("No symbol matching 'addTwo' found")
+        return "[]"
+
+    tool.own = own
+    with pytest.raises(adapter.ToolCallError, match=f"^{STOPPED}$"):
+        tool.apply_ex()
+
+
+def test_166_a_call_after_typescript_stopped_ends_serena(serena, monkeypatch):
+    adapter, ends = serena.load(), []
+    old = typescript(adapter)
+    server, tool = typescript(adapter), adapter.Tool()
+    tool.own = lambda *_, **__: "said"
+
+    def leave(code):
+        ends.append(code)
+        raise SystemExit
+
+    monkeypatch.setattr(adapter.os, "_exit", leave)
+    old._crash_message = "Exited"  # Serena has another one now
+    assert (tool.apply_ex(), ends) == ("said", [])
+    server._crash_message = "Exited"
+    with pytest.raises(SystemExit):
+        tool.apply_ex()
+    assert ends == [70]
+
+
+@pytest.mark.parametrize("when", ["asked", "found"])
+def test_167_a_rename_while_typescript_stops_changes_nothing(editor, root, when):
+    server = typescript(editor.adapter)
+
+    def stop(*_):
+        server._crash_message = "Exited"
+        if when == "found":
+            raise ValueError("No symbol matching 'addTwo' found")
+
+    if when == "asked":
+        editor.asked = stop
+    else:
+        editor._find_unique_symbol = stop
+    with pytest.raises(Exception, match=f"^nothing changed: {STOPPED}$"):
+        rename_in_a_task(editor).run()
+    assert (root / "src/lib.ts").read_text() == LIB
+
+
+def test_168_a_rename_that_is_done_says_so_when_typescript_stops_after_it(serena):
+    adapter = serena.load()
+    server, tool = typescript(adapter), adapter.RenameSymbolTool()
+
+    def own(*_, **__):
+        server._crash_message = "Exited"
+        return "Renamed"
+
+    tool.own = own
+    assert tool.apply_ex() == "Renamed"
