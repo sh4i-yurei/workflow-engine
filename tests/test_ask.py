@@ -717,7 +717,7 @@ def chat_config(world, tmp_path):
 
 
 def test_the_tool_loop_ends_at_an_accepted_answer(chat_config, endpoint, capsys):
-    config, out = chat_config(endpoint, room=450)
+    config, out = chat_config(endpoint, room=300)
     cited = {"found": True, "answer": "8080.", "citations": [{"path": "guide.md", "line": 2, "contains": "port 8080"}]}
     Endpoint.replies = [
         model(content="thinking"),

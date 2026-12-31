@@ -476,11 +476,12 @@ def chat_worker(config_path):
                     arguments = json.loads(call["function"]["arguments"] or "{}")
                     said = rpc("tools/call", {"name": name, "arguments": arguments})
                     said = said["content"][0]["text"]
+                    if name != "answer" and len(said) > room:
+                        said = NO_ROOM
+                    else:
+                        room -= len(said)
                 except ValueError as error:
                     said = f"bad arguments: {error}"
-                if name != "answer" and len(said) > room:
-                    said = NO_ROOM
-                room -= len(said)
                 messages.append(
                     {"role": "tool", "tool_call_id": call["id"], "content": said}
                 )
