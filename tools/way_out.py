@@ -7,9 +7,11 @@ passes through: no log, no header, no body.
 """
 
 from contextlib import contextmanager, suppress
+import errno
 import http.client
 import os
 import re
+import select
 import socket
 import ssl
 import subprocess
@@ -18,6 +20,10 @@ import time
 
 # The longest a connection to a host may take to be ready.
 OPEN_SECONDS = 10
+# The longest openssl may take over the certificate.
+CERTIFICATE_SECONDS = 30
+# How long a refused caller is still read from, so that the refusal reaches it.
+LINGER_SECONDS = 2
 BODY_BYTES = 32 * 1024 * 1024
 LINE_BYTES = 64 * 1024
 HEADERS = 100
@@ -55,7 +61,6 @@ class Refused(Exception):
     """A request that isn't passed on, with the status that says so."""
 
     def __init__(self, status=400, target=None):
-        super().__init__(status)
         self.status, self.target = status, target
 
 
@@ -73,7 +78,10 @@ class Sockets:
         # Set when what the group is waited for is over, one way or the other.
         self.over = threading.Event()
 
-    def add(self, item):
+    def add(self, item, start=None):
+        """Take a socket or group in. ``start`` is what would open the socket: it is run
+        in the same step, so that a shut either comes first, and nothing is opened, or
+        comes after, and stops what was."""
         with self.lock:
             if self.shut_down:
                 item.close()
@@ -81,6 +89,8 @@ class Sockets:
             if isinstance(item, socket.socket):
                 item = socket.socket(fileno=os.dup(item.fileno()))
             self.held.append(item)
+            if start:
+                start()
 
     def shut(self):
         with self.lock:
@@ -169,17 +179,32 @@ class Incoming:
         return method, target, headers
 
 
+def connected(connection, started):
+    """Wait for a connection that was started without blocking."""
+    if started == errno.EINPROGRESS:
+        # A shut of the socket ends this wait too.
+        waiting = select.poll()
+        waiting.register(connection, select.POLLOUT)
+        waiting.poll()
+        started = connection.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+    if started:
+        raise OSError(started, os.strerror(started))
+    connection.setblocking(True)
+
+
 def connect_tcp(host, register):
-    """A plain connection to port 443 of the host. Each socket is registered before it
-    connects, so that it can be shut while it does."""
+    """A plain connection to port 443 of the host. Each socket is registered in the step
+    that starts it connecting, so that it can be shut from then on."""
     error = OSError(f"{host} has no address")
     for family, kind, protocol, _, address in socket.getaddrinfo(
         host, 443, type=socket.SOCK_STREAM
     ):
         connection = socket.socket(family, kind, protocol)
-        register(connection)
+        connection.setblocking(False)
+        started = []
+        register(connection, lambda: started.append(connection.connect_ex(address)))
         try:
-            connection.connect(address)
+            connected(connection, started[0])
             return connection
         except OSError as failed:
             connection.close()
@@ -189,7 +214,7 @@ def connect_tcp(host, register):
 
 def shown(name):
     """A name the caller chose, as it may be repeated: no query, printable ASCII, short."""
-    name = name.split("?", 1)[0]
+    name = name.partition("?")[0]
     return "".join(c if " " <= c <= "~" else "?" for c in name)[:80]
 
 
@@ -198,7 +223,7 @@ def status_head(status, reason, headers):
         f"HTTP/1.1 {status} {reason}",
         *(f"{name}: {value}" for name, value in headers),
     ]
-    return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1", errors="replace")
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
 
 
 def refuse(connection, status):
@@ -207,12 +232,11 @@ def refuse(connection, status):
         status_head(status, "Refused", [("Content-Length", 0), ("Connection", "close")])
     )
     socket.socket.shutdown(connection, socket.SHUT_WR)
-    connection.settimeout(1)
-    deadline = time.monotonic() + 2
-    # However the reading ends, the answer is out.
-    with suppress(OSError):
-        while time.monotonic() < deadline and connection.recv(65536):
-            pass
+    deadline = time.monotonic() + LINGER_SECONDS
+    while (left := deadline - time.monotonic()) > 0:
+        connection.settimeout(left)
+        if not connection.recv(65536):
+            break
 
 
 class WayOut:
@@ -234,11 +258,10 @@ class WayOut:
         allowed,
         connect=connect_tcp,
         quiet=(),
-        open_seconds=None,
     ):
         self.path, self.certificate, self.key = path, certificate, key
         self.allowed, self.connect, self.quiet = allowed, connect, quiet
-        self.open_seconds = OPEN_SECONDS if open_seconds is None else open_seconds
+
         self.trouble, self.connected, self.refused_certificate = None, False, False
         self.answered = set()
         self.sockets = Sockets()
@@ -263,19 +286,25 @@ class WayOut:
             "-keyout", str(self.key), "-out", str(self.certificate),
         ]  # fmt: skip
         try:
-            # The key is the owner's alone from the moment it exists.
-            subprocess.run(command, check=True, capture_output=True, umask=0o077, timeout=30)
+            # openssl itself makes the key readable by its owner alone.
+            subprocess.run(
+                command, check=True, capture_output=True, timeout=CERTIFICATE_SECONDS
+            )
         except (OSError, subprocess.SubprocessError) as error:
-            raise OSError(f"its certificate can't be made: {type(error).__name__}") from None
+            raise OSError(
+                f"its certificate can't be made: {type(error).__name__}"
+            ) from None
         finally:
             settings.unlink()
 
     def __enter__(self):
         self.make_certificate()
         self.inward = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.inward.minimum_version = ssl.TLSVersion.TLSv1_2
         self.inward.load_cert_chain(self.certificate, self.key)
         self.inward.set_alpn_protocols(["http/1.1"])
         self.outward = ssl.create_default_context()
+        self.outward.minimum_version = ssl.TLSVersion.TLSv1_2
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(str(self.path))
         self.listener.listen()
@@ -289,8 +318,9 @@ class WayOut:
         self.accepting.join()
         self.listener.close()
         self.sockets.shut()
+        # Each of them waits only on a socket or a group that is now shut.
         for thread in self.threads:
-            thread.join(1)
+            thread.join()
         # The worker could write beside these: what it left goes with the run's folder.
         for path in (self.path, self.certificate, self.key):
             with suppress(OSError):
@@ -313,9 +343,7 @@ class WayOut:
             thread.start()
 
     def note(self, trouble):
-        # What fails because the way out is being left is no trouble of the caller's.
-        if not self.sockets.shut_down:
-            self.trouble = trouble
+        self.trouble = trouble
 
     # One connection
 
@@ -336,8 +364,8 @@ class WayOut:
         if head is None:
             return None
         method, target, _ = head
-        host, _, port = target.rpartition(":")
-        if method != "CONNECT" or port != "443" or host not in self.allowed:
+        host = {f"{each}:443": each for each in self.allowed}.get(target)
+        if method != "CONNECT" or host is None:
             if shown(target) not in self.quiet:
                 self.note(f"refused {shown(target)}")
             return refuse(connection, 403)
@@ -345,15 +373,13 @@ class WayOut:
         if incoming.waiting:
             return None
         connection.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-        with self.inward.wrap_socket(
-            connection, server_side=True, do_handshake_on_connect=False
-        ) as inside:
-            try:
-                inside.do_handshake()
-            except ssl.SSLError:
-                if not self.sockets.shut_down:
-                    self.refused_certificate = True
-                return None
+        try:
+            inside = self.inward.wrap_socket(connection, server_side=True)
+        except ssl.SSLError:
+            if not self.sockets.shut_down:
+                self.refused_certificate = True
+            return None
+        with inside:
             self.requests(inside, host, group)
 
     def requests(self, inside, host, group):
@@ -367,7 +393,9 @@ class WayOut:
                 if named is None:
                     self.note(f"refused a request to {host} that can't be read")
                 elif shown(named) not in self.quiet:
-                    self.note(f"refused {shown(host + named)}")
+                    # A path is shown after its host; anything else stands by itself.
+                    whole = host + named if named.startswith("/") else named
+                    self.note(f"refused {shown(whole)}")
                 return refuse(inside, refusal.status)
             if request is None or not self.pass_on(inside, host, group, *request):
                 return None
@@ -406,33 +434,31 @@ class WayOut:
         and the group that shuts it."""
         opening = Sockets()
         group.add(opening)
-        outcome = []
+        # What stands if the way out is left before the thread has anything to say.
+        outcome: list = [ConnectionAbortedError()]
 
         def open_():
             try:
                 plain = self.connect(host, opening.add)
-                secured = self.outward.wrap_socket(
+                outcome[0] = self.outward.wrap_socket(
                     plain,
                     server_hostname=host,
-                    do_handshake_on_connect=False,
                     # A connection that ends without saying so was cut off.
                     suppress_ragged_eofs=False,
                 )
-                secured.do_handshake()
-                outcome.append(secured)
             except Exception as error:
-                outcome.append(error)
+                outcome[0] = error
             finally:
                 opening.over.set()
 
         # A thread of its own, because a name lookup can't be stopped.
         threading.Thread(target=open_, daemon=True).start()
-        if not opening.over.wait(self.open_seconds):
+        if not opening.over.wait(OPEN_SECONDS):
             opening.shut()
             raise TimeoutError
-        if not outcome or isinstance(outcome[0], Exception):
+        if isinstance(outcome[0], Exception):
             opening.shut()
-            raise outcome[0] if outcome else ConnectionAbortedError("left before it was ready")
+            raise outcome[0]
         return outcome[0], opening
 
     def pass_on(self, inside, host, group, method, target, headers, body):
@@ -441,10 +467,9 @@ class WayOut:
             outside, opening = self.ready(host, group)
         except Exception as error:
             self.note(f"couldn't reach {host} ({type(error).__name__})")
-            refuse(inside, 502)
-            return False
+            return refuse(inside, 502)
         with outside, closing(opening):
-            client = http.client.HTTPConnection(host, 443)
+            client = http.client.HTTPConnection(host)
             client.sock, client.auto_open = outside, 0
             try:
                 client.putrequest(
@@ -456,8 +481,7 @@ class WayOut:
                 got = client.getresponse()
             except (OSError, ValueError, http.client.HTTPException) as error:
                 self.note(f"{host} gave no answer ({type(error).__name__})")
-                refuse(inside, 502)
-                return False
+                return refuse(inside, 502)
             with got:
                 if got.status == 200:
                     self.answered.add((host, target))
@@ -482,9 +506,9 @@ class WayOut:
         while True:
             try:
                 data = got.read1(65536)
-                if not data and got.length:
-                    raise http.client.IncompleteRead(data)
             except (OSError, http.client.HTTPException):
+                data = None
+            if data is None or (not data and got.length):
                 self.note(f"{host} cut its answer off")
                 return False
             if not data:
