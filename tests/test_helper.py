@@ -219,7 +219,8 @@ def test_a_quote_that_stayed_wrong_is_printed_as_not_checked(world, run):
     world.plays(*good(world, credits=1)[:1], bad, bad, bad, ["cost", 0.01])
     code, out, _ = run("web-reader", "x")
     assert code == 0
-    assert f"A.\n\n{PAGE}\n  not checked: \"invented\"\n{PAGE}\n  \"Exit 2\"\n\n{LAST}\n" in out
+    # What is printed as a quote is the page's own text: words that aren't on it are not.
+    assert f"A.\n\n{PAGE}\n  not checked\n{PAGE}\n  \"Exit 2\"\n\n{LAST}\n" in out and "invented" not in out
     assert " 1 credit, $0.010\n" in out
 
 

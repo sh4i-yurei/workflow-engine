@@ -342,7 +342,7 @@ def test_a_quote_that_differs_only_in_markdown_and_blanks_is_accepted_and_printe
     said, failed = answer(web, (PAGE, quote))
     assert not failed, said
     assert said == "accepted. Stop now."
-    assert accepted(web.run) == {"found": True, "answer": "It says so.", "quotes": [{"address": PAGE, "quote": printed, "checked": True}]}
+    assert accepted(web.run) == {"found": True, "answer": "It says so.", "quotes": [{"address": PAGE, "quote": printed}]}
 
 
 @pytest.mark.parametrize("quote", ["Exit code 2 means a warning", "exit code 2 means", "PreToolUsehooks", "2 3 = 6", "", "  **  "])
@@ -398,7 +398,7 @@ def test_the_third_answer_is_taken_and_its_bad_quote_marked(web, firecrawl):
         assert answer(web, (PAGE, "invented words"))[1]
     said, failed = answer(web, (PAGE, "invented words"), (PAGE, "real"))
     assert not failed, said
-    assert accepted(web.run)["quotes"] == [{"address": PAGE, "quote": "invented words", "checked": False}, {"address": PAGE, "quote": "real", "checked": True}]
+    assert accepted(web.run)["quotes"] == [{"address": PAGE, "quote": None}, {"address": PAGE, "quote": "real"}]
     assert refused(web, "answer", found=True, answer="again", quotes=[]) == "an answer was already accepted; stop now"
     assert accepted(web.run)["answer"] == "It says so."
 
