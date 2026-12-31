@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 import uuid
 
@@ -991,7 +992,8 @@ def test_two_starts_share_the_lock(fake, monkeypatch):
             "checks",
             str(Path.cwd() / f"job{i}.log"),
             "--",
-            "true",
+            "sleep",
+            "30",
         ]
         for i in (1, 2)
     ]
@@ -1573,7 +1575,9 @@ def test_r2_main_reads_sys_argv(monkeypatch, capsys):
 
 
 def test_r2_run_closes_as_the_named_seat(fake):
-    out = run_limited(["true"], extra=["--seat", "other-owner@workflow-engine"])
+    # A log that can't take the end line keeps the pane, so that run has to close it.
+    keeps = ["sh", "-c", "rm job.log; mkdir job.log"]
+    out = run_limited(keeps, extra=["--seat", "other-owner@workflow-engine"])
     assert (out.returncode, out.stderr) == (0, "")
     assert calls(fake)[-1]["args"][:2] == ["pane", "close"]
     assert len(state(fake)["panes"]) == 7
@@ -1937,3 +1941,90 @@ def test_case13d_control_character_for_other_seat_is_not_refused(pane_env, monke
         == 0
     )
     assert seen(pane_env) == {}
+
+
+# A pane that closes itself
+
+
+def is_open(fake, result):
+    return any(pane["pane_id"] == result["pane_id"] for pane in state(fake)["panes"])
+
+
+def closes(fake, result, seconds=8):
+    """Say whether the pane goes away by itself."""
+    until = time.monotonic() + seconds
+    while is_open(fake, result):
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+@pytest.mark.parametrize("rc", [0, 3, 143])
+def test_a_pane_nobody_waits_for_closes_when_its_job_ends(fake, capsys, rc):
+    assert start(command=("sh", "-c", f"echo out; exit {rc}")) == 0
+    result = handle(capsys)
+    assert closes(fake, result)
+    assert Path(result["log"]).read_text() == (
+        f"out\nAGENT-EXIT-{result['token']} rc={rc}\n"
+    )
+
+
+def test_a_pane_closes_when_the_command_that_waits_for_it_was_killed(fake):
+    go_on = fake / "go-on"
+    waits = f"until [ -e {go_on} ]; do sleep 0.05; done"
+    # Without -u the handle would only come through the pipe when the job has ended.
+    command = [sys.executable, "-u", "-m", "tools.job_pane", "run", "oq8", "checks"]
+    running = subprocess.Popen(
+        [*command, str(fake / "job.log"), "--", "sh", "-c", waits],
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent)},
+    )
+    result = json.loads(running.stdout.readline())
+    running.kill()
+    running.wait()
+    assert is_open(fake, result)
+    go_on.touch()
+    assert closes(fake, result)
+
+
+def test_wait_and_close_work_after_the_pane_closed_itself(fake, capsys):
+    from tools import job_pane
+
+    assert start(["--agent", "claude"], command=("sh", "-c", "exit 4")) == 0
+    result = handle(capsys)
+    assert closes(fake, result)
+    assert job_pane.main(["wait", json.dumps(result)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"outcome": "finished", "rc": 4}
+    assert job_pane.main(["close", json.dumps(result)]) == 0
+    assert capsys.readouterr() == ("", "")
+
+
+def test_a_pane_stays_when_its_log_cannot_take_the_end_line(fake, capsys):
+    logs = fake / "logs"
+    logs.mkdir()
+    from tools import job_pane
+
+    log = str(logs / "job.log")
+    gone = ("sh", "-c", f"rm -rf {logs}; exit 5")
+    assert job_pane.main(["start", "oq8", "checks", log, "--", *gone]) == 0
+    result = handle(capsys)
+    assert wait_limited(result) == {"outcome": "finished", "rc": 5}
+    assert not closes(fake, result, seconds=1)
+
+
+def test_a_checked_script_leaves_neither_pane_nor_copy(fake, capsys):
+    script = marked(fake / "apply.sh", "echo applying\n")
+    digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    assert start(["--expect-sha256", digest], command=(str(script),)) == 0
+    result = handle(capsys)
+    assert closes(fake, result)
+    assert copies(script) == set()
+
+
+def test_only_its_own_pane_closes(fake, capsys):
+    before = [pane["pane_id"] for pane in state(fake)["panes"]]
+    assert start() == 0
+    assert closes(fake, handle(capsys))
+    assert [pane["pane_id"] for pane in state(fake)["panes"]] == before

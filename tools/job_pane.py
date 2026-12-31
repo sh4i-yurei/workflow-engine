@@ -287,6 +287,9 @@ def _start(args, command):
             f"{{ {body}; }} 2>&1 | tee {quoted_log}; "
             f'echo "AGENT-EXIT-{token} rc=${{PIPESTATUS[0]}}" | tee -a {quoted_log}'
         )
+    # The shell ends, so herdr closes the pane whether or not anyone is waiting. A log that
+    # didn't take the end line keeps it: the screen then holds the only copy.
+    typed += " && exit"
     pane = None
     try:
         workspace = _workspace(rig)
