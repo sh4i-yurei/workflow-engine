@@ -117,7 +117,30 @@ pods:
           approval: never
           network_access: true
           filesystem:
-            ":root": read
+            ":minimal": read
+            "~/.codex": read
+            "~/.openrig": read
+            "~/.local/bin": read
+            "~/go/bin": read
+            "~/.cargo/bin": read
+            "~/.rustup": read
+            "~/.local/lib": read
+            "~/.local/share/uv/python": read
+            "~/.local/share/builder-podman": read
+            "~/.npm-global": read
+            "~/.gitconfig": read
+            "~/.config/git": read
+            "~/.config/lumen": read
+            "~/go/pkg": read
+            "~/.local/share/uv/tools": read
+            "~/.local/share/mmdc-obsidian": read
+            "~/.agents": read
+            "~/.claude/skills": read
+            "~/.claude/hooks": read
+            "~/.claude/settings.json": read
+            "~/.ansible": read
+            "~/Documents": read
+            "~/.npm": read
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
@@ -136,6 +159,7 @@ pods:
             "~/.openrig/topology/rigs/workflow-engine/seats/work-system-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/work": write
             "~/.cache": write
+            "/dev/shm": write
             "~/Documents/lockbox": deny
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
@@ -163,6 +187,15 @@ pods:
             "/run/host": deny
             "/run/user/1000": deny
             "/tmp/tmux-1000": deny
+            "~/.codex/.credentials.json": deny
+            "~/.openrig/activity-endpoint.json": deny
+            "~/.claude/projects": deny
+            "~/.claude/sessions": deny
+            "~/.config/microsoft-edge": deny
+            "~/.config/vivaldi": deny
+            "~/.config/opera": deny
+            "~/.local/share/uv/credentials": deny
+            "~/.bash_history": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -252,19 +285,21 @@ pods:
       # to Claude with `rig seat set-runtime` and notes the switch on the row.
       # Neither seat publishes: the owner pushes and opens the pull request. The user merges every
       # pull request, and no agent ever does.
-      # The builder's codex_permissions is a filesystem policy. It reads the whole machine but the
-      # paths marked deny, and writes only the worktrees, the git folder of every code repository under
-      # ~/Documents, the slice files under the OpenRig workspace, its seat folder, its pod's queue
-      # state, the cache and temporary folders. So it can't write the vault, the team files, the
-      # role files or any .claude folder.
+      # The builder's codex_permissions is a filesystem policy. It reads the system places that
+      # Codex calls `:minimal` and the folders listed here, less the paths marked deny. So a new
+      # private folder in the home folder is closed to it from the start, and a tool in a new place
+      # needs a line here before a builder can use it. It writes only the worktrees, the git folder
+      # of every code repository under ~/Documents, the slice files under the OpenRig workspace, its
+      # seat folder, its pod's queue state, the cache, /dev/shm and temporary folders. So it can't
+      # write the vault, the team files, the role files or any .claude folder.
       # A worktree keeps its git data in its main repository, so a commit needs that repository's
       # git folder. Every Codex builder in every team file has the same list of them, because Codex
       # refuses a wildcard in a write rule. A new code repository gets one line on every Codex
       # builder, in the pull request that first gives it work. The vault, Second_Brain, is a git
       # repository too and stays off the list. Only the Vault system's builder has it, because it
       # builds the vault checker.
-      # The denies are those of codex-config's `mark` profile (Workflow upkeep decision 97), with a
-      # few of the same kind added. They are repeated here because this policy replaces that profile
+      # The folders to read and the denies are those of codex-config's `mark` profile (Workflow
+      # upkeep decision 97). They are repeated here because this policy replaces that profile
       # and doesn't add to it. Every Codex builder in every team file has all of them.
       # Network is on because `rig` reaches the daemon over 127.0.0.1, and a Codex
       # sandbox with network off can't (OpenRig #275). That also leaves git push, gh and the web
@@ -290,7 +325,30 @@ pods:
           approval: never
           network_access: true
           filesystem:
-            ":root": read
+            ":minimal": read
+            "~/.codex": read
+            "~/.openrig": read
+            "~/.local/bin": read
+            "~/go/bin": read
+            "~/.cargo/bin": read
+            "~/.rustup": read
+            "~/.local/lib": read
+            "~/.local/share/uv/python": read
+            "~/.local/share/builder-podman": read
+            "~/.npm-global": read
+            "~/.gitconfig": read
+            "~/.config/git": read
+            "~/.config/lumen": read
+            "~/go/pkg": read
+            "~/.local/share/uv/tools": read
+            "~/.local/share/mmdc-obsidian": read
+            "~/.agents": read
+            "~/.claude/skills": read
+            "~/.claude/hooks": read
+            "~/.claude/settings.json": read
+            "~/.ansible": read
+            "~/Documents": read
+            "~/.npm": read
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
@@ -309,6 +367,7 @@ pods:
             "~/.openrig/topology/rigs/workflow-engine/seats/openrig-team-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/openrig": write
             "~/.cache": write
+            "/dev/shm": write
             "~/Documents/lockbox": deny
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
@@ -336,6 +395,15 @@ pods:
             "/run/host": deny
             "/run/user/1000": deny
             "/tmp/tmux-1000": deny
+            "~/.codex/.credentials.json": deny
+            "~/.openrig/activity-endpoint.json": deny
+            "~/.claude/projects": deny
+            "~/.claude/sessions": deny
+            "~/.config/microsoft-edge": deny
+            "~/.config/vivaldi": deny
+            "~/.config/opera": deny
+            "~/.local/share/uv/credentials": deny
+            "~/.bash_history": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -439,7 +507,30 @@ pods:
           approval: never
           network_access: true
           filesystem:
-            ":root": read
+            ":minimal": read
+            "~/.codex": read
+            "~/.openrig": read
+            "~/.local/bin": read
+            "~/go/bin": read
+            "~/.cargo/bin": read
+            "~/.rustup": read
+            "~/.local/lib": read
+            "~/.local/share/uv/python": read
+            "~/.local/share/builder-podman": read
+            "~/.npm-global": read
+            "~/.gitconfig": read
+            "~/.config/git": read
+            "~/.config/lumen": read
+            "~/go/pkg": read
+            "~/.local/share/uv/tools": read
+            "~/.local/share/mmdc-obsidian": read
+            "~/.agents": read
+            "~/.claude/skills": read
+            "~/.claude/hooks": read
+            "~/.claude/settings.json": read
+            "~/.ansible": read
+            "~/Documents": read
+            "~/.npm": read
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
@@ -458,6 +549,7 @@ pods:
             "~/.openrig/topology/rigs/workflow-engine/seats/token-baseline-and-quick-wins-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/token": write
             "~/.cache": write
+            "/dev/shm": write
             "~/Documents/lockbox": deny
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
@@ -485,6 +577,15 @@ pods:
             "/run/host": deny
             "/run/user/1000": deny
             "/tmp/tmux-1000": deny
+            "~/.codex/.credentials.json": deny
+            "~/.openrig/activity-endpoint.json": deny
+            "~/.claude/projects": deny
+            "~/.claude/sessions": deny
+            "~/.config/microsoft-edge": deny
+            "~/.config/vivaldi": deny
+            "~/.config/opera": deny
+            "~/.local/share/uv/credentials": deny
+            "~/.bash_history": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -588,7 +689,30 @@ pods:
           approval: never
           network_access: true
           filesystem:
-            ":root": read
+            ":minimal": read
+            "~/.codex": read
+            "~/.openrig": read
+            "~/.local/bin": read
+            "~/go/bin": read
+            "~/.cargo/bin": read
+            "~/.rustup": read
+            "~/.local/lib": read
+            "~/.local/share/uv/python": read
+            "~/.local/share/builder-podman": read
+            "~/.npm-global": read
+            "~/.gitconfig": read
+            "~/.config/git": read
+            "~/.config/lumen": read
+            "~/go/pkg": read
+            "~/.local/share/uv/tools": read
+            "~/.local/share/mmdc-obsidian": read
+            "~/.agents": read
+            "~/.claude/skills": read
+            "~/.claude/hooks": read
+            "~/.claude/settings.json": read
+            "~/.ansible": read
+            "~/Documents": read
+            "~/.npm": read
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
@@ -607,6 +731,7 @@ pods:
             "~/.openrig/topology/rigs/workflow-engine/seats/workstation-model-service-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/workstation": write
             "~/.cache": write
+            "/dev/shm": write
             "~/Documents/lockbox": deny
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
@@ -634,6 +759,15 @@ pods:
             "/run/host": deny
             "/run/user/1000": deny
             "/tmp/tmux-1000": deny
+            "~/.codex/.credentials.json": deny
+            "~/.openrig/activity-endpoint.json": deny
+            "~/.claude/projects": deny
+            "~/.claude/sessions": deny
+            "~/.config/microsoft-edge": deny
+            "~/.config/vivaldi": deny
+            "~/.config/opera": deny
+            "~/.local/share/uv/credentials": deny
+            "~/.bash_history": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -737,7 +871,30 @@ pods:
           approval: never
           network_access: true
           filesystem:
-            ":root": read
+            ":minimal": read
+            "~/.codex": read
+            "~/.openrig": read
+            "~/.local/bin": read
+            "~/go/bin": read
+            "~/.cargo/bin": read
+            "~/.rustup": read
+            "~/.local/lib": read
+            "~/.local/share/uv/python": read
+            "~/.local/share/builder-podman": read
+            "~/.npm-global": read
+            "~/.gitconfig": read
+            "~/.config/git": read
+            "~/.config/lumen": read
+            "~/go/pkg": read
+            "~/.local/share/uv/tools": read
+            "~/.local/share/mmdc-obsidian": read
+            "~/.agents": read
+            "~/.claude/skills": read
+            "~/.claude/hooks": read
+            "~/.claude/settings.json": read
+            "~/.ansible": read
+            "~/Documents": read
+            "~/.npm": read
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
@@ -756,6 +913,7 @@ pods:
             "~/.openrig/topology/rigs/workflow-engine/seats/jev-decision-layer-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/jev": write
             "~/.cache": write
+            "/dev/shm": write
             "~/Documents/lockbox": deny
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
@@ -783,6 +941,15 @@ pods:
             "/run/host": deny
             "/run/user/1000": deny
             "/tmp/tmux-1000": deny
+            "~/.codex/.credentials.json": deny
+            "~/.openrig/activity-endpoint.json": deny
+            "~/.claude/projects": deny
+            "~/.claude/sessions": deny
+            "~/.config/microsoft-edge": deny
+            "~/.config/vivaldi": deny
+            "~/.config/opera": deny
+            "~/.local/share/uv/credentials": deny
+            "~/.bash_history": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -885,7 +1052,30 @@ pods:
           approval: never
           network_access: true
           filesystem:
-            ":root": read
+            ":minimal": read
+            "~/.codex": read
+            "~/.openrig": read
+            "~/.local/bin": read
+            "~/go/bin": read
+            "~/.cargo/bin": read
+            "~/.rustup": read
+            "~/.local/lib": read
+            "~/.local/share/uv/python": read
+            "~/.local/share/builder-podman": read
+            "~/.npm-global": read
+            "~/.gitconfig": read
+            "~/.config/git": read
+            "~/.config/lumen": read
+            "~/go/pkg": read
+            "~/.local/share/uv/tools": read
+            "~/.local/share/mmdc-obsidian": read
+            "~/.agents": read
+            "~/.claude/skills": read
+            "~/.claude/hooks": read
+            "~/.claude/settings.json": read
+            "~/.ansible": read
+            "~/Documents": read
+            "~/.npm": read
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
@@ -904,6 +1094,7 @@ pods:
             "~/.openrig/topology/rigs/workflow-engine/seats/code-and-vault-lookup-tools-builder": write
             "~/.openrig/shared-docs/rigs/workflow-engine/state/code-and-vault-lookup-tools": write
             "~/.cache": write
+            "/dev/shm": write
             "~/Documents/lockbox": deny
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
@@ -931,6 +1122,15 @@ pods:
             "/run/host": deny
             "/run/user/1000": deny
             "/tmp/tmux-1000": deny
+            "~/.codex/.credentials.json": deny
+            "~/.openrig/activity-endpoint.json": deny
+            "~/.claude/projects": deny
+            "~/.claude/sessions": deny
+            "~/.config/microsoft-edge": deny
+            "~/.config/vivaldi": deny
+            "~/.config/opera": deny
+            "~/.local/share/uv/credentials": deny
+            "~/.bash_history": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
