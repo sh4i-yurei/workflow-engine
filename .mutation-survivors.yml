@@ -1540,3 +1540,19 @@
     The thread stops taking jobs after one that the session's end cut short, in
     place of skipping the rest. The end never clears, so every later job would be
     skipped unanswered, and Serena is stopped after the loop either way.
+- mutant: tools.secret_text.xǁFinderǁ__init____mutmut_3
+  reason: >-
+    Before the first search the two places only have to describe an empty stretch, and from
+    2 to 0 is as empty as from 1 to 0.
+- mutant: tools.secret_text.xǁFinderǁ__call____mutmut_2
+  reason: >-
+    Asked again for the place it last searched from, it searches again and finds the same
+    match. Only the time differs.
+- mutant: tools.secret_text.xǁFinderǁ__call____mutmut_3
+  reason: >-
+    Asked for the place where its match starts, it searches again and finds that match at
+    once. Only the time differs.
+- mutant: tools.secret_text.x_looks_random__mutmut_7
+  reason: >-
+    A value has no word only when it is empty or all blanks. The six blanks give at most 2.6
+    bits a byte, under every threshold, and XXXX gives none, so the answer is no either way.

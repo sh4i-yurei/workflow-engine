@@ -1322,7 +1322,7 @@ def test_a_value_that_is_no_password_does_not_end_the_search(no_findings, first)
         "a1a1a1a1;a1a1a1a1",  # too little variety
         "a1;b2;c3a1;b2;c3",  # little variety, though mixed
         "a1b2c3;da1b2c3;d",  # exactly 3 bits a byte
-        "qwertyuiop;asdfgh",  # small letters and a sign, no digit
+        "qwertyuiop!asdfgh",  # small letters and a sign, no digit
         "A!B#C$D%E^F&G*H?",  # capitals and signs, none together, no small letter
     ],
 )
