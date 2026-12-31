@@ -300,7 +300,7 @@ class Values:
         if not match:
             return None
         end = match.start(1) if match.re.groups else match.start()
-        return end if start <= end < self.end(self.line_end, start) else None
+        return end if start <= end <= self.end(self.line_end, start) else None
 
     def read(self, at):
         """Where the value that starts here starts and ends, and whether quotes close it.

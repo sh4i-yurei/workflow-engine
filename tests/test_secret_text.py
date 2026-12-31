@@ -11,6 +11,7 @@ import http.server
 import io
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import secrets
@@ -1232,3 +1233,129 @@ def test_two_quoted_passwords_on_each_of_two_lines_are_held_back(scanner):
     (result,) = mask([text.encode()])
     assert not any(leaks(value, result.text) for value in values)
     assert result.text.count("\n") == 2
+
+
+# The patterns for ordinary values are built when the module loads, so these call the builder.
+@pytest.mark.parametrize(
+    "value",
+    [
+        b"abc",
+        b"de",
+        b'"abc"',
+        b"f'abc'",
+        b'rb"abc"',
+        b"\\*=abc",
+        b"abc\"'`\\,;:.)]}>&*",
+        b"abc\\nand more\nlines",
+        b"abc\\r",
+        b"abc\\tx",
+        b"abc|grep",
+        b"abc,Name_x=1 2",
+        b"abc&page=2",
+    ],
+)
+def test_a_whole_value_may_have_the_text_around_it(value):
+    assert secret_text.whole_value(rb"abc", rb"de").fullmatch(value)
+
+
+@pytest.mark.parametrize("value", [b"abcZ", b"Zabc", b'F"abc', b"abc,=1", b"abc\\x"])
+def test_a_whole_value_has_nothing_else_around_it(value):
+    assert not secret_text.whole_value(rb"abc", rb"de").fullmatch(value)
+
+
+def test_a_finder_gives_the_next_match_from_any_place():
+    pattern, data = re.compile(rb" "), b"a b cd e"
+    find = secret_text.Finder(pattern, data)
+    for at in (1, 1, 2, 3, 3, 4, 7, 2):
+        found, expected = find(at), pattern.search(data, at)
+        assert (found and found.span()) == (expected and expected.span())
+
+
+@pytest.fixture
+def no_findings(stand_in):
+    """A scanner that finds nothing, so only the module's own search holds anything back."""
+    stand_in(answering([]))
+
+
+@pytest.mark.parametrize("end", ['\\\\', '""', '\\"'])
+def test_a_quoted_password_ends_right_before_its_closing_quote(no_findings, end):
+    value = varied(14) + end
+    (result,) = mask([f'DB_PASS="{value}"\n'.encode()])
+    assert result == Masked(f'DB_PASS="{M}"\n', 1)
+
+
+def test_an_empty_password_in_escaped_json_takes_nothing_after_it(no_findings):
+    text = f'{{\\"password\\":\\"\\",\\"note\\":\\"{varied(20)}\\"}}\n'
+    assert mask([text.encode()]) == [Masked(text)]
+
+
+def test_a_quoted_password_of_8000_bytes_is_held_back_whole(no_findings):
+    value = some(8000)
+    (result,) = mask([f'DB_PASS="{value}"\n'.encode()])
+    assert result == Masked(f'DB_PASS="{M}"\n', 1)
+
+
+@pytest.mark.parametrize("setting", ["DB_PASS=", "mysql --password "])
+@pytest.mark.parametrize("last", ["", "X"])
+def test_the_signs_that_close_the_text_around_a_password_stay(no_findings, setting, last):
+    value = varied(14).replace("X", "Z") + last
+    (result,) = mask([f"({setting}{value}).]}}>\n".encode()])
+    assert result == Masked(f"({setting}{M}).]}}>\n", 1)
+
+
+def odd():
+    """A password with a sign in it, which only the module's own search finds."""
+    return f"{varied(8)};{varied(8)}"
+
+
+@pytest.mark.parametrize("first", ["a1;b2", "aaaaaaaaaaaaaaaa"])
+def test_a_value_that_is_no_password_does_not_end_the_search(no_findings, first):
+    value = odd()
+    (result,) = mask([f"mysql --password {first}\nmysql --password {value}\n".encode()])
+    assert result == Masked(f"mysql --password {first}\nmysql --password {M}\n", 1)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "a1;B2;c3;D4",  # too short
+        "a1a1a1a1;a1a1a1a1",  # too little variety
+        "a1;b2;c3a1;b2;c3",  # little variety, though mixed
+        "a1b2c3;da1b2c3;d",  # exactly 3 bits a byte
+        "qwertyuiop;asdfgh",  # small letters and a sign, no digit
+        "A!B#C$D%E^F&G*H?",  # capitals and signs, none together, no small letter
+    ],
+)
+def test_a_value_without_a_passwords_length_variety_or_mix_is_kept(no_findings, value):
+    text = f"then run mysql --password {value}\n"
+    assert mask([text.encode()]) == [Masked(text)]
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "@db.internal/app mail admin@example.com\n",
+        "@db.internal/x@example.com\n",
+    ],
+)
+def test_the_password_of_an_address_ends_before_a_blank_or_slash(no_findings, after):
+    value = odd()
+    (result,) = mask([f"postgres://app:{value}{after}".encode()])
+    assert result == Masked(f"postgres://app:{M}{after}", 1)
+
+
+def test_an_address_in_a_list_ends_at_its_quote(no_findings):
+    text = '{"url":"http://docs:welcome-page","mail":"admin@example.com"}\n'
+    assert mask([text.encode()]) == [Masked(text)]
+
+
+def test_a_port_does_not_end_the_search_for_addresses(no_findings):
+    value = odd()
+    first = '"http://localhost:8080" then'
+    (result,) = mask([f"{first} postgres://app:{value}@db.internal/app\n".encode()])
+    assert result == Masked(f"{first} postgres://app:{M}@db.internal/app\n", 1)
+
+
+def test_a_password_of_six_bytes_in_an_address_is_held_back(no_findings):
+    (result,) = mask([b"postgres://app:q;7!zK@db.internal/app\n"])
+    assert result == Masked(f"postgres://app:{M}@db.internal/app\n", 1)
