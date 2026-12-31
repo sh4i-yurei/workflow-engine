@@ -38,10 +38,11 @@ seen = {"argv": argv, "pid": os.getpid(), "stdin": sys.stdin.read(), "cwd": os.g
         "system": Path(after("--system-prompt-file")).read_text(),
         "run": str(Path(after("--system-prompt-file")).parent), "results": []}
 def save():
-    part = plan / f"seen.{os.getpid()}.part"
-    part.write_text(json.dumps(seen))
-    part.replace(plan / "seen.json")
-    (plan / f"seen.{os.getpid()}.json").write_text(json.dumps(seen))
+    # Each file is put in place whole: a case reads them while this writes.
+    for name in ("seen.json", f"seen.{os.getpid()}.json"):
+        part = plan / f"seen.{os.getpid()}.part"
+        part.write_text(json.dumps(seen))
+        part.replace(plan / name)
 save()
 [spec] = json.loads(after("--mcp-config"))["mcpServers"].values()
 server, number = None, 0
