@@ -459,63 +459,73 @@ def unchecked(error):
     return f"refused: {error}, so the text isn't given"
 
 
-def tool(name, description, required, /, **properties):
-    schema = {"type": "object", "properties": properties, "required": required}
-    return {"name": name, "description": description, "inputSchema": schema}
-
-
+# What the worker is told about its tools. It is data: nothing here decides anything.
 STRING = {"type": "string"}
 INTEGER = {"type": "integer"}
 BOOLEAN = {"type": "boolean"}
+CITATION = {
+    "type": "object",
+    "required": ["path", "line", "contains"],
+    "properties": {
+        "path": STRING,
+        "line": INTEGER,
+        "last_line": INTEGER,
+        "contains": STRING,
+    },
+}
 
 TOOLS = [
-    tool(
-        "search",
-        "Search file text with an extended regular expression. Returns path:line:text. "
-        "With no path and no glob it searches every folder. It skips .git and node_modules.",
-        ["pattern"],
-        pattern=STRING,
-        path=STRING,
-        glob=STRING,
-        ignore_case=BOOLEAN,
-        context=INTEGER,
-        files_only=BOOLEAN,
-    ),
-    tool(
-        "read",
-        "Read a file with line numbers.",
-        ["path"],
-        path=STRING,
-        offset=INTEGER,
-        limit=INTEGER,
-    ),
-    tool(
-        "files",
-        "List files under a folder with their sizes in bytes. It skips .git and node_modules.",
-        [],
-        path=STRING,
-        name=STRING,
-    ),
-    tool(
-        "answer",
-        "Give the final answer. A program checks each citation against the file.",
-        ["found", "answer"],
-        found=BOOLEAN,
-        answer=STRING,
-        citations={
-            "type": "array",
-            "items": {
-                "type": "object",
-                "required": ["path", "line", "contains"],
-                "properties": {
-                    "path": STRING,
-                    "line": INTEGER,
-                    "last_line": INTEGER,
-                    "contains": STRING,
-                },
+    {
+        "name": "search",
+        "description": "Search file text with an extended regular expression. Returns "
+        "path:line:text. With no path and no glob it searches every folder. It skips "
+        ".git and node_modules.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pattern": STRING,
+                "path": STRING,
+                "ignore_case": BOOLEAN,
+                "context": INTEGER,
+                "files_only": BOOLEAN,
+                "glob": STRING,
             },
+            "required": ["pattern"],
         },
-    ),
+    },
+    {
+        "name": "read",
+        "description": "Read a file with line numbers.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": STRING, "offset": INTEGER, "limit": INTEGER},
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "files",
+        "description": "List files under a folder with their sizes in bytes. It skips "
+        ".git and node_modules.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"path": STRING, "name": STRING},
+            "required": [],
+        },
+    },
+    {
+        "name": "answer",
+        "description": "Give the final answer. A program checks each citation against "
+        "the file.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "found": BOOLEAN,
+                "answer": STRING,
+                "citations": {"type": "array", "items": CITATION},
+            },
+            "required": ["found", "answer"],
+        },
+    },
 ]
 NAMES = [each["name"] for each in TOOLS]
 
