@@ -1495,3 +1495,59 @@ def test_a_git_file_written_with_a_tab_is_not_a_worktrees(world, cli, monkeypatc
     monkeypatch.chdir(folder)
     world.plans(kimi=good(world))
     assert "doesn't read the current folder" in cli("which port?")[2]
+
+
+# A worktree never brings a denied folder with it
+
+
+def worktree_at(world, folder, name):
+    """Makes folder a worktree of alpha, named back by the repository."""
+    folder.mkdir(parents=True, exist_ok=True)
+    admin = world.alpha / ".git/worktrees" / name
+    admin.mkdir(parents=True)
+    (folder / ".git").write_text(f"gitdir: {admin}\n")
+    (admin / "gitdir").write_text(f"{folder / '.git'}\n")
+    return folder
+
+
+@pytest.mark.parametrize("where", ["inside a denied folder", "around a denied folder"])
+def test_a_worktree_in_or_around_a_denied_folder_is_neither_mounted_nor_taken(world, cli, monkeypatch, where):
+    documents = world.home / "Documents"
+    folder = documents / "lockbox/wt" if where == "inside a denied folder" else documents
+    worktree_at(world, folder, "wt")
+    monkeypatch.chdir(folder)
+    world.plans(kimi=good(world), claude=good(world))
+    _, _, err = cli("which port?")
+    assert "doesn't read the current folder" in err
+    assert not [line for line in lines_of_map(world) if line.split(" (")[0].split(":")[0] == f"- {folder}"]
+    (world.home / "kimi.json").unlink()
+    monkeypatch.chdir(world.alpha)
+    code, _, err = cli("which port?", "--in", str(folder))
+    assert code == 2 and "--in" in err
+    assert world.seen("kimi") is None and world.seen("claude") is None
+
+
+def test_a_worktree_that_holds_the_home_folder_is_not_one(world, tmp_path):
+    # With the allowed repositories outside the home folder, a folder around the home folder
+    # holds no denied folder, so only its holding the home folder refuses it.
+    from reader_world import repository
+
+    above = tmp_path / "above"
+    home = above / "home"
+    home.mkdir(parents=True)
+    repo = repository(tmp_path / "elsewhere/alpha", "alpha")
+    admin = repo / ".git/worktrees/wt"
+    admin.mkdir(parents=True)
+    (above / ".git").write_text(f"gitdir: {admin}\n")
+    (admin / "gitdir").write_text(f"{above / '.git'}\n")
+    policy = {
+        "owner": "sh4i-yurei",
+        "roots": [str(repo.parent)],
+        "deny": ["lockbox"],
+        "extras": [],
+        "secret_names": [],
+        "only": {},
+    }
+    folders = ask.Folders(policy, home)
+    assert folders.allowed == [repo]
+    assert folders.worktree(above) is None
