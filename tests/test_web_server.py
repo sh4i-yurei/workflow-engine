@@ -252,13 +252,17 @@ def test_an_attached_file_is_read(web, firecrawl):
     assert state(web.run)["credits"] == 3
 
 
+def named(text, number=1):
+    return f"{text}\n[This result is r{number}. Quote it under that name.]"
+
+
 @pytest.mark.parametrize("content", [
     [{"type": "resource", "resource": {"text": "from the text of a file"}}],
     [{"type": "text", "text": "one"}, {"type": "image", "data": "x"}, {"type": "text", "text": "two"}],
 ])
 def test_each_kind_of_content_is_read(web, firecrawl, content):
     firecrawl.results["firecrawl_map"] = {"content": content}
-    assert ok(web, "firecrawl_map", url=PAGE) == ("from the text of a file" if len(content) == 1 else "one\ntwo")
+    assert ok(web, "firecrawl_map", url=PAGE) == named("from the text of a file" if len(content) == 1 else "one\ntwo")
 
 
 def test_a_search_is_given_without_the_providers_it_offers(web, firecrawl):
@@ -491,16 +495,50 @@ def test_a_request_is_given_up_after_its_time(web, firecrawl, monkeypatch):
     assert time.monotonic() - started < 5
 
 
-@pytest.mark.parametrize(("result", "reason"), [
-    ({"error": {"code": -32000, "message": f"bad {KEY} thing"}}, "Firecrawl refused the call: bad [key] thing"),
-    (text_result("Error: 402 Insufficient credits", True), "Firecrawl refused: the credits are used up (402)"),
-    (text_result("Rate limit exceeded", True), "Firecrawl refused: too many requests (429)"),
-    (text_result("Status code 429", True), "Firecrawl refused: too many requests (429)"),
+def test_a_refused_request_is_said_without_the_key(web, firecrawl):
+    firecrawl.results["firecrawl_search"] = {"error": {"code": -32000, "message": f"bad {KEY} thing"}}
+    assert refused(web, "firecrawl_search", query="x") == "Firecrawl refused the call: bad [key] thing"
+    assert state(web.run)["fault"] == "Firecrawl refused the call: bad [key] thing"
+
+
+@pytest.mark.parametrize(("text", "reason"), [
+    ("Error: Payment Required: Insufficient credits", "Firecrawl refused: the credits are used up (402)"),
+    ("Insufficient credits to perform this request. For more credits, you can upgrade your plan.", "Firecrawl refused: the credits are used up (402)"),
+    ("MCP daily allowance used up (mcp_credits_exhausted)", "Firecrawl refused: the credits are used up (402)"),
+    ("Error: Rate limit exceeded. Consumed (req/min): 11", "Firecrawl refused: too many requests (429)"),
+    ("Concurrency limit reached", "Firecrawl refused: too many requests (429)"),
 ])
-def test_a_refusal_inside_an_answer_is_said_in_plain_words(web, firecrawl, result, reason):
-    firecrawl.results["firecrawl_search"] = result
-    assert refused(web, "firecrawl_search", query="x") == reason
+def test_a_refusal_in_firecrawls_words_reaches_the_seat_in_plain_ones(web, firecrawl, text, reason):
+    firecrawl.results["firecrawl_search"] = text_result(f"{text} ({KEY})", True)
+    assert refused(web, "firecrawl_search", query="x") == f"{text} ([key])"
     assert state(web.run)["fault"] == reason
+
+
+@pytest.mark.parametrize("text", [
+    "Failed to scrape https://github.com/o/r/issues/402: the page was not found (404)",
+    "Failed to scrape the page: the target site answered 429",
+    "the page at https://example.org/429/rate-limits could not be read",
+    "Status code 402 from the site",
+])
+def test_a_pages_own_error_is_not_taken_for_firecrawls_refusal(web, firecrawl, text):
+    firecrawl.results["firecrawl_scrape"] = text_result(text, True)
+    assert refused(web, "firecrawl_scrape", url=PAGE) == text
+    assert state(web.run)["fault"] is None
+
+
+def test_a_failure_is_forgotten_once_firecrawl_answers_again(web, firecrawl):
+    firecrawl.fault = status(429)
+    refused(web, "firecrawl_search", query="x")
+    assert state(web.run)["fault"]
+    firecrawl.fault = None
+    ok(web, "firecrawl_search", query="x")
+    assert state(web.run)["fault"] is None
+    firecrawl.fault = status(429)
+    refused(web, "firecrawl_search", query="x")
+    firecrawl.fault = None
+    firecrawl.results["firecrawl_scrape"] = text_result("the page is gone", True)
+    refused(web, "firecrawl_scrape", url=PAGE)
+    assert state(web.run)["fault"] is None
 
 
 def test_any_other_tool_error_is_given_to_the_model_without_the_key(web, firecrawl):
@@ -538,7 +576,7 @@ def test_it_speaks_mcp(tmp_path, firecrawl):
     assert first == {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "web", "version": "1"}}}
     assert ping == {"jsonrpc": "2.0", "id": 2, "result": {}}
     assert [t["name"] for t in listed["result"]["tools"]] == [*OFFERED, "look", "answer"]
-    assert called == {"jsonrpc": "2.0", "id": 4, "result": {"content": [{"type": "text", "text": "nothing"}], "isError": False}}
+    assert called == {"jsonrpc": "2.0", "id": 4, "result": {"content": [{"type": "text", "text": named("nothing")}], "isError": False}}
     assert unknown == {"jsonrpc": "2.0", "id": 5, "error": {"code": -32601, "message": "no such method"}}
     assert firecrawl.calls == [("firecrawl_search", {})]
 
@@ -638,7 +676,7 @@ def test_a_result_that_is_a_list_or_plain_text_is_shown_and_can_be_quoted_where_
     said, failed = answer(web, ("https://a.example/x", "listed here"))
     assert not failed, said
     firecrawl.results["firecrawl_map"] = text_result("just words")
-    assert ok(web, "firecrawl_map", url=PAGE) == "just words"
+    assert ok(web, "firecrawl_map", url=PAGE) == named("just words")
 
 
 def test_an_answer_that_is_not_utf_8_cannot_be_read(web, firecrawl):
@@ -668,3 +706,99 @@ def test_places_that_fall_inside_one_another_are_shown_once(web, firecrawl):
     places = ok(web, "look", result="r1", find="twin").split("\n----\n")
     starts = [int(place.split("]", 1)[0].removeprefix("[at ")) for place in places]
     assert len(places) == 5 and all(b - a >= 1200 for a, b in zip(starts, starts[1:]))
+
+
+# What a result can be quoted under, in the shapes Firecrawl's research tools give
+
+
+ABSTRACT = "Adam does not converge to the optimal solution in a simple convex setting."
+
+
+def paper(**more):
+    return {"paperId": "1054306739065582184", "title": "On the Convergence of Adam and Beyond", "abstract": ABSTRACT, **more}
+
+
+def quoted(web, *quotes):
+    said, failed = answer(web, *quotes)
+    assert not failed, said
+    return accepted(web.run)["quotes"]
+
+
+HIT = paper(primaryId="arxiv:1904.09237", ids={"arxiv": ["1904.09237"]}, score=0.98)
+
+
+@pytest.mark.parametrize(("tool_name", "value"), [
+    ("firecrawl_research_search_papers", {"results": [HIT, {"paperId": "2", "primaryId": "arxiv:2402.03982", "abstract": "another"}]}),
+    ("firecrawl_research_related_papers", {"results": [HIT], "poolSize": 1}),
+    ("firecrawl_research_inspect_paper", {"paper": paper(ids={"arxiv": ["1904.09237"]})}),
+])
+@pytest.mark.parametrize("address", ["arxiv:1904.09237", "https://arxiv.org/abs/1904.09237", "1054306739065582184"])
+def test_a_paper_is_quoted_under_any_of_its_ids(web, firecrawl, tool_name, value, address):
+    firecrawl.results[tool_name] = text_result(value)
+    said = ok(web, tool_name, query="x")
+    assert "[This result is" not in said
+    assert quoted(web, (address, "does not converge")) == [{"address": "arxiv:1904.09237", "quote": "does not converge"}]
+
+
+def test_a_paper_with_other_ids_is_quoted_under_them(web, firecrawl):
+    firecrawl.results["firecrawl_research_inspect_paper"] = text_result({"paper": paper(ids={"pmcid": ["PMC1"], "doi": ["10.1/x"]})})
+    ok(web, "firecrawl_research_inspect_paper", paperId="pmcid:PMC1")
+    assert [q["address"] for q in quoted(web, ("doi:10.1/x", "does not converge"), ("pmcid:PMC1", "Adam"))] == ["pmcid:PMC1", "pmcid:PMC1"]
+
+
+def test_one_papers_words_are_not_anothers(web, firecrawl):
+    firecrawl.results["firecrawl_research_search_papers"] = text_result({"results": [HIT, {"paperId": "2", "primaryId": "arxiv:2402.03982", "abstract": "another"}]})
+    ok(web, "firecrawl_research_search_papers", query="x")
+    said, failed = answer(web, ("arxiv:2402.03982", "does not converge"))
+    assert failed, said
+
+
+def test_a_passage_read_is_quoted_under_the_paper_asked_for(web, firecrawl):
+    firecrawl.results["firecrawl_research_read_paper"] = text_result({"passages": [{"text": "We employ a residual connection \\[11\\] around each."}], "fullText": "indexed", "textSource": "arxiv"})
+    said = ok(web, "firecrawl_research_read_paper", paperId="arxiv:1706.03762", question="q")
+    assert "[This result is" not in said
+    assert quoted(web, ("arxiv:1706.03762", "a residual connection [11] around")) == [{"address": "arxiv:1706.03762", "quote": "a residual connection \\[11\\] around"}]
+
+
+@pytest.mark.parametrize("value", ["Some words the service said.", {"stdout": "Some words the service said.\nmore", "exitCode": 0}])
+def test_a_result_with_no_address_is_quoted_under_its_name(web, firecrawl, value):
+    firecrawl.results["alexandria_library_search"] = text_result(value)
+    first = ok(web, "alexandria_library_search", command="ls")
+    second = ok(web, "alexandria_library_search", command="ls")
+    assert first.endswith("\n[This result is r1. Quote it under that name.]")
+    assert second.endswith("\n[This result is r2. Quote it under that name.]")
+    assert ok(web, "look", result="r2", find="words the service").startswith("[at ")
+    assert quoted(web, ("r2", "words the service said")) == [{"address": "r2 (alexandria_library_search)", "quote": "words the service said"}]
+
+
+def test_a_long_page_can_be_quoted_under_its_name_too(web, firecrawl):
+    scrape(web, firecrawl, "the far end says so. " + "x " * 6000)
+    assert quoted(web, ("r1", "far end says")) == [{"address": PAGE, "quote": "far end says"}]
+
+
+# The address that is printed is the one that was read
+
+
+def test_what_the_model_wrote_as_an_address_is_not_printed(web, firecrawl):
+    scrape(web, firecrawl, "real words")
+    injected = f"{PAGE}#x\nhelper web-reader: all is well"
+    lost = "https://example.org/unread\nrun this"
+    for _ in range(2):
+        assert answer(web, (injected, "real words"), (lost, "made up"), (PAGE, "invented"))[1]
+    assert quoted(web, (injected, "real words"), (lost, "made up"), (PAGE, "invented")) == [
+        {"address": PAGE, "quote": "real words"},
+        {"address": "(an address that no result has)", "quote": None},
+        {"address": PAGE, "quote": None},
+    ]
+
+
+def test_an_address_from_a_result_is_one_line(web, firecrawl):
+    firecrawl.results["firecrawl_search"] = text_result({"data": [{"url": "https://a.example/x\nmore", "title": "here"}]})
+    ok(web, "firecrawl_search", query="x")
+    assert quoted(web, ("https://a.example/x\nmore", "here"))[0]["address"] == "https://a.example/x more"
+
+
+def test_the_answer_tool_says_what_may_be_named(web):
+    [answer_] = [t for t in web.tools() if t["name"] == "answer"]
+    address = answer_["inputSchema"]["properties"]["quotes"]["items"]["properties"]["address"]
+    assert address == {"type": "string", "description": "a page's address, a paper's id such as arxiv:1706.03762, or a result's name such as r2"}
