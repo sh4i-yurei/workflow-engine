@@ -7,6 +7,7 @@ import io
 import json
 import os
 import runpy
+import shutil
 import signal
 
 import pytest
@@ -26,8 +27,14 @@ def names():
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch, real_scanner):  # noqa: F811
-    return World(tmp_path, monkeypatch, real_scanner)
+def world(tmp_path, monkeypatch):
+    return World(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def real(world, real_scanner):  # noqa: F811
+    """The real secret scanner, for the cases about what it finds."""
+    shutil.copy(real_scanner, world.scanner)
 
 
 @pytest.fixture
@@ -350,6 +357,7 @@ def test_the_command_serves_from_its_config_file(world, tmp_path, monkeypatch, c
 # Cases 15 and 16: secrets in the text
 
 
+@pytest.mark.usefixtures("real")
 def test_a_note_with_fake_secrets_shows_the_marker_and_no_value(world, server):
     values, lines = fakes()
     note = "\n".join(["start of the note", *lines.values(), "end of the note"]) + "\n"
@@ -381,6 +389,7 @@ def test_a_note_with_fake_secrets_shows_the_marker_and_no_value(world, server):
     assert "start of the note" in heard[0] and "end of the note" in heard[0]
 
 
+@pytest.mark.usefixtures("real")
 def test_a_guess_at_a_secret_finds_nothing(world, server):
     token = "ghp_" + some(36)
     world.write("note.md", f"token {token}\n")
@@ -389,6 +398,7 @@ def test_a_guess_at_a_secret_finds_nothing(world, server):
     assert ok(reader, "search", pattern=token[:10], files_only=True) == "no match"
 
 
+@pytest.mark.usefixtures("real")
 def test_a_file_name_and_a_worker_answer_with_a_token_show_the_marker(world, server):
     token = "ghp_" + some(36)
     world.write(f"dump {token} .txt", "nothing here\n")
@@ -400,6 +410,7 @@ def test_a_file_name_and_a_worker_answer_with_a_token_show_the_marker(world, ser
     assert token not in (reader.out / "record.jsonl").read_text()
 
 
+@pytest.mark.usefixtures("real")
 def test_each_marker_is_in_its_own_file(world, server):
     one, two = "ghp_" + some(36), "ghp_" + some(36)
     world.write("a.md", f"word first {one} end\n")

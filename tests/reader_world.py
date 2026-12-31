@@ -150,8 +150,15 @@ def script(path, body):
     path.chmod(0o755)
 
 
+# Stands in for the secret scanner where a case isn't about secrets: it reports a whole scan
+# that found nothing, in a few milliseconds where the real one takes a fifth of a second.
+CLEAN_SCAN = """#!/bin/sh
+printf '{"scan":{"state":"complete","bytes_scanned":%d},"findings":[]}' "$(wc -c)"
+"""
+
+
 class World:
-    def __init__(self, tmp_path, monkeypatch, scanner):
+    def __init__(self, tmp_path, monkeypatch):
         self.home = tmp_path / "home"
         documents = self.home / "Documents"
         self.alpha = repository(documents / "alpha", "alpha")
@@ -175,7 +182,8 @@ class World:
         (kimi / "config.toml").write_text('[models."kimi-code/k3.2-flash"]\n')
         program = self.home / ".local/share/workflow-engine/betterleaks-2.0.3/betterleaks"
         program.parent.mkdir(parents=True)
-        shutil.copy(scanner, program)
+        program.write_text(CLEAN_SCAN)
+        program.chmod(0o755)
         monkeypatch.setenv("HOME", str(self.home))
         monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
         monkeypatch.setenv("OPENRIG_SESSION_NAME", "openrig-team-builder@workflow-engine")

@@ -21,10 +21,16 @@ from tools import ask, secret_text
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch, real_scanner):  # noqa: F811
-    world = World(tmp_path, monkeypatch, real_scanner)
+def world(tmp_path, monkeypatch):
+    world = World(tmp_path, monkeypatch)
     monkeypatch.setattr(ask, "SCRATCH", world.scratch)
     return world
+
+
+@pytest.fixture
+def real(world, real_scanner):  # noqa: F811
+    """The real secret scanner, for the cases about what it finds."""
+    shutil.copy(real_scanner, world.scanner)
 
 
 @pytest.fixture
@@ -312,6 +318,7 @@ def test_piped_text_is_cited_from_a_private_run_folder(world, cli):
 # Case 14: piped secrets
 
 
+@pytest.mark.usefixtures("real")
 def test_piped_secrets_reach_neither_the_worker_the_record_nor_the_answer(world, cli):
     values, lines = fakes()
     log = "\n".join(["before the lot", *lines.values(), "after the lot"]) + "\n"
@@ -358,6 +365,7 @@ def test_piped_text_too_large_to_check_is_not_answered(world, cli, monkeypatch):
 # Case 18: a secret in the question
 
 
+@pytest.mark.usefixtures("real")
 def test_a_question_with_a_secret_is_refused_without_repeating_it(world, cli):
     token = "ghp_" + some(36)
     world.plans(kimi=good(world))
