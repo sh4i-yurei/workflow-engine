@@ -1160,7 +1160,6 @@ def test_r1_codex_handle(fake, capsys, verb):
 @pytest.mark.parametrize(
     "contents",
     [
-        b"\xff\nAGENT-EXIT-ae3d183063e6 rc=5\n",
         b"AGENT-EXIT-ae3d183063e6 rc=5 \n",
         b"AGENT-EXIT-ae3d183063e6 rc=5X\n",
     ],
@@ -1170,6 +1169,13 @@ def test_r1_a4_log_lines(fake, contents):
     out = limited(["wait", json.dumps(seeded(pane_id="wK:gone"))])
     assert (out.returncode, out.stderr) == (0, "")
     assert json.loads(out.stdout) == {"outcome": "pane_gone"}
+
+
+def test_a_log_with_a_byte_that_is_not_utf8_still_gives_the_code(fake):
+    (Path.cwd() / "job.log").write_bytes(b"\xff\nAGENT-EXIT-ae3d183063e6 rc=5\n")
+    out = limited(["wait", json.dumps(seeded(pane_id="wK:gone"))])
+    assert (out.returncode, out.stderr) == (0, "")
+    assert json.loads(out.stdout) == {"outcome": "finished", "rc": 5}
 
 
 def test_r1_a1_a2_wait_calls(fake, capsys):
@@ -2028,3 +2034,34 @@ def test_only_its_own_pane_closes(fake, capsys):
     assert start() == 0
     assert closes(fake, handle(capsys))
     assert [pane["pane_id"] for pane in state(fake)["panes"]] == before
+
+
+@pytest.mark.parametrize(
+    "printed", ["out", r"caf\351\n"], ids=["no final newline", "a byte that is not UTF-8"]
+)
+def test_wait_reads_the_code_of_a_closed_pane_whatever_the_job_printed(
+    fake, capsys, printed
+):
+    from tools import job_pane
+
+    assert start(command=("sh", "-c", f"printf '{printed}'; exit 4")) == 0
+    result = handle(capsys)
+    assert closes(fake, result)
+    assert job_pane.main(["wait", json.dumps(result)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"outcome": "finished", "rc": 4}
+
+
+@pytest.mark.parametrize("pane", ["still open", "closed"])
+def test_wait_takes_the_number_after_its_own_end_line(fake, capsys, pane):
+    from tools import job_pane
+
+    # A log that can't take the end line keeps the pane. /dev/full fails only after tee has
+    # shown the line, so nothing comes between the job's last words and it.
+    keeps = "ln -sf /dev/full job.log; " if pane == "still open" else ""
+    assert start(command=("sh", "-c", f"{keeps}printf rc=9; exit 4")) == 0
+    result = handle(capsys)
+    if pane == "closed":
+        assert closes(fake, result)
+    assert job_pane.main(["wait", json.dumps(result)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"outcome": "finished", "rc": 4}
+    assert is_open(fake, result) is (pane == "still open")
