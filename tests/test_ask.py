@@ -1619,7 +1619,7 @@ def test_kimi_reaches_moonshot_from_inside(world, cli, outside):
     assert got["body"] == b"q" * (1 << 20)
     proxy, use, extra = seen["proxy"]
     assert re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]*", proxy)
-    assert use == "1" and extra == f"{seen['cwd']}/kimi/way.pem"
+    assert use == "1" and extra == f"{seen['cwd']}/way.pem"
 
 
 def test_two_asks_at_once_each_reach_their_own_way_out(world, outside):
@@ -1777,7 +1777,7 @@ def test_nothing_is_left_when_an_ask_ends_half_way_through_an_answer(world, cli,
     assert code == (0 if end == "answer" else 1)
     assert seen.get("half") == [4]
     assert outside.closed.acquire(timeout=5)
-    assert none_left(seen["cwd"])
+    assert none_left(Path(seen["cwd"]).parent)
 
 
 def test_nothing_is_left_after_a_signal_half_way_through_an_answer(world, outside, tmp_path):
@@ -1802,12 +1802,12 @@ def test_nothing_is_left_after_a_signal_half_way_through_an_answer(world, outsid
         time.sleep(0.05)
     seen = world.seen("kimi")
     try:
-        assert seen.get("half") == [4] and of_the_run(seen["cwd"])
+        assert seen.get("half") == [4] and of_the_run(Path(seen["cwd"]).parent)
     finally:
         process.send_signal(signal.SIGTERM)
         process.wait(timeout=20)
     assert outside.closed.acquire(timeout=5)
-    assert none_left(seen["cwd"]) and not Path(seen["cwd"]).exists()
+    assert none_left(Path(seen["cwd"]).parent) and not Path(seen["cwd"]).exists()
 
 
 @pytest.mark.parametrize("fault", ["", "502"], ids=["answered", "502"])

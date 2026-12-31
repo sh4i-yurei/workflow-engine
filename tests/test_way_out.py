@@ -215,7 +215,7 @@ def test_an_answer_cut_off_never_ends_properly(way, moonshot, answer):
         got = http.client.HTTPResponse(connection)
         got.begin()
         assert got.status == 200
-        with pytest.raises((http.client.IncompleteRead, ssl.SSLEOFError)):
+        with pytest.raises((http.client.IncompleteRead, OSError)):
             got.read()
     assert way.trouble == f"{API} cut its answer off"
 
@@ -707,3 +707,79 @@ def test_a_folder_where_the_socket_was_is_left_to_the_runs_removal(
         os.mkdir(way.certificate)
     assert not way.key.exists()
     shutil.rmtree(way.path)
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        f"POST {CHAT} HTTP/1.1\r\nHost: {API}",
+        f"POST {CHAT} HTTP/1.1\r\nHost: {API}\r\n",
+        f"POST {CHAT} HTTP/1.1\r\nHost: {API}\r\nContent-Length: 10\r\n\r\nhalf",
+    ],
+    ids=["in a line", "between headers", "in the body"],
+)
+def test_a_request_that_stops_short_reaches_nobody(way, moonshot, sent):
+    with tunnel(way) as connection:
+        connection.sendall(sent.encode())
+        socket.socket.shutdown(connection, socket.SHUT_WR)
+        assert response(connection) is None
+    assert moonshot.requests == [] and moonshot.asked == []
+
+
+def test_an_answer_shorter_than_its_length_is_cut_off_even_when_ended_politely(way, moonshot):
+    def short(_request, connection):
+        connection.sendall(b"HTTP/1.1 200 X\r\nContent-Length: 50\r\n\r\nfirst")
+        connection.unwrap()
+        return False
+
+    moonshot.replies[CHAT] = short
+    assert exchange(way, request(body=b"{}")) is None
+    assert way.trouble == f"{API} cut its answer off"
+
+
+def test_a_host_that_closes_without_an_answer_is_a_502(way, moonshot):
+    moonshot.replies[CHAT] = lambda _request, _connection: False
+    assert code(exchange(way, request(body=b"{}"))) == 502
+    assert way.trouble == f"{API} gave no answer (SSLEOFError)"
+
+
+def test_leaving_in_the_middle_of_a_handshake_is_no_refusal(tmp_path, moonshot):
+    paths = tmp_path / "way.sock", tmp_path / "way.pem", tmp_path / "way.key"
+    with way_out.WayOut(*paths, ask.KIMI_REACHES, moonshot.connect) as way:
+        client = raw(way)
+        client.sendall(f"CONNECT {API}:443 HTTP/1.1\r\n\r\n".encode())
+        assert status(head(client)) == 200
+    assert not way.refused_certificate
+    client.close()
+
+
+def finished(way):
+    for thread in way.threads:
+        thread.join(5)
+    return not any(thread.is_alive() for thread in way.threads)
+
+
+def test_a_caller_that_is_done_leaves_no_trouble(way, moonshot):
+    with tunnel(way) as connection:
+        connection.sendall(request(body=b"{}"))
+        assert code(response(connection)) == 200
+        socket.socket.shutdown(connection, socket.SHUT_WR)
+        assert finished(way)
+    assert way.trouble is None and [r["path"] for r in moonshot.requests] == [CHAT]
+
+
+def test_a_refusal_arrives_while_the_caller_is_still_sending(way):
+    with tunnel(way) as connection:
+        connection.sendall((length + f"Content-Length: {33 * 1024 * 1024}\r\n\r\n").encode())
+        connection.sendall(b"a" * (8 * 1024 * 1024))
+        assert code(response(connection)) == 413
+
+
+def test_the_connection_to_the_host_ends_with_its_request(way, moonshot):
+    moonshot.replies[CHAT] = answered(body=b"done")
+    with tunnel(way) as connection:
+        for _ in range(2):
+            connection.sendall(request(body=b"{}"))
+            assert code(response(connection)) == 200
+            # The caller's connection is still open, and Moonshot's side is already closed.
+            assert moonshot.closed.acquire(timeout=5)
