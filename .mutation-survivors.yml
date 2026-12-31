@@ -1597,3 +1597,347 @@
   reason: >-
     Gives up waiting at the time limit in place of just after it. The two differ
     only if the clock reads that exact number.
+- mutant: tools.ask.x_parse__mutmut_2
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_3
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_4
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_5
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_6
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_7
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_8
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_9
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_10
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_11
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_12
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_13
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_14
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_22
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_23
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_28
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_29
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_36
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_37
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_38
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_39
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_41
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_42
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_44
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_45
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_48
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_49
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_50
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_51
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_54
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_57
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_62
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_parse__mutmut_63
+  reason: >-
+    The change is to the command's help text or its placeholder name. It reads no differently to any caller.
+- mutant: tools.ask.x_ask__mutmut_20
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.ask.x_ask__mutmut_21
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.ask.x_ask__mutmut_22
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.ask.x_ask__mutmut_110
+  reason: >-
+    The change is to the words that join two workers' reasons.
+- mutant: tools.ask.x_ask__mutmut_111
+  reason: >-
+    The change is to the words that join two workers' reasons.
+- mutant: tools.ask.x_attempt__mutmut_14
+  reason: >-
+    It renames a scratch file that only this function opens, in a folder removed after the run.
+- mutant: tools.ask.x_attempt__mutmut_15
+  reason: >-
+    It renames a scratch file that only this function opens, in a folder removed after the run.
+- mutant: tools.ask.x_attempt__mutmut_20
+  reason: >-
+    It renames a scratch file that only this function opens, in a folder removed after the run.
+- mutant: tools.ask.x_attempt__mutmut_21
+  reason: >-
+    It renames a scratch file that only this function opens, in a folder removed after the run.
+- mutant: tools.ask.x_attempt__mutmut_41
+  reason: >-
+    A worker given nothing on standard input gets a pipe that is closed at once, or /dev/null. It reads the end of the input either way.
+- mutant: tools.ask.x_attempt__mutmut_56
+  reason: >-
+    The flag is only tested for truth, and None and False are both false.
+- mutant: tools.ask.x_answered_by__mutmut_22
+  reason: >-
+    -b only warns about comparing bytes with text. PYTHONDONTWRITEBYTECODE and the read-only mounts do what -B did.
+- mutant: tools.ask.x_answered_by__mutmut_79
+  reason: >-
+    It differs only when the monotonic clock reads exactly the deadline to the last digit, which no run can arrange; only a faked clock would see it.
+- mutant: tools.ask.x_checked__mutmut_5
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.ask.x_keep__mutmut_8
+  reason: >-
+    It lengthens the random end of a run folder's name, which nothing reads.
+- mutant: tools.ask.x_keep__mutmut_9
+  reason: >-
+    It lengthens the random end of a run folder's name, which nothing reads.
+- mutant: tools.ask.x_keep__mutmut_12
+  reason: >-
+    It renames the record file. Its whole path is printed and logged, and nothing builds that path again.
+- mutant: tools.ask.x_keep__mutmut_13
+  reason: >-
+    It renames the record file. Its whole path is printed and logged, and nothing builds that path again.
+- mutant: tools.ask.x_keep__mutmut_61
+  reason: >-
+    The one caller that passes no record ignores what is returned.
+- mutant: tools.ask.x_load_workers__mutmut_4
+  reason: >-
+    check=None and leaving check out are both false, the same as check=False.
+- mutant: tools.ask.x_load_workers__mutmut_7
+  reason: >-
+    check=None and leaving check out are both false, the same as check=False.
+- mutant: tools.ask.x_main__mutmut_27
+  reason: >-
+    The change is to the separator in a list of worker names inside an error message.
+- mutant: tools.ask.x_folder_map__mutmut_23
+  reason: >-
+    The change is to the heading of the folder map in the worker's prompt.
+- mutant: tools.ask.x_folder_map__mutmut_24
+  reason: >-
+    The change is to the heading of the folder map in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁmissions__mutmut_11
+  reason: >-
+    Every name sorted starts the same seat's name, so each is a start of the longer ones. Text order and length order are then the same order.
+- mutant: tools.ask.xǁFoldersǁmissions__mutmut_14
+  reason: >-
+    Every name sorted starts the same seat's name, so each is a start of the longer ones. Text order and length order are then the same order.
+- mutant: tools.ask.x_run_base__mutmut_13
+  reason: >-
+    The path is only measured, never opened, and a change of case keeps its length in bytes.
+- mutant: tools.ask.x_run_base__mutmut_15
+  reason: >-
+    The path is only measured, never opened, and a change of case keeps its length in bytes.
+- mutant: tools.ask.x_run_base__mutmut_17
+  reason: >-
+    The path is only measured, never opened, and a change of case keeps its length in bytes.
+- mutant: tools.ask.xǁDoorǁ__enter____mutmut_5
+  reason: >-
+    The thread is always joined when the block ends, so whether it is a daemon makes no difference.
+- mutant: tools.ask.xǁDoorǁ__enter____mutmut_7
+  reason: >-
+    The thread is always joined when the block ends, so whether it is a daemon makes no difference.
+- mutant: tools.ask.xǁDoorǁ__enter____mutmut_8
+  reason: >-
+    The thread is always joined when the block ends, so whether it is a daemon makes no difference.
+- mutant: tools.ask.xǁFoldersǁadded__mutmut_30
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.ask.xǁFoldersǁadded__mutmut_31
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_4
+  reason: >-
+    The empty text and None are both false, and every later use tests for truth.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_7
+  reason: >-
+    The change is to the wording of a folder's label in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_8
+  reason: >-
+    The change is to the wording of a folder's label in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_10
+  reason: >-
+    The change is to the wording of a folder's label in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_21
+  reason: >-
+    The change is to the wording of a folder's label in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_22
+  reason: >-
+    The change is to the wording of a folder's label in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_33
+  reason: >-
+    The change is to the wording of a folder's label in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_34
+  reason: >-
+    The change is to the wording of a folder's label in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_43
+  reason: >-
+    The change is to the wording of a folder's label in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_44
+  reason: >-
+    The change is to the wording of a folder's label in the worker's prompt.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_50
+  reason: >-
+    An unlabelled folder's label is only tested for truth, and None is as false as the empty text.
+- mutant: tools.ask.xǁFoldersǁroots__mutmut_52
+  reason: >-
+    An unlabelled folder's label is only tested for truth, and None is as false as the empty text.
+- mutant: tools.reader_server.xǁReaderǁchecked__mutmut_5
+  reason: >-
+    Every file is then checked again on every call. The results are the same and only slower.
+- mutant: tools.reader_server.xǁReaderǁlines__mutmut_3
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁlines__mutmut_7
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_6
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_20
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_22
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_23
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_29
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_35
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_36
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_40
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_90
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_91
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_92
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_85
+  reason: >-
+    It renames the temporary file that is renamed to answer.json at once.
+- mutant: tools.reader_server.xǁReaderǁanswer__mutmut_86
+  reason: >-
+    It renames the temporary file that is renamed to answer.json at once.
+- mutant: tools.reader_server.xǁReaderǁheld_in__mutmut_6
+  reason: >-
+    Only the first part of the split is used, however many splits are made.
+- mutant: tools.reader_server.xǁReaderǁheld_in__mutmut_9
+  reason: >-
+    Only the first part of the split is used, however many splits are made.
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_63
+  reason: >-
+    With names only, the lines of context are never shown.
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_65
+  reason: >-
+    With names only, the lines of context are never shown.
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_94
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_99
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_100
+  reason: >-
+    The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
+- mutant: tools.reader_server.xǁReaderǁmatches__mutmut_17
+  reason: >-
+    It differs only when the monotonic clock reads exactly the deadline to the last digit, which no run can arrange; only a faked clock would see it.
+- mutant: tools.reader_server.xǁReaderǁbatch_matches__mutmut_33
+  reason: >-
+    grep is then also given a file that doesn't exist, which -s passes over in silence.
+- mutant: tools.reader_server.x_grep__mutmut_19
+  reason: >-
+    A locale that doesn't exist falls back to the C locale.
+- mutant: tools.reader_server.x_grep__mutmut_20
+  reason: >-
+    A locale that doesn't exist falls back to the C locale.
+- mutant: tools.reader_server.x_output__mutmut_17
+  reason: >-
+    The errors handler is only looked up when a byte fails to decode, and grep's and find's own messages are ASCII under the C locale.
+- mutant: tools.reader_server.x_output__mutmut_18
+  reason: >-
+    The errors handler is only looked up when a byte fails to decode, and grep's and find's own messages are ASCII under the C locale.
+- mutant: tools.reader_server.x_cut__mutmut_6
+  reason: >-
+    rfind treats a start of None as 0.
+- mutant: tools.reader_server.x_cut__mutmut_13
+  reason: >-
+    It differs only for a text that starts with a line break, and no tool makes one: every row starts with a path or a line number, and a listing with a path.
+- mutant: tools.reader_server.xǁReaderǁserve__mutmut_20
+  reason: >-
+    Only methods that carry params read them.
+- mutant: tools.reader_server.xǁReaderǁserve__mutmut_22
+  reason: >-
+    Only methods that carry params read them.
+- mutant: tools.ask.x_chat_worker__mutmut_124
+  reason: >-
+    urllib.request.Request writes every header name as "Content-type", whatever the case it
+    was given, so the same bytes are sent.
+- mutant: tools.ask.x_chat_worker__mutmut_125
+  reason: >-
+    urllib.request.Request writes every header name as "Content-type", whatever the case it
+    was given, so the same bytes are sent.

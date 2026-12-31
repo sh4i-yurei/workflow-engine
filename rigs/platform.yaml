@@ -15,6 +15,17 @@ managed_blocks:
 # the policy later, edit this line AND run `rig seat set-permissions <seat> --mode inherit` (or set
 # the new mode) on every existing seat, or the old choice stays.
 permission_policy: builtin:auto
+# A Claude seat that loses the network keeps its turn and tries again until the network is back.
+# Without this it gives up after minutes to an hour, and nothing sends the message again. The third
+# line makes a used-up plan fail at once, as it does without the setting, because codex-limits and
+# OpenRig act on that. The fourth ends a wait for an overloaded service after 30 minutes. A seat that
+# already exists also needs the four names from `rig seat set-env`, because this block reaches only
+# seats made from this file. Codex and terminal seats don't use them.
+env:
+  CLAUDE_CODE_RETRY_WATCHDOG: "1"
+  CLAUDE_CODE_MAX_RETRIES: "2000"
+  CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS: "1000"
+  CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS: "1800000"
 # Every Claude seat denies the question tool and plan mode (decided 2026-11-20). Each opens a
 # dialog nobody watches, and OpenRig won't type into one, so queued work sticks behind it. Existing
 # seats got the same list with `rig seat set-permissions <seat> --rules <file>`, which REPLACES a
