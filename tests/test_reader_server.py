@@ -3,6 +3,7 @@
 The server is built in this process, with the real secret scanner.
 """
 
+import inspect
 import io
 import json
 import os
@@ -591,3 +592,267 @@ def test_a_bare_carriage_return_in_a_matching_line_does_not_fail_the_search(worl
     assert ok(reader, "read", path=str(log), offset=3, limit=1).endswith(f"\n3\terror: done{end}")
     ok(reader, "answer", **reply(citations=[cite(log, 3, "error: done")]))
     assert accepted(reader)["blocks"] == [f"{log}:3\nerror: done{end}"]
+
+
+# What a worker sees, line by line
+
+
+def test_the_protocol_replies_in_full(world, server):
+    reader = server()
+    requests = [
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"id": 2, "method": "tools/call", "params": {"name": "files"}},
+        {"id": 3, "method": "resources/list"},
+    ]
+    out = io.StringIO()
+    reader.serve([json.dumps(request) + "\n" for request in requests], out)
+    start, listed, unknown = (json.loads(line) for line in out.getvalue().splitlines())
+    assert start == {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "reader", "version": "1"},
+        },
+    }
+    size = (world.alpha / "guide.md").stat().st_size
+    assert listed == {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+            "content": [{"type": "text", "text": f"{world.alpha / 'guide.md'}\t{size}"}],
+            "isError": False,
+        },
+    }
+    assert unknown == {"jsonrpc": "2.0", "id": 3, "error": {"code": -32601, "message": "no such method"}}
+
+
+def test_each_tool_is_advertised_as_it_can_be_called(world, server):
+    reader = server()
+    out = io.StringIO()
+    reader.serve([json.dumps({"id": 1, "method": "tools/list"}) + "\n"], out)
+    listed = json.loads(out.getvalue())["result"]["tools"]
+    assert [tool["name"] for tool in listed] == ["search", "read", "files", "answer"]
+    for tool in listed:
+        parameters = inspect.signature(getattr(reader, tool["name"])).parameters.values()
+        schema = tool["inputSchema"]
+        assert schema["type"] == "object"
+        assert list(schema["properties"]) == [p.name for p in parameters], tool["name"]
+        assert schema["required"] == [p.name for p in parameters if p.default is p.empty]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"found": "yes"},
+        {"answer": "  "},
+        {"answer": 8080},
+        {"found": True, "answer": None},
+    ],
+)
+def test_one_wrong_part_is_enough_to_refuse_an_answer(world, server, arguments):
+    reader = server()
+    cited = [cite(world.alpha / "guide.md", 2, "listens on port 8080")]
+    said = refused(reader, "answer", **{**reply(citations=cited), **arguments})
+    assert "found as true or false" in said and accepted(reader) is None
+
+
+def test_the_reason_for_a_refused_answer_is_given(world, server):
+    reader = server()
+    cited = [cite(world.alpha / "guide.md", 2, "listens on port 8080")]
+    assert "cite the lines" in refused(reader, "answer", **reply(citations=[]))
+    ok(reader, "answer", **reply(citations=cited))
+    assert "already accepted" in refused(reader, "answer", **reply(citations=cited))
+
+
+def test_not_found_needs_no_citations_argument(world, server):
+    reader = server()
+    for pattern in ("zebra", "giraffe", "okapi"):
+        ok(reader, "search", pattern=pattern)
+    ok(reader, "answer", found=False, answer="No file says.")
+    assert accepted(reader)["blocks"] == []
+
+
+def test_words_that_differ_only_by_a_blank_are_one_search(world, server):
+    reader = server()
+    for pattern in ("no such", "nosuch", "NOSU CH"):
+        ok(reader, "search", pattern=pattern)
+    refused(reader, "answer", found=False, answer="No file says.")
+
+
+def test_a_cited_file_with_a_blank_and_a_colon_in_its_name(world, server):
+    path = world.write("a note: two.md", "first\nthe cited words here\n")
+    reader = server()
+    ok(reader, "answer", **reply(citations=[cite(path, 1, "the cited words")]))
+    assert accepted(reader)["blocks"] == [f"{path}:2 (cited as line 1)\nthe cited words here"]
+    assert accepted(reader)["held"] == 0
+
+
+@pytest.mark.parametrize("tool", ["search", "files"])
+def test_a_secret_named_file_is_refused_as_the_place_to_look(world, server, tool):
+    world.write(".env", "needle\n")
+    arguments = {"pattern": "needle"} if tool == "search" else {}
+    assert "may hold a secret" in refused(server(), tool, path=".env", **arguments)
+
+
+@pytest.mark.parametrize("tool", ["search", "files"])
+def test_a_folder_is_looked_in_whatever_its_name(world, server, tool):
+    inside_ = world.write("credentials/how-to.md", "needle\n")
+    arguments = {"pattern": "needle"} if tool == "search" else {}
+    assert str(inside_) in ok(server(), tool, path="credentials", **arguments)
+
+
+def test_files_lists_each_file_with_its_size(world, server, monkeypatch):
+    one = world.write("sub/one.txt", "12345\n")
+    two = world.write("sub/two.txt", "1\n")
+    reader = server()
+    assert ok(reader, "files", path="sub") == f"{one}\t6\n{two}\t2"
+    assert ok(reader, "files", name="nothing") == "no file"
+    monkeypatch.setattr(reader_server, "CAP", len(f"{one}\t6\n"))
+    assert ok(reader, "files", path="sub") == f"{one}\t6\n[cut: give a narrower path or name]"
+
+
+def test_a_cut_keeps_whole_lines_or_the_start_of_a_long_one(world, server, monkeypatch):
+    path = world.write("rows.txt", "aaaa\nbbbb\ncccc\n")
+    long = world.write("long.txt", "x" * 100 + "\n")
+    reader = server()
+    assert ok(reader, "read", path=str(path), limit=2) == f"{path}, lines 1-2 of 3\n1\taaaa\n2\tbbbb"
+    monkeypatch.setattr(reader_server, "CAP", 8)
+    assert ok(reader, "read", path=str(path)) == f"{path}, lines 1-3 of 3\n1\taaaa\n[cut: read on with offset]"
+    assert ok(reader, "read", path=str(long)) == f"{long}, lines 1-1 of 1\n1\txxxxxx\n[cut: read on with offset]"
+
+
+def test_a_read_shows_400_lines_unless_asked_for_more(world, server):
+    path = world.write("many.txt", "row\n" * 402)
+    assert f"{path}, lines 1-400 of 402\n" in ok(server(), "read", path=str(path))
+
+
+def test_an_empty_file_has_no_lines(world, server):
+    path = world.write("empty.txt", "")
+    assert ok(server(), "read", path=str(path)) == f"{path}, lines 1-0 of 0\n"
+
+
+def test_a_bad_pattern_is_refused_with_greps_reason(world, server):
+    said = refused(server(), "search", pattern="(")
+    assert said.startswith("bad pattern: ") and "(" in said.removeprefix("bad pattern: ")
+
+
+def test_a_pattern_that_starts_with_a_dash_is_a_pattern(world, server):
+    path = world.write("flags.md", "use -rf with care\n")
+    assert ok(server(), "search", pattern="-rf") == f"{path}:1:use -rf with care"
+
+
+def test_context_stops_at_ten_lines_and_at_the_first(world, server):
+    path = world.write("tall.txt", "needle\n" + "".join(f"row {n}\n" for n in range(2, 30)))
+    rows = ok(server(), "search", pattern="^needle$", context=11).splitlines()
+    assert rows[0] == f"{path}:1:needle" and rows[-1] == f"{path}-11-row 11" and len(rows) == 11
+
+
+def test_a_byte_that_is_not_utf_8_does_not_hide_a_file(world, server, monkeypatch):
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    path = world.alpha / "latin.txt"
+    path.write_bytes(b"caf\xe9 needle\n")
+    reader = server()
+    assert ok(reader, "search", pattern="needle") == f"{path}:1:caf\ufffd needle"
+    assert ok(reader, "read", path=str(path)).endswith("1\tcaf\ufffd needle")
+
+
+def test_a_line_with_a_nul_far_into_a_file_is_shown_whole(world, server):
+    path = world.alpha / "late.txt"
+    path.write_bytes(b"needle first\n" + b"row\n" * 40_000 + b"needle \0 tail\n")
+    said = ok(server(), "search", pattern="needle")
+    assert said == f"{path}:1:needle first\n{path}:40002:needle \0 tail"
+
+
+def test_a_file_too_large_to_search_does_not_hide_the_one_after_it(world, server, monkeypatch):
+    monkeypatch.setattr(secret_text, "MAX_BYTES", 2000)
+    big = world.write("a-big.txt", "needle " * 400 + "\n")
+    small = world.write("b-small.txt", "needle\n")
+    said = ok(server(big, small), "search", pattern="needle")
+    assert f"{small}:1:needle" in said and f"{big}: too large" in said
+
+
+@pytest.mark.parametrize(
+    ("short_by", "left"), [(0, False), (1, True)], ids=["just fits", "one over"]
+)
+def test_a_search_stops_exactly_when_its_rows_no_longer_fit(world, server, tmp_path, monkeypatch, short_by, left):
+    monkeypatch.setattr(reader_server, "SEARCH_BATCH", 1)
+    notes = [world.write(f"{n}.md", "needle\n", folder=tmp_path / str(n)) for n in (1, 2, 3)]
+    reader = server(*(note.parent for note in notes))
+    monkeypatch.setattr(reader_server, "CAP", len(f"{notes[0]}\n{notes[1]}") - short_by)
+    said = ok(reader, "search", pattern="needle", files_only=True)
+    assert ("not every matching file was looked at" in said) == left
+
+
+def test_a_search_stops_at_the_first_file_that_is_already_too_long(world, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(reader_server, "SEARCH_BATCH", 1)
+    notes = [world.write(f"{n}.md", "needle\n", folder=tmp_path / str(n)) for n in (1, 2)]
+    reader = server(*(note.parent for note in notes))
+    monkeypatch.setattr(reader_server, "CAP", len(str(notes[0])) - 1)
+    said = ok(reader, "search", pattern="needle", files_only=True)
+    assert "not every matching file was looked at" in said
+    assert "\n[not every matching file" in said
+
+
+def test_a_cut_search_says_how_to_narrow_it(world, server, monkeypatch):
+    world.write("many.txt", "needle\n" * 100)
+    monkeypatch.setattr(reader_server, "CAP", 200)
+    assert ok(server(), "search", pattern="needle").endswith("\n[cut: narrow the pattern or the path]")
+
+
+@pytest.mark.usefixtures("real")
+def test_the_count_of_what_was_held_back_is_of_the_lines_shown(world, server):
+    one = world.write("a.md", f"token ghp_{some(36)}\nplain line\nlast line\n")
+    two = world.write("b.md", f"token ghp_{some(36)}\n")
+    reader = server()
+    note = "\n[held back: {} possible secret(s) in this result]"
+    assert ok(reader, "search", pattern="^token").endswith(note.format(2))
+    assert ok(reader, "search", pattern="^token", path=str(one)).endswith(note.format(1))
+    assert ok(reader, "read", path=str(one), offset=1, limit=1).endswith(note.format(1))
+    for offset in (2, 3):
+        assert "possible secret(s)" not in ok(reader, "read", path=str(one), offset=offset, limit=1)
+    world.write(f"name ghp_{some(36)} .txt", "x\n")
+    assert ok(reader, "files").endswith(note.format(1))
+    assert two.name in ok(reader, "files")
+
+
+def test_an_unknown_tool_is_recorded_without_its_name(world, server):
+    reader = server()
+    refused(reader, "shell-of-my-own")
+    first = json.loads((reader.out / "record.jsonl").read_text().splitlines()[0])
+    assert first == {"call": "?"}
+
+
+def test_a_check_that_fails_inside_a_tool_gives_its_reason(world, server, monkeypatch):
+    def broken(paths):
+        raise secret_text.Unchecked("the check broke here")
+
+    reader = server()
+    monkeypatch.setattr(reader, "checked", broken)
+    assert "the check broke here" in refused(reader, "read", path="guide.md")
+
+
+def test_an_error_names_its_kind_and_keeps_to_text(world, server):
+    reader = server()
+    assert refused(reader, "read", nothing="x").startswith("TypeError: ")
+    assert "outside the folders" in refused(reader, "read", path="/nowhere-\udcff")
+
+
+def test_a_result_too_large_to_check_is_a_refusal(world, server, monkeypatch):
+    monkeypatch.setattr(secret_text, "MAX_BYTES", 10)
+    assert refused(server(), "files").startswith("refused: ")
+
+
+@pytest.mark.parametrize("root", ["folder", "file"])
+def test_the_command_starts_in_the_first_root(world, tmp_path, monkeypatch, capsys, root):
+    out = tmp_path / "out"
+    out.mkdir()
+    config = tmp_path / "config.json"
+    first = world.alpha if root == "folder" else world.alpha / "guide.md"
+    config.write_text(json.dumps({"roots": [str(first)], "secret_names": [".env"], "out": str(out)}))
+    request = {"id": 1, "method": "tools/call", "params": {"name": "read", "arguments": {"path": "guide.md"}}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(request) + "\n"))
+    monkeypatch.chdir(tmp_path)
+    assert reader_server.main([str(config)]) == 0
+    assert "8080" in json.loads(capsys.readouterr().out)["result"]["content"][0]["text"]
