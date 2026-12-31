@@ -562,15 +562,25 @@ def full_listener():
 
 def test_a_shut_stops_a_connection_that_is_still_being_made(monkeypatch):
     group = way_out.Sockets()
+    ended = []
+
+    def open_one():
+        try:
+            ended.append(way_out.connect_tcp(API, group.add))
+        except OSError as error:
+            ended.append(error)
+
     with full_listener() as address:
         monkeypatch.setattr(way_out.socket, "getaddrinfo", only(address))
-        later = threading.Timer(0.3, group.shut)
-        later.start()
-        started = time.monotonic()
-        with pytest.raises(OSError):
-            way_out.connect_tcp(API, group.add)
-        assert time.monotonic() - started < 3
-        later.join()
+        # Threads that are left behind, so that a connect that isn't stopped fails the case.
+        opening = threading.Thread(target=open_one, daemon=True)
+        opening.start()
+        time.sleep(0.3)
+        assert ended == []
+        shutting = threading.Thread(target=group.shut, daemon=True)
+        shutting.start()
+        opening.join(3)
+        assert len(ended) == 1 and isinstance(ended[0], OSError)
 
 
 def test_no_connection_is_started_after_a_shut(monkeypatch):
