@@ -1582,7 +1582,9 @@ def test_r2_main_reads_sys_argv(monkeypatch, capsys):
 
 def test_r2_run_closes_as_the_named_seat(fake):
     # A log that can't take the end line keeps the pane, so that run has to close it.
-    keeps = ["sh", "-c", "rm job.log; mkdir job.log"]
+    # tee and the job start at the same moment, so the job waits until the log is there.
+    logged = "echo started; until [ -s job.log ]; do sleep 0.01; done"
+    keeps = ["sh", "-c", f"{logged}; rm job.log; mkdir job.log"]
     out = run_limited(keeps, extra=["--seat", "other-owner@workflow-engine"])
     assert (out.returncode, out.stderr) == (0, "")
     assert calls(fake)[-1]["args"][:2] == ["pane", "close"]
@@ -2013,7 +2015,8 @@ def test_a_pane_stays_when_its_log_cannot_take_the_end_line(fake, capsys):
     from tools import job_pane
 
     log = str(logs / "job.log")
-    gone = ("sh", "-c", f"rm -rf {logs}; exit 5")
+    logged = f"echo started; until [ -s {log} ]; do sleep 0.01; done"
+    gone = ("sh", "-c", f"{logged}; rm -rf {logs}; exit 5")
     assert job_pane.main(["start", "oq8", "checks", log, "--", *gone]) == 0
     result = handle(capsys)
     assert wait_limited(result) == {"outcome": "finished", "rc": 5}
@@ -2057,7 +2060,8 @@ def test_wait_takes_the_number_after_its_own_end_line(fake, capsys, pane):
 
     # A log that can't take the end line keeps the pane. /dev/full fails only after tee has
     # shown the line, so nothing comes between the job's last words and it.
-    keeps = "ln -sf /dev/full job.log; " if pane == "still open" else ""
+    logged = "echo started; until [ -s job.log ]; do sleep 0.01; done; "
+    keeps = f"{logged}ln -sf /dev/full job.log; " if pane == "still open" else ""
     assert start(command=("sh", "-c", f"{keeps}printf rc=9; exit 4")) == 0
     result = handle(capsys)
     if pane == "closed":
