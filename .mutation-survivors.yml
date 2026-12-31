@@ -1476,25 +1476,25 @@
 - mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_1
   reason: >-
     linked is only read when there is a checkout, and the default is used only by the Serena that lists the tools, which has none.
-- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_12
-  reason: >-
-    Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
-- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_14
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_13
   reason: >-
     Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
 - mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_15
   reason: >-
     Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
-- mutant: tools.serena_front.xǁSerenaǁrun__mutmut_33
+- mutant: tools.serena_front.xǁSerenaǁ__init____mutmut_16
+  reason: >-
+    Front.end joins every Serena thread that is still alive before the program ends, so whether the thread is a daemon changes nothing that can be seen.
+- mutant: tools.serena_front.xǁSerenaǁrun__mutmut_50
   reason: >-
     renaming is only tested for being true, and None is as false as False.
-- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_105
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_126
   reason: >-
     Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
-- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_106
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_127
   reason: >-
     Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
-- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_109
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_130
   reason: >-
     Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
 - mutant: tools.serena_front.xǁFrontǁcall__mutmut_33
@@ -1557,11 +1557,6 @@
     The empty answer used when no settings file is asked about spells its names key
     in capitals. Names are only read for each settings file in the answer, and it
     holds none.
-- mutant: tools.serena_front.xǁSerenaǁwork__mutmut_17
-  reason: >-
-    The thread stops taking jobs after one that the session's end cut short, in
-    place of skipping the rest. The end never clears, so every later job would be
-    skipped unanswered, and Serena is stopped after the loop either way.
 - mutant: tools.secret_text.xǁFinderǁ__init____mutmut_3
   reason: >-
     Before the first search the two places only have to describe an empty stretch, and from
@@ -1578,3 +1573,27 @@
   reason: >-
     A value has no word only when it is empty or all blanks. The six blanks give at most 2.6
     bits a byte, under every threshold, and XXXX gives none, so the answer is no either way.
+- mutant: tools.serena_front.xǁSerenaǁstart__mutmut_2
+  reason: >-
+    The place is asked for by the git folder in place of the checkout. A Serena has
+    both or neither, so the same ones take a place.
+- mutant: tools.serena_front.xǁSerenaǁrun__mutmut_41
+  reason: >-
+    The Serena that is asked again is started without the list of files. It keeps
+    its place, and only taking one reads the list.
+- mutant: tools.serena_front.xǁSerenaǁrun__mutmut_42
+  reason: >-
+    The Serena that is asked again is started without the way to give up. It keeps
+    its place, and only waiting for one asks whether to give up.
+- mutant: tools.serena_front.xǁSerenaǁnext__mutmut_10
+  reason: >-
+    Stops an idle Serena at the idle time in place of just after it. The two differ
+    only if the clock reads that exact number.
+- mutant: tools.serena_front.xǁSerenaǁnext__mutmut_12
+  reason: >-
+    Makes room at the time a Serena is kept in place of just after it. The two
+    differ only if the clock reads that exact number.
+- mutant: tools.serena_room.x_take__mutmut_7
+  reason: >-
+    Gives up waiting at the time limit in place of just after it. The two differ
+    only if the clock reads that exact number.

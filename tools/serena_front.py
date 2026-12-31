@@ -1,5 +1,6 @@
 """The MCP server a seat starts in place of Serena: each call names its checkout, and Serena sees only a confined view of it."""
 
+import contextlib
 import json
 import os
 import pwd
@@ -9,11 +10,13 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import safe_rename  # noqa: E402
+import serena_room as room  # noqa: E402
 import serena_settings  # noqa: E402
 import serena_support as support  # noqa: E402
 
@@ -31,6 +34,7 @@ VERSIONS = ("2025-06-18", "2024-11-05")
 RENAME = "rename_symbol"
 LIMIT = 300  # seconds: Serena itself gives up on a call after 240, so silence past this means it is stuck
 READS = 60  # seconds for TypeScript to read a checkout's settings files, which took 1 on the largest checkout tried
+IDLE = 600  # seconds without a call after which a Serena is stopped; the next call starts it again
 ENDS = 5  # seconds for a Serena that has closed its output to end
 LANGUAGES = {
     "typescript": {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"},
@@ -198,6 +202,7 @@ class Serena:
         self.front, self.place, self.inode = front, (root, common, linked), inode
         self.jobs, self.lock, self.p, self.n = queue.Queue(), threading.Lock(), None, 0
         self.reader = None
+        self.taken, self.size = None, None  # its place among the laptop's Serenas
         self.languages, self.renaming = [], False
         self.shown, self.covered = {}, {}  # the copies Serena is to see, and which file on disk each one covers
         self.listing, self.read = None, {}  # what git said and what each file read looked like, when the settings were last read
@@ -253,7 +258,21 @@ class Serena:
         self.shown, self.covered = shown, covered
         return same
 
-    def start(self, languages):
+    def stop(self):
+        """End Serena and give its place back."""
+        if self.p:
+            self.kill()
+            self.p.wait()
+        if self.taken is not None:
+            os.close(self.taken)
+            self.taken = None
+
+    def start(self, languages, files, given_up):
+        if self.place[0] and self.taken is None:
+            self.size = room.kind(sum(os.path.splitext(f)[1] in LANGUAGES["typescript"] for f in files))
+            self.taken = room.take(self.size, given_up)
+            if self.taken is None:
+                raise Ended
         root, fds = self.place[0], [in_memory(SETTINGS), in_memory(CONTEXT)]
         shown = []
         try:
@@ -273,6 +292,8 @@ class Serena:
                 "UV_OFFLINE": "1",
                 "UV_TOOL_DIR": f"{STATE}/uv",  # uvx writes here too
             }
+            if root:
+                env["TYPESCRIPT_MEMORY"] = str(room.MEMORY[self.size])
             # Its own session, so a Ctrl-C at the agent's terminal can't end it in the middle of a rename.
             self.p = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=[*fds, *(fd for _, fd in shown)], start_new_session=True)
         finally:
@@ -319,39 +340,56 @@ class Serena:
             if p:
                 p.kill()
 
-    def run(self, method, params, languages, files):
+    def run(self, asked, method, params, languages, files):
+        given_up = lambda: self.front.ending or asked in self.front.cancelled
+        if self.p is None or self.p.poll() is not None:  # it has ended, or it couldn't be started
+            self.stop()  # before the settings are read, which can take a minute that another call would wait
         same = self.settings(languages, files)
-        if self.p and (set(languages) - set(self.languages) or not same):
-            self.kill()
-            self.p.wait()
-        if self.p is None or self.p.poll() is not None:
-            self.start(languages)
+        if self.p is None or self.p.poll() is not None or set(languages) - set(self.languages) or not same:
+            self.stop()
+            self.start(languages, files, given_up)
         with self.lock:
             if self.front.ending:
                 raise Refused("nothing changed: the session is ending")
             self.renaming = params.get("name") == RENAME
         try:
             return self.ask(method, params)
-        except Again:
-            self.start(languages)
+        except Again:  # it keeps its place, so a rename that is asked again can't be left waiting for one
+            self.start(languages, files, given_up)
             return self.ask(method, params)
         finally:
             self.renaming = False
 
+    def next(self):
+        """The next call, or None at the end. A Serena that waits for one too long, or whose place somebody wants, is stopped meanwhile."""
+        since = time.monotonic()
+        while self.taken is not None:
+            with contextlib.suppress(queue.Empty):
+                return self.jobs.get(timeout=room.LOOK)
+            if self.p is None or self.p.poll() is not None or time.monotonic() - since > IDLE:
+                self.stop()
+            elif time.monotonic() - since > room.KEEP:
+                try:
+                    if room.wanted(self.size):
+                        with room.leaving(self.size) as mine:
+                            if mine:
+                                self.stop()
+                except OSError:  # the folder can't be read any more, so nobody could ask for this place again
+                    self.stop()
+        return self.jobs.get()
+
     def work(self):
-        while job := self.jobs.get():
+        while job := self.next():
             asked, method, params, languages, files, answer = job
             if self.front.ending or asked in self.front.cancelled:
                 continue
             try:
-                answer(asked, self.run(method, params, languages, files))
+                answer(asked, self.run(asked, method, params, languages, files))
             except Ended:
                 continue
-            except (Refused, support.RenameError, OSError, ValueError) as e:
+            except (Refused, room.Full, support.RenameError, OSError, ValueError) as e:
                 answer(asked, e)
-        if self.p:
-            self.kill()
-            self.p.wait()
+        self.stop()
 
     def end(self):
         """Stop at once, unless a rename is being made: that is let finish, so no checkout is left half renamed."""
