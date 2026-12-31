@@ -325,6 +325,13 @@ def test_a_task_that_holds_a_secret_starts_nothing(world, run):
     assert token not in json.dumps(line)
 
 
+def test_a_task_too_large_to_check_starts_nothing(world, run, monkeypatch):
+    monkeypatch.setattr(secret_text, "MAX_BYTES", 8)
+    code, _, err = run("web-reader", "a task of many words")
+    assert code == 2 and "couldn't be checked" in err
+    assert world.seen() is None
+
+
 def test_a_task_that_cannot_be_checked_starts_nothing(world, run, monkeypatch, tmp_path):
     monkeypatch.setattr(secret_text, "PROGRAM", tmp_path / "missing")
     code, out, err = run("web-reader", "a plain task")
@@ -407,7 +414,8 @@ def test_only_three_run_at_once(world, run, monkeypatch, kill_one):
         code, out, err = run("web-reader", "fourth")
         if kill_one:
             assert code == 0, err
-            # A folder left by the killed one is cleared, the two still running keep theirs.
+            # The next call clears the killed one's folder; the two still running keep theirs.
+            assert run("web-reader", "fifth")[0] == 0
             assert len(world.runs()) == 2
         else:
             assert (code, out) == (1, "")
@@ -427,16 +435,28 @@ def test_the_wait_for_a_place_counts_against_the_limit(world, run, monkeypatch):
     three = [subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(3)]
     try:
         assert len(waiting(world, 3)) == 3
-        monkeypatch.setattr(helper, "LIMIT", 5)
-        threading.Timer(2, three[0].kill).start()
+        monkeypatch.setattr(helper, "LIMIT", 3)
         started = time.monotonic()
-        assert run("web-reader", "fourth")[0] == 3
-        assert time.monotonic() - started < 7
+        assert run("web-reader", "fourth") == (3, "", "helper web-reader: no answer in 3 seconds. Pages read: none\n")
+        assert time.monotonic() - started < 4
+        assert world.log()[0]["ended"] == "out of time"
     finally:
         for each in three:
             each.terminate()
         for each in three:
             each.wait(timeout=10)
+
+
+def test_a_signal_to_a_call_in_this_process_stops_it_and_is_put_back(world, run):
+    before = signal.getsignal(signal.SIGTERM)
+    world.plays(["start"], ["sleep", 60])
+    threading.Thread(target=lambda: waiting(world, 1) and os.kill(os.getpid(), signal.SIGTERM), daemon=True).start()
+    with pytest.raises(SystemExit) as raised:
+        run("web-reader", "x")
+    assert raised.value.code == 128 + signal.SIGTERM
+    assert signal.getsignal(signal.SIGTERM) == before
+    assert gone(world.seen()["pid"]) and world.runs() == []
+    assert world.log()[0]["ended"] == "stopped"
 
 
 # Failures (w15, w16)

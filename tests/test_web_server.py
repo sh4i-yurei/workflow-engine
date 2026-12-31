@@ -597,3 +597,74 @@ def test_it_runs_as_a_program(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out) == {"jsonrpc": "2.0", "id": 1, "result": {}}
     # It asks the kernel to end it when its parent ends.
     assert ties == [(1, 9)]
+
+
+# What comes back wrong
+
+
+@pytest.mark.parametrize("result", [
+    {"content": [{"type": "resource", "resource": {"blob": "a"}}]},
+    {"content": "not a list"},
+    {"nothing": []},
+])
+def test_a_result_that_cannot_be_read_is_said_so(web, firecrawl, result):
+    firecrawl.results["firecrawl_search"] = result
+    assert refused(web, "firecrawl_search", query="x") == "Firecrawl sent an answer that can't be read"
+
+
+def test_a_list_of_tools_that_cannot_be_read_is_said_so(web, firecrawl):
+    firecrawl.tools = ["not a tool"]
+    assert [t["name"] for t in web.tools()] == ["look", "answer"]
+    assert state(web.run)["fault"] == "Firecrawl sent an answer that can't be read"
+
+
+@pytest.mark.parametrize(("markdown", "quote", "printed"), [
+    ("an open [bracket and a ] here", "an open [bracket and a ] here", "an open [bracket and a ] here"),
+    ("a [link](unclosed\nand on", "[link](unclosed and on", "[link](unclosed and on"),
+    ("a \\[not a link](x)", "a \\[not a link](x)", "a \\[not a link](x)"),
+    ("**bold**", "bold", "**bold**"),
+    ("trailing blank  ", "trailing blank ", "trailing blank"),
+])
+def test_marks_that_are_no_link_are_read_as_they_stand(web, firecrawl, markdown, quote, printed):
+    scrape(web, firecrawl, markdown)
+    said, failed = answer(web, (PAGE, quote))
+    assert not failed, said
+    assert accepted(web.run)["quotes"][0]["quote"] == printed
+
+
+def test_a_result_that_is_a_list_or_plain_text_is_shown_and_can_be_quoted_where_it_has_an_address(web, firecrawl):
+    firecrawl.results["firecrawl_map"] = text_result([{"url": "https://a.example/x", "title": "listed here"}, "loose"])
+    ok(web, "firecrawl_map", url=PAGE)
+    said, failed = answer(web, ("https://a.example/x", "listed here"))
+    assert not failed, said
+    firecrawl.results["firecrawl_map"] = text_result("just words")
+    assert ok(web, "firecrawl_map", url=PAGE) == "just words"
+
+
+def test_an_answer_that_is_not_utf_8_cannot_be_read(web, firecrawl):
+    def latin(request, _body):
+        request.send_response(200)
+        request.end_headers()
+        request.wfile.write(b"data: caf\xe9\n\n")
+
+    firecrawl.fault = latin
+    assert refused(web, "firecrawl_search", query="x") == "Firecrawl sent an answer that can't be read"
+
+
+def test_a_number_in_a_hit_is_no_text_of_it(web, firecrawl):
+    firecrawl.results["firecrawl_search"] = text_result({"data": [{"url": "https://a.example/x", "rank": 17, "title": "here"}]})
+    ok(web, "firecrawl_search", query="x")
+    assert answer(web, ("https://a.example/x", "17"))[1]
+
+
+def test_without_a_key_only_our_own_tools_are_listed(tmp_path, firecrawl):
+    [listed] = talk(tmp_path, firecrawl, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, fetch=lambda: None)
+    assert [t["name"] for t in listed["result"]["tools"]] == ["look", "answer"]
+    assert state(tmp_path)["fault"] == "vault" and firecrawl.seen == []
+
+
+def test_places_that_fall_inside_one_another_are_shown_once(web, firecrawl):
+    scrape(web, firecrawl, "twin " * 4000)
+    places = ok(web, "look", result="r1", find="twin").split("\n----\n")
+    starts = [int(place.split("]", 1)[0].removeprefix("[at ")) for place in places]
+    assert len(places) == 5 and all(b - a >= 1200 for a, b in zip(starts, starts[1:]))
