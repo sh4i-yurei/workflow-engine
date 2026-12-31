@@ -1982,12 +1982,15 @@ def test_a_pane_closes_when_the_command_that_waits_for_it_was_killed(fake):
     go_on = fake / "go-on"
     waits = f"until [ -e {go_on} ]; do sleep 0.05; done"
     # Without -u the handle would only come through the pipe when the job has ended.
-    command = [sys.executable, "-u", "-m", "tools.job_pane", "run", "oq8", "checks"]
+    command = [sys.executable, "-u", "-m", "tools.job_pane", "run"]
+    command += ["--cwd", str(Path.cwd()), "oq8", "checks"]
+    # mutmut's code in the program needs the repository root as its folder.
     running = subprocess.Popen(
         [*command, str(fake / "job.log"), "--", "sh", "-c", waits],
         stdout=subprocess.PIPE,
         text=True,
         env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent)},
+        cwd=str(Path(__file__).parent.parent),
     )
     result = json.loads(running.stdout.readline())
     running.kill()
