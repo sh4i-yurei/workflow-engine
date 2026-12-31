@@ -718,9 +718,10 @@ def test_a_cut_keeps_whole_lines_or_the_start_of_a_long_one(world, server, monke
     long = world.write("long.txt", "x" * 100 + "\n")
     reader = server()
     assert ok(reader, "read", path=str(path), limit=2) == f"{path}, lines 1-2 of 3\n1\taaaa\n2\tbbbb"
-    monkeypatch.setattr(reader_server, "CAP", 8)
-    assert ok(reader, "read", path=str(path)) == f"{path}, lines 1-3 of 3\n1\taaaa\n[cut: read on with offset]"
-    assert ok(reader, "read", path=str(long)) == f"{long}, lines 1-1 of 1\n1\txxxxxx\n[cut: read on with offset]"
+    monkeypatch.setattr(reader_server, "CAP", 15)
+    note = "[cut: read on with offset]"
+    assert ok(reader, "read", path=str(path)) == f"{path}, lines 1-3 of 3\n1\taaaa\n2\tbbbb\n{note}"
+    assert ok(reader, "read", path=str(long)) == f"{long}, lines 1-1 of 1\n1\t{'x' * 13}\n{note}"
 
 
 def test_a_read_shows_400_lines_unless_asked_for_more(world, server):
@@ -803,14 +804,14 @@ def test_a_cut_search_says_how_to_narrow_it(world, server, monkeypatch):
 
 @pytest.mark.usefixtures("real")
 def test_the_count_of_what_was_held_back_is_of_the_lines_shown(world, server):
-    one = world.write("a.md", f"token ghp_{some(36)}\nplain line\nlast line\n")
+    one = world.write("a.md", f"token ghp_{some(36)}\ntoken ghp_{some(36)}\nlast line\n")
     two = world.write("b.md", f"token ghp_{some(36)}\n")
     reader = server()
     note = "\n[held back: {} possible secret(s) in this result]"
-    assert ok(reader, "search", pattern="^token").endswith(note.format(2))
-    assert ok(reader, "search", pattern="^token", path=str(one)).endswith(note.format(1))
+    assert ok(reader, "search", pattern="^token").endswith(note.format(3))
+    assert ok(reader, "search", pattern="^token", path=str(one)).endswith(note.format(2))
     assert ok(reader, "read", path=str(one), offset=1, limit=1).endswith(note.format(1))
-    for offset in (2, 3):
+    for offset in (3,):
         assert "possible secret(s)" not in ok(reader, "read", path=str(one), offset=offset, limit=1)
     world.write(f"name ghp_{some(36)} .txt", "x\n")
     assert ok(reader, "files").endswith(note.format(1))
@@ -856,3 +857,12 @@ def test_the_command_starts_in_the_first_root(world, tmp_path, monkeypatch, caps
     monkeypatch.chdir(tmp_path)
     assert reader_server.main([str(config)]) == 0
     assert "8080" in json.loads(capsys.readouterr().out)["result"]["content"][0]["text"]
+
+
+@pytest.mark.usefixtures("real")
+def test_a_first_row_with_a_nul_of_its_own_is_shown_whole(world, server):
+    # The first line matches only by what is held back, so the first row shown is the later one.
+    path = world.alpha / "late.txt"
+    path.write_bytes(f"ghp_{some(36)}\n".encode() + b"row\n" * 40_000 + b"tail \0 end\n")
+    assert ok(server(), "search", pattern="ghp_|tail") == f"{path}:40002:tail \0 end"
+    assert ok(server(), "search", pattern="ghp_|tail", files_only=True) == str(path)
