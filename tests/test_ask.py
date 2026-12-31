@@ -1465,3 +1465,33 @@ def test_the_seats_project_comes_before_one_named_after_the_repository(world, cl
     world.plans(kimi=good(world))
     cli("which port?")
     assert lines_of_map(world)[1].startswith(f"- {projects / 'openrig-team/missions'} (")
+
+
+@pytest.mark.parametrize(
+    ("age", "kept"),
+    [(14 * 86400 - 60, True), (14 * 86400, True), (14 * 86400 + 5, False)],
+    ids=["under 14 days", "exactly 14 days", "just over"],
+)
+def test_a_run_is_kept_for_14_days_to_the_second(world, cli, monkeypatch, age, kept):
+    now = 2_000_000_000.0
+    run = world.state() / "runs/one"
+    run.mkdir(parents=True)
+    os.utime(run, (now - age,) * 2)
+    monkeypatch.setattr(ask.time, "time", lambda: now)
+    ask.remove_old_runs()
+    assert run.exists() == kept
+
+
+def test_a_worker_with_no_time_is_not_waited_for(world, cli, monkeypatch):
+    settings(monkeypatch, seconds=0)
+    world.plans(claude=[["exit", 0]])
+    assert cli("which port?", "--worker", "haiku")[1].startswith("NOT ANSWERED: haiku: no answer in 0 seconds")
+
+
+def test_a_git_file_written_with_a_tab_is_not_a_worktrees(world, cli, monkeypatch):
+    # git itself reads only "gitdir: ".
+    folder = worktree(world)
+    (folder / ".git").write_text(f"gitdir:\t{world.alpha / '.git/worktrees/wt'}\n")
+    monkeypatch.chdir(folder)
+    world.plans(kimi=good(world))
+    assert "doesn't read the current folder" in cli("which port?")[2]

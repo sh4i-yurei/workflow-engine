@@ -10,6 +10,7 @@ import os
 import runpy
 import shutil
 import signal
+import subprocess
 
 import pytest
 
@@ -866,3 +867,68 @@ def test_a_first_row_with_a_nul_of_its_own_is_shown_whole(world, server):
     path.write_bytes(f"ghp_{some(36)}\n".encode() + b"row\n" * 40_000 + b"tail \0 end\n")
     assert ok(server(), "search", pattern="ghp_|tail") == f"{path}:40002:tail \0 end"
     assert ok(server(), "search", pattern="ghp_|tail", files_only=True) == str(path)
+
+
+# Boundaries a change can move without any other case noticing
+
+
+def logs(world, tmp_path, *sizes):
+    """One root for each size, each holding a file of that many bytes that says needle."""
+    made = []
+    for number, size in enumerate(sizes, 1):
+        made.append(world.write("x.log", "needle\n" + "y" * (size - 8) + "\n", folder=tmp_path / str(number)))
+        assert made[-1].stat().st_size == size
+    return made
+
+
+def test_small_files_add_up_to_a_batch_so_a_full_search_stops(world, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(reader_server, "SEARCH_BATCH", 150)
+    reader = server(*(log.parent for log in logs(world, tmp_path, 98, 98, 98)))
+    monkeypatch.setattr(reader_server, "CAP", 10)
+    said = ok(reader, "search", pattern="needle", files_only=True)
+    assert "not every matching file was looked at" in said
+    assert reader.searches == {}
+
+
+def test_a_file_of_exactly_one_batch_is_looked_at_on_its_own(world, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(reader_server, "SEARCH_BATCH", 100)
+    reader = server(*(log.parent for log in logs(world, tmp_path, 100, 100)))
+    monkeypatch.setattr(reader_server, "CAP", 10)
+    assert "not every matching file was looked at" in ok(reader, "search", pattern="needle", files_only=True)
+
+
+def test_each_batch_is_measured_from_nothing(world, server, tmp_path, monkeypatch):
+    monkeypatch.setattr(reader_server, "SEARCH_BATCH", 99)
+    made = logs(world, tmp_path, 100, 98, 98)
+    reader = server(*(log.parent for log in made))
+    # The first file's name fits, so the second batch is taken: the last two files together.
+    monkeypatch.setattr(reader_server, "CAP", len(str(made[0])))
+    said = ok(reader, "search", pattern="needle", files_only=True)
+    assert "not every matching file" not in said and list(reader.searches) == ["needle"]
+
+
+def test_a_listing_past_the_time_limit_is_refused(world, server, monkeypatch):
+    monkeypatch.setattr(reader_server, "SEARCH_SECONDS", 0.000001)
+    assert refused(server(), "files").startswith("TimeoutExpired: ")
+
+
+@pytest.mark.parametrize(("short_by", "is_error"), [(0, False), (1, True)])
+def test_an_answer_of_exactly_the_size_limit_is_accepted(world, server, monkeypatch, short_by, is_error):
+    reader = server()
+    block = f"{world.alpha / 'guide.md'}:2\nThe proxy listens on port 8080 by default."
+    monkeypatch.setattr(reader_server.gatherer, "RESOLUTION_LIMIT", len(f"It is 8080.\n\n{block}") - short_by)
+    cited = [cite(world.alpha / "guide.md", 2, "listens on port 8080")]
+    assert reader.call("answer", reply(citations=cited))[1] == is_error
+
+
+def test_the_reason_for_a_bad_pattern_is_cut_to_300_characters(world, server, monkeypatch):
+    def long_reason(args, deadline):
+        return subprocess.CompletedProcess(args, 2, "", "z" * 1000)
+
+    monkeypatch.setattr(reader_server, "grep", long_reason)
+    assert refused(server(), "search", pattern="x") == "bad pattern: " + "z" * 300
+
+
+def test_a_folder_with_a_secrets_name_is_refused_as_a_secret_when_read(world, server):
+    world.write("credentials/how-to.md", "x\n")
+    assert "may hold a secret" in refused(server(), "read", path="credentials")
