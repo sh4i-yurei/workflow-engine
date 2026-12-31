@@ -14,6 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import safe_rename  # noqa: E402
+import serena_settings  # noqa: E402
 import serena_support as support  # noqa: E402
 
 HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
@@ -29,6 +30,7 @@ PARTS = (  # what the view holds of the home folder, read-only: Serena, the Pyth
 VERSIONS = ("2025-06-18", "2024-11-05")
 RENAME = "rename_symbol"
 LIMIT = 300  # seconds: Serena itself gives up on a call after 240, so silence past this means it is stuck
+READS = 60  # seconds for TypeScript to read a checkout's settings files, which took 1 on the largest checkout tried
 ENDS = 5  # seconds for a Serena that has closed its output to end
 LANGUAGES = {
     "typescript": {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"},
@@ -36,6 +38,7 @@ LANGUAGES = {
 }
 CHECKOUT = {"type": "string", "description": "The full path of the checkout to work in. In a build, that is the build's worktree."}
 STATE = "/tmp/serena"  # inside the view, where /tmp is empty and in memory
+TYPESCRIPT = f"{STATE}/language_servers/static/TypeScriptLanguageServer/ts-lsp/node_modules/typescript"
 SETTINGS = {
     "projects": [],
     "web_dashboard": False,
@@ -67,6 +70,14 @@ class Refused(Exception):
     """Why a call wasn't passed on, or wasn't answered; its text goes to the agent."""
 
 
+class Ended(Exception):
+    """The session ended while a call was being got ready, so there is nobody to answer."""
+
+
+class Again(Refused):
+    """Serena ended without doing anything, because its TypeScript server had gone since the last call."""
+
+
 class Malformed(Exception):
     """A message that isn't the protocol's."""
 
@@ -91,8 +102,7 @@ def checkout(path):
     return real, os.path.realpath(common), os.path.realpath(own) != os.path.realpath(common)
 
 
-def languages(root):
-    files = support.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
+def languages(root, files):
     ends = {os.path.splitext(f)[1] for f in files}
     found = [name for name, own in LANGUAGES.items() if own & ends]
     if not found:
@@ -106,6 +116,42 @@ def unreadable(rules, paths):
     return next(iter(safe_rename.denied(rules, [f"{p}/a file of this checkout" for p in paths]).values()), None)
 
 
+def listed(root):
+    """The files git lists, tracked or not, as paths from ROOT."""
+    return sorted(set(support.git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")) - {""})
+
+
+def ignored(root):
+    """The files git ignores that TypeScript could take in, as paths from ROOT.
+
+    TypeScript's patterns pass over node_modules, and over a folder whose name starts with a dot. Git names a folder it ignores
+    as one, so only the others are looked through.
+    """
+    found = []
+    for f in support.git(root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").split("\0"):
+        if not f.endswith("/"):
+            found.append(f)
+        elif enters(os.path.basename(f[:-1])):
+            for folder, inside, files in os.walk(os.path.join(root, f[:-1])):
+                inside[:] = filter(enters, inside)
+                found += [os.path.relpath(os.path.join(folder, name), root) for name in files]
+    return sorted(f for f in found if os.path.splitext(f)[1] in LANGUAGES["typescript"])
+
+
+def enters(folder):
+    """Whether TypeScript's patterns look into a folder of this name."""
+    return folder != "node_modules" and not folder.startswith(".")
+
+
+def stamp(path):
+    """What changes when a file is written or replaced; None when there is none."""
+    try:
+        s = os.stat(path)
+    except OSError:
+        return None
+    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
+
+
 def in_memory(value):
     """A file that exists only as an open descriptor. JSON is also YAML, which Serena reads."""
     fd = os.memfd_create("given")
@@ -114,8 +160,11 @@ def in_memory(value):
     return fd
 
 
-def view(root, common, linked, fds):
-    """The start of the command that runs Serena in a view that holds only what is named here. FDS are its settings, context and project."""
+def view(root, common, linked, fds, shown=()):
+    """The start of the command that runs a program in a view that holds only what is named here.
+
+    FDS are Serena's settings, context and project. SHOWN are pairs of a settings file of the checkout and what to show in its place.
+    """
     if not (bwrap := shutil.which("bwrap")):
         raise Refused("bwrap is missing from PATH")
     if not PYTHON.exists():
@@ -130,6 +179,9 @@ def view(root, common, linked, fds):
     command += ["--ro-bind-try", str(IGNORE), str(IGNORE)]  # what git leaves out of a text search for this user
     if root:
         command += ["--ro-bind", common, common, "--bind" if linked else "--ro-bind", root, root]
+    for path, fd in shown:
+        # Data for a file that has gone would make an empty one in the checkout. A bind of the file onto itself fails instead.
+        command += ["--ro-bind", path, path, "--ro-bind-data", str(fd), path]
     command += ["--dir", f"{STATE}/project", "--ro-bind", str(HOME / ".config/serena/language_servers"), f"{STATE}/language_servers"]
     for fd, name in zip(fds, ("serena_config.yml", "context.yml", "project/project.yml")):
         command += ["--file", str(fd), f"{STATE}/{name}"]
@@ -145,16 +197,71 @@ class Serena:
     def __init__(self, front, root=None, common=None, linked=False, inode=None):
         self.front, self.place, self.inode = front, (root, common, linked), inode
         self.jobs, self.lock, self.p, self.n = queue.Queue(), threading.Lock(), None, 0
+        self.reader = None
         self.languages, self.renaming = [], False
+        self.shown, self.covered = {}, {}  # the copies Serena is to see, and which file on disk each one covers
+        self.listing, self.read = None, {}  # what git said and what each file read looked like, when the settings were last read
         self.thread = threading.Thread(target=self.work, daemon=True)
         self.thread.start()
 
+    def facts(self, files):
+        """What TypeScript makes of the checkout's settings files, asked in a view that can't write."""
+        root, common, _ = self.place
+        command = [*view(root, common, False, ()), "node", str(HERE / "typescript_settings.cjs"), root, TYPESCRIPT]
+        given = "\0".join(files).encode("utf-8", "surrogateescape")
+        self.reader = subprocess.Popen(command, env={"PATH": "/usr/bin"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        if self.front.ending:
+            self.kill()
+        try:
+            out, said = self.reader.communicate(given, READS)
+        except subprocess.TimeoutExpired as e:
+            self.reader.kill()
+            self.reader.communicate()
+            raise Refused(f"reading the checkout's TypeScript settings took over {READS} seconds") from e
+        if self.front.ending:
+            raise Ended
+        if code := self.reader.returncode:
+            raise Refused(f"the checkout's TypeScript settings can't be read: {said.decode(errors='replace').strip() or f'node ended with {code}'}")
+        return json.loads(out)
+
+    def settings(self, languages, files):
+        """Work out what to show in place of the checkout's settings files. False when that isn't what a running Serena was shown."""
+        if "typescript" not in languages:
+            same = not self.shown
+            self.shown, self.covered, self.listing = {}, {}, None
+            return same
+        root = self.place[0]
+        unseen = ignored(root)
+        if self.listing == (files, unseen) and all(stamp(f) == was for f, was in self.read.items()):
+            return True
+        paths = [f for f in files if not os.path.islink(os.path.join(root, f))]
+        full = [os.path.join(root, f) for f in paths]
+        # Looked at before they are read, so that one replaced meanwhile is seen as changed at the next call. Which files will be
+        # read is only known afterwards: these are the ones read last time, and every one that settings can be kept in.
+        before = {f: stamp(f) for f in [*self.read, *(f for f in full if f.endswith(".json"))]}
+        # With no settings file there is nothing to widen, so TypeScript isn't asked.
+        asks = any(os.path.basename(f) in serena_settings.NAMES for f in full)
+        facts = self.facts(paths) if asks else {"read": [], "settings": [], "names": {}}
+        # TypeScript isn't given a linked settings file, but what is under it still belongs to that package and not to the one above.
+        linked = [os.path.join(root, f) for f in set(files) - set(paths) if os.path.basename(f) in serena_settings.NAMES]
+        shown = serena_settings.widened(root, [*full, *linked], [os.path.join(root, f) for f in unseen], facts)
+        self.listing = files, unseen
+        self.read = {f: before[f] if f in before else stamp(f) for f in facts["read"]}
+        # Git replaces a file rather than writing into it, and that uncovers the real one, even when the text is the same.
+        covered = {f: before[f][:2] for f in shown if before[f]}
+        same = (shown, covered) == (self.shown, self.covered)
+        self.shown, self.covered = shown, covered
+        return same
+
     def start(self, languages):
         root, fds = self.place[0], [in_memory(SETTINGS), in_memory(CONTEXT)]
+        shown = []
         try:
             if root:
                 fds.append(in_memory({"project_name": "checkout", "language_servers": languages}))
-            command = [*view(*self.place, fds), str(PYTHON), "-I", str(HERE / "serena_adapter.py"), "start-mcp-server"]
+            for path, value in self.shown.items():
+                shown.append((path, in_memory(value)))
+            command = [*view(*self.place, fds, shown), str(PYTHON), "-I", str(HERE / "serena_adapter.py"), "start-mcp-server"]
             command += ["--context", f"{STATE}/context.yml", *(["--project", root] if root else [])]
             command += ["--agent-interface", "tools", "--enable-web-dashboard", "false"]
             env = {
@@ -167,11 +274,12 @@ class Serena:
                 "UV_TOOL_DIR": f"{STATE}/uv",  # uvx writes here too
             }
             # Its own session, so a Ctrl-C at the agent's terminal can't end it in the middle of a rename.
-            self.p = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=fds, start_new_session=True)
+            self.p = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=[*fds, *(fd for _, fd in shown)], start_new_session=True)
         finally:
-            for fd in fds:
+            for fd in [*fds, *(fd for _, fd in shown)]:
                 os.close(fd)
-        if self.front.ending:
+        # A rename that is being asked again is one being made, so the end waits for it here as it does anywhere else.
+        if self.front.ending and not self.renaming:
             self.kill()
         self.languages = languages
         self.ask("initialize", {"protocolVersion": VERSIONS[0], "capabilities": {}, "clientInfo": {"name": "serena-front", "version": "1"}})
@@ -204,14 +312,16 @@ class Serena:
         except subprocess.TimeoutExpired:
             self.kill()
             code = self.p.wait()
-        raise Refused(f"Serena stopped during this call (exit code {code}). The next call starts it again")
+        raise (Again if code == support.AGAIN else Refused)(f"Serena stopped during this call (exit code {code}). The next call starts it again")
 
     def kill(self):
-        if self.p:
-            self.p.kill()
+        for p in (self.p, self.reader):
+            if p:
+                p.kill()
 
-    def run(self, method, params, languages):
-        if self.p and set(languages) - set(self.languages):
+    def run(self, method, params, languages, files):
+        same = self.settings(languages, files)
+        if self.p and (set(languages) - set(self.languages) or not same):
             self.kill()
             self.p.wait()
         if self.p is None or self.p.poll() is not None:
@@ -222,17 +332,22 @@ class Serena:
             self.renaming = params.get("name") == RENAME
         try:
             return self.ask(method, params)
+        except Again:
+            self.start(languages)
+            return self.ask(method, params)
         finally:
             self.renaming = False
 
     def work(self):
         while job := self.jobs.get():
-            asked, method, params, languages, answer = job
+            asked, method, params, languages, files, answer = job
             if self.front.ending or asked in self.front.cancelled:
                 continue
             try:
-                answer(asked, self.run(method, params, languages))
-            except (Refused, OSError, ValueError) as e:
+                answer(asked, self.run(method, params, languages, files))
+            except Ended:
+                continue
+            except (Refused, support.RenameError, OSError, ValueError) as e:
                 answer(asked, e)
         if self.p:
             self.kill()
@@ -289,7 +404,7 @@ class Front:
 
     def list(self, asked):
         own = self.serena()
-        own.jobs.put((asked, "tools/list", {}, [], self.answer_list))
+        own.jobs.put((asked, "tools/list", {}, [], [], self.answer_list))
         own.jobs.put(None)
 
     def call(self, asked, name, arguments):
@@ -300,14 +415,15 @@ class Front:
             raise Refused(f"this seat may not read {root} ({rule})")
         if name == RENAME and not linked:
             raise Refused(f"nothing changed: {root} is a main checkout, and renames are only made in a worktree")
-        found, place = languages(root), (root, common, linked, os.stat(root).st_ino)
+        files = listed(root)
+        found, place = languages(root, files), (root, common, linked, os.stat(root).st_ino)
         own = self.serenas.get(root)
         if own and (*own.place, own.inode) != place:  # removed and made again: the old view still shows the old folder
             own.jobs.put(None)
             own = None
         if not own:
             own = self.serenas[root] = self.serena(*place)
-        own.jobs.put((asked, "tools/call", {"name": name, "arguments": arguments, "_meta": support.meta(rules)}, found, self.answer))
+        own.jobs.put((asked, "tools/call", {"name": name, "arguments": arguments, "_meta": support.meta(rules)}, found, files, self.answer))
 
     def take(self, message):
         asked, method, params = message.get("id"), message.get("method"), message.get("params", {})

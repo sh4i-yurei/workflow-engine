@@ -515,13 +515,29 @@ that process. The agent may be working in any folder:
 python3 -I tools/serena_front.py
 ```
 
-It needs Python 3.12 or later, `bwrap`, and Serena 2.1.0 installed by `uv`.
+It needs Python 3.12 or later, `bwrap`, Node, and Serena 2.1.0 installed by `uv`.
 
 Every tool takes `checkout`, the full path of the checkout the call is about. In a build, that is the
 build's worktree. It has to be the top of a git checkout, and paths in the call are given from there.
 Each checkout gets its own Serena, which sees only that checkout, git's shared folder, and what
 Serena needs to run. It has no network. It can write to the checkout only if that is a linked
 worktree, so a main checkout can be read and not renamed in.
+
+A TypeScript or JavaScript package's settings often name only its sources. So that lookups and
+renames reach its tests and the other packages that use its code, Serena is shown wider copies of
+the `tsconfig.json` and `jsconfig.json` files in its own view. The checkout isn't written. The copies
+leave out what git ignores, the build folder and `node_modules`, and lead each workspace package's
+name to its source. Settings kept under another file name, such as a `tsconfig.app.json`, aren't
+widened.
+
+The cases that run the real TypeScript are skipped without it. Run them with:
+
+```sh
+npm ci
+TYPESCRIPT=$PWD/node_modules/typescript python -m pytest tests/test_typescript_settings.py
+```
+
+CI runs them in the `pi-extension` job.
 
 The front starts `tools/serena_adapter.py` itself. The adapter loads and changes Serena's code, so
 that one file is under the GPL, version 3 or later (`tools/serena_adapter.LICENSE`).
@@ -543,6 +559,11 @@ Every call, lookups included, is refused when:
 - The program that started the front isn't Claude Code or Codex, its process can't be read, it has no
   home folder, or its rules can't be read.
 - `bwrap` or Serena isn't installed, or Serena stops during the call. The next call starts it again.
+- Reading the checkout's TypeScript settings takes over 60 seconds, or fails. The answer says why,
+  and the next call tries again.
+- TypeScript stops during the call, most likely because it ran out of memory. Its answer isn't given,
+  because Serena would go on to say that names don't exist. The next call starts it again. A rename
+  that had already written its files still answers that it did.
 
 A rename is also refused when:
 
@@ -562,13 +583,18 @@ Time:
   would be told the call timed out, and the files would change.
 - The agent's own time limit for a tool can't be seen. It has to be longer than Serena's, and
   Serena's has to stay well above 30 seconds or every rename is refused.
-- A lookup of a very common name has no limit on files.
+- A lookup of references or implementations opens at most 300 files, one for each package that
+  holds the name and then the files that may belong to none. When more hold it, the answer ends with
+  `N more files hold the name and weren't opened, so uses in them may be missing. Search the text for it.`
 - Calls for one checkout are made one at a time. The wait isn't counted by Serena's limit, and an
   agent with a shorter limit of its own gives up first. If it then cancels, a waiting call is dropped,
   but one that Serena is already making goes on.
 - A Serena that says nothing for 300 seconds is stopped.
 
-Memory: each checkout a session visits keeps its Serena until the session ends.
+Memory: each checkout a session visits keeps its Serena until the session ends. The TypeScript server
+may use 6,144 MB. A checkout the size of OpenRig, with its packages installed, takes about 5.5 GB, and
+a first lookup there takes about a minute. In a checkout too large for the limit, every lookup of a
+name fails with `TypeScript stopped during this call`.
 
 Stopping it:
 
@@ -586,6 +612,8 @@ The cache of `uv`:
 
 What it can't see:
 
+- Diagnostics that come too late. An empty answer about a large checkout isn't proof that there are
+  no errors, because TypeScript may have published nothing yet.
 - A file edited between the last comparison and the write is renamed in its new content if the old
   name is still at the position, and refused if not.
 - Only deny rules are read. A hook that refuses edits isn't asked, and settings that an
@@ -684,6 +712,68 @@ would select an account home that needs a login. An `escalates_to` edge sends a 
 to `workstation-model-service-owner@workflow-engine` after OpenRig's 30-minute overdue check. Pi is installed
 on the laptop with `npm install -g @earendil-works/pi-coding-agent@1.9.1`, so that `pi` is in
 `~/.npm-global/bin`, which the sandbox binds.
+
+## Holding back secrets in text
+
+A key can be pasted into a log or a note, where no file name warns of it. `tools/secret_text.py` cuts
+such values out of a text before the text is given to a model. Its `mask` function takes texts as
+bytes and returns each one with every match replaced by `[held back: possible secret]`, and the
+number of places it replaced. Everything else, line breaks included, stays as it was, except that
+bytes that aren't valid UTF-8 are replaced. Nothing calls it yet; the reader will.
+
+The matching is done by [Betterleaks](https://github.com/betterleaks/betterleaks) 2.0.3 with its own
+rules and the ones in `agents/reader/secret-rules.toml`, which cover forms its rules missed. `mask`
+also looks for private keys itself, because the scanner can miss part of a long one. Install the
+scanner once on each computer that uses `mask`:
+
+```bash
+/usr/bin/python3 tools/secret_text.py install
+```
+
+That downloads the release, checks the archive and the program in it against the SHA-256 hashes in
+the file, and puts the program in `~/.local/share/workflow-engine/betterleaks-2.0.3/`.
+`--archive FILE` uses a copy that is already on the disk. `mask` never downloads anything. It starts
+the scanner with an empty environment, without the options that contact outside services, and with
+comments such as `betterleaks:allow` ignored.
+
+When the scanner is missing, fails, takes over 10 seconds for one scan or gives an incomplete
+report, `mask` raises `Unchecked`, and the caller must not give out any of those texts. A text over
+32 MiB comes back as `None`.
+
+Keys with a shape of their own are known by the scanner's rules. A typed password has no shape, so
+`mask` finds it by what stands before it, such as `PASSWORD=`, a `--password` option or the start of
+a web address. It reads the value to its end and then judges whether it looks like a password.
+
+It lowers the risk and doesn't remove it. These still pass:
+
+- a secret of a shape no rule knows;
+- the middle lines of a private key without its BEGIN line;
+- most lines of a private key that has no END line and whose lines are shorter than 48 characters;
+- part of a value longer than 8,000 bytes that isn't a private key;
+- the part of a password from its first blank on, when it isn't in quotes;
+- a password that starts with a whole placeholder, path, call or id and goes on with a written `\n`,
+  with `|` and a word, or with `,name=` or `&name=`;
+- part of a password in a web address when it holds a quote, a sign and the same quote again;
+- a password with `/` in it in a web address, where the first `/` ends the host;
+- the rest of a password in quotes when it holds the same quote once, unmarked, with a closing sign,
+  a blank, or a full stop and a blank right after it;
+- a sentence, so also a passphrase of ordinary words, with or without a number among them;
+- many keys and tokens shorter than about 20 characters, because the scanner takes them for ordinary
+  words;
+- a value that is wholly `$NAME`, `{...}`, `(...)` or `<...>`, or that starts with `${` or `$(`;
+- a value that starts like a call, with four or more small letters, dots or underscores and then `(`
+  or `[`, unless a digit stands between letters after that;
+- a value with no digit, when it has letters only or small letters with signs and no two capitals
+  stand together;
+- a value with little variety, in which the same few characters come again and again;
+- a token with a no-break space or a terminal's link code inside it.
+
+Some ordinary text is held back by mistake. The scanner's own rule for the word `password` takes more
+than `mask`'s own search does, such as a placeholder between `**`. A web address with a port and a
+later `@` before the next blank loses what stands between them.
+
+`tests/test_secret_text.py` runs the real scanner on fakes made at random during the run. It
+downloads the release once and keeps it in `~/.cache/workflow-engine/`.
 
 ## The checker helper seat
 
