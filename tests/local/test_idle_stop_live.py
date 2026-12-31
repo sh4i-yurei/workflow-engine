@@ -331,7 +331,7 @@ def closed_with(row, word):
             check=True,
         )
         item = json.loads(result.stdout)
-        if item["state"] in ("pending", "in-progress"):
+        if item["state"] in ("pending", "in-progress", "blocked"):
             return None
         return item
 

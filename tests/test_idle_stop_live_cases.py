@@ -622,3 +622,40 @@ def test_13_view_shows_each_seats_runtime(make, capsys):
     for name in (CLAUDE, CODEX):
         (line,) = [line for line in lines if name in line]
         assert " runtime=claude-code " in line
+
+
+def shown(states):
+    """A `rig queue show` that gives the row's next state at each call, and then the last one."""
+    calls = []
+
+    def show(argv, **kwargs):
+        assert list(argv) == ["rig", "queue", "show", "row-1", "--full", "--json"]
+        state = states[min(len(calls), len(states) - 1)]
+        calls.append(state)
+        item = {"state": state, "closingTransition": {"transitionNote": "word-1"}}
+        return subprocess.CompletedProcess(argv, 0, json.dumps(item), "")
+
+    return show, calls
+
+
+@pytest.mark.parametrize("open_state", ["pending", "in-progress", "blocked"])
+def test_closed_with_waits_while_the_row_is_open(make, monkeypatch, open_state):
+    ns, world = make()
+    show, calls = shown([open_state, open_state, "done"])
+    monkeypatch.setattr(subprocess, "run", show)
+
+    ns["closed_with"]("row-1", "word-1")
+
+    assert calls == [open_state, open_state, "done"]
+    assert world.sleeps == 2
+
+
+def test_closed_with_fails_on_a_row_that_stays_parked(make, monkeypatch):
+    ns, world = make()
+    show, _ = shown(["blocked"])
+    monkeypatch.setattr(subprocess, "run", show)
+
+    with pytest.raises(pytest.fail.Exception, match="row row-1 closed did not happen"):
+        ns["closed_with"]("row-1", "word-1")
+
+    assert world.clock >= 600
