@@ -1,0 +1,655 @@
+"""The ask command from end to end: a real run of the server under stand-in workers."""
+
+import io
+import json
+import os
+import runpy
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from reader_world import MARK, ROOT, World, answer, call, fakes, some
+from test_secret_text import archive, real_scanner  # noqa: F401  (fixtures)
+from tools import ask, secret_text
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch, real_scanner):  # noqa: F811
+    world = World(tmp_path, monkeypatch, real_scanner)
+    monkeypatch.setattr(ask, "SCRATCH", world.scratch)
+    return world
+
+
+@pytest.fixture
+def cli(monkeypatch, capsys):
+    def run(*argv, stdin=None):
+        data = stdin.encode() if isinstance(stdin, str) else stdin or b""
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(data), encoding="utf-8"))
+        code = ask.main(list(argv))
+        out, err = capsys.readouterr()
+        return code, out, err
+
+    return run
+
+
+def good(world, text="The proxy listens on port 8080."):
+    return [call("search", pattern="proxy"), answer(text, (str(world.alpha / "guide.md"), 2, "listens on port 8080"))]
+
+
+def settings(monkeypatch, seconds=None, **changes):
+    value = {
+        "default": "kimi",
+        "fallback": "haiku",
+        "workers": {
+            "kimi": {"kind": "kimi", "model": "kimi-code/k3.2-flash"},
+            "haiku": {"kind": "claude", "model": "claude-haiku-5-5"},
+        },
+    }
+    value.update(changes)
+    if seconds is not None:
+        for worker in value["workers"].values():
+            worker["seconds"] = seconds
+    monkeypatch.setattr(ask, "load_workers", lambda *_: value)
+    return value
+
+
+def alive(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+# The answer
+
+
+def test_an_accepted_answer_is_printed_with_the_files_own_lines(world, cli):
+    world.plans(kimi=good(world))
+    code, out, err = cli("which port does the proxy use?")
+    record = world.log()[0]["record"]
+    assert (code, err) == (0, "")
+    assert out == (
+        "The proxy listens on port 8080.\n\n"
+        f"{world.alpha / 'guide.md'}:2\nThe proxy listens on port 8080 by default.\n\n"
+        f"Record: {record}\n"
+    )
+    entries = [json.loads(line) for line in Path(record).read_text().splitlines()]
+    assert entries[0] == {"question": "which port does the proxy use?", "worker": "kimi"}
+    assert [e.get("call") for e in entries[1:] if "call" in e] == ["search", "answer"]
+    assert not Path(world.seen("kimi")["cwd"]).exists()
+
+
+def test_the_log_line_of_an_answered_ask(world, cli):
+    world.plans(claude=good(world))
+    cli("which port?", "--worker", "haiku")
+    [line] = world.log()
+    assert sorted(line) == ["cost", "files", "outcome", "record", "seat", "seconds", "time", "worker"]
+    assert (line["seat"], line["worker"], line["outcome"], line["cost"]) == (
+        "openrig-team-builder@workflow-engine",
+        "haiku",
+        "answered",
+        0.01,
+    )
+    assert line["files"] == [str(world.alpha / "guide.md")]
+
+
+def test_not_found_is_printed_with_the_searches(world, cli):
+    searches = [call("search", pattern=p) for p in ("zebra", "giraffe", "okapi")]
+    world.plans(kimi=[*searches, ["call", "answer", {"found": False, "answer": "No file says.", "citations": []}]])
+    code, out, _ = cli("where is the zebra?")
+    assert code == 0
+    assert out.startswith("NOT FOUND: No file says.\n\nSearched every folder for: 'zebra', 'giraffe', 'okapi'\n")
+    assert world.log()[0]["outcome"] == "not found"
+
+
+# Case 6: plain failure
+
+
+def test_past_the_time_limit_it_is_not_answered_and_no_process_is_left(world, cli, monkeypatch):
+    settings(monkeypatch, seconds=2)
+    world.plans(kimi=[call("read", path="guide.md"), ["sleep", 60]], claude=good(world))
+    started = time.monotonic()
+    code, out, _ = cli("which port?")
+    assert code == 1 and time.monotonic() - started < 30
+    assert out.startswith("NOT ANSWERED: kimi: no answer in 2 seconds")
+    assert world.seen("claude") is None
+    deadline = time.monotonic() + 5
+    while alive(world.seen("kimi")["pid"]) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not alive(world.seen("kimi")["pid"])
+    assert world.log()[0]["outcome"] == "not answered"
+
+
+@pytest.mark.parametrize(
+    ("end", "reason"),
+    [(["exit", 0], "ended without an answer (exit 0)"), (["crash"], "was killed by signal 9")],
+)
+def test_a_worker_that_ends_without_an_answer_is_not_answered(world, cli, end, reason):
+    world.plans(claude=[call("read", path="guide.md"), end])
+    code, out, _ = cli("which port?", "--worker", "haiku")
+    assert code == 1
+    assert out.startswith(f"NOT ANSWERED: haiku: {reason}")
+    assert "8080 by default" not in out
+
+
+# Case 7: which worker
+
+
+def test_the_default_worker_starts_when_none_is_named(world, cli):
+    world.plans(kimi=good(world), claude=good(world))
+    assert cli("which port?")[0] == 0
+    assert world.seen("kimi") and world.seen("claude") is None
+
+
+@pytest.mark.parametrize(("name", "kind"), [("haiku", "claude"), ("kimi", "kimi")])
+def test_a_named_worker_starts_with_the_same_server(world, cli, name, kind):
+    world.plans(kimi=good(world), claude=good(world))
+    assert cli("which port?", "--worker", name)[0] == 0
+    seen = world.seen(kind)
+    server = seen["server"]
+    assert server[0] == "bwrap" or server[0].endswith("/bwrap")
+    assert "--unshare-all" in server and str(ROOT / "tools/reader_server.py") in server
+    assert [ok for _, ok, _ in seen["results"]] == [False, False]
+
+
+def test_each_workers_command(world, cli, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "x")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    world.plans(kimi=good(world), claude=good(world))
+    cli("which port?", "--worker", "haiku")
+    seen = world.seen("claude")
+    argv = seen["argv"]
+    assert argv[argv.index("--model") + 1] == "claude-haiku-5-5"
+    assert argv[argv.index("--tools") + 1] == "" and "--strict-mcp-config" in argv
+    assert argv[argv.index("--allowedTools") + 1] == ",".join(
+        f"mcp__reader__{n}" for n in ("search", "read", "files", "answer")
+    )
+    assert not [k for k in seen["env"] if k.startswith(("OPENRIG_", "CLAUDE"))]
+    assert "Question: which port?" in seen["prompt"] and str(world.alpha) in seen["prompt"]
+    cli("which port?", "--worker", "kimi")
+    seen = world.seen("kimi")
+    argv = seen["argv"]
+    assert argv[argv.index("-m") + 1] == "kimi-code/k3.2-flash"
+    assert "KIMI_CODE_TRUST_WORKSPACE" in seen["env"]
+    assert not [k for k in seen["env"] if k.startswith(("OPENRIG_", "CLAUDE"))]
+
+
+def test_an_unknown_worker_lists_the_known_names(world, cli):
+    code, _, err = cli("which port?", "--worker", "nobody")
+    assert code == 2
+    assert "kimi" in err and "haiku" in err and "nobody" in err
+    assert world.seen("kimi") is None and world.log() == []
+
+
+@pytest.mark.parametrize(
+    "start",
+    [[["complain", "plan limit reached"], ["exit", 1]], [["exit", 0]], "no model", "no program"],
+    ids=["exits", "says nothing", "unknown model", "not installed"],
+)
+def test_the_fallback_answers_when_the_default_cannot_start(world, cli, start):
+    if start == "no model":
+        (world.home / ".kimi-code/config.toml").write_text('[models."kimi-code/other"]\n')
+        start = good(world)
+    if start == "no program":
+        (world.home / ".npm-global/bin/kimi").unlink()
+        start = good(world)
+    world.plans(kimi=start, claude=good(world))
+    code, out, err = cli("which port?")
+    assert code == 0, out + err
+    assert "8080 by default" in out
+    assert err.startswith("ask: kimi didn't start (") and "haiku answered" in err
+    assert world.log()[0]["worker"] == "haiku"
+
+
+def test_a_named_worker_has_no_fallback(world, cli):
+    world.plans(kimi=[["exit", 1]], claude=good(world))
+    code, out, _ = cli("which port?", "--worker", "kimi")
+    assert code == 1 and out.startswith("NOT ANSWERED: kimi:")
+    assert world.seen("claude") is None
+
+
+def test_no_second_worker_after_a_tool_call(world, cli):
+    world.plans(kimi=[call("read", path="guide.md"), ["exit", 1]], claude=good(world))
+    code, out, _ = cli("which port?")
+    assert code == 1 and out.startswith("NOT ANSWERED: kimi:")
+    assert world.seen("claude") is None
+
+
+def test_when_the_fallback_fails_too_both_reasons_are_given(world, cli):
+    world.plans(kimi=[["complain", "sign-in lapsed"], ["exit", 1]], claude=[["say", json.dumps({"type": "result", "is_error": True, "result": "overloaded"})], ["exit", 1]])
+    code, out, _ = cli("which port?")
+    assert code == 1
+    assert "kimi: " in out and "sign-in lapsed" in out and "haiku: " in out and "overloaded" in out
+
+
+def test_the_committed_settings(world):
+    value = ask.load_workers(*ask.gatherer.committed_head())
+    assert (value["default"], value["fallback"]) == ("kimi", "haiku")
+    assert value["workers"]["kimi"] == {"kind": "kimi", "model": "kimi-code/k3.2-flash"}
+    assert value["workers"]["haiku"] == {"kind": "claude", "model": "claude-haiku-5-5"}
+    assert value["workers"]["bonsai"]["kind"] == "chat"
+
+
+# Case 4: --in
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "~/Documents/lockbox",
+        "~/Documents/lockbox/kept.md",
+        "linked.md",
+        "~/Documents",
+        "~/Documents/Second_Brain",
+        "~/Documents/Second_Brain/50_Personal/note.md",
+        "~/.claude",
+        "/run/host{alpha}/guide.md",
+        "{scratch}",
+        "/etc/passwd",
+        "nothing-there.md",
+    ],
+)
+def test_in_outside_the_allowed_folders_starts_no_worker(world, cli, path):
+    (world.alpha / "linked.md").symlink_to(world.home / "Documents/lockbox/kept.md")
+    world.plans(kimi=good(world), claude=good(world))
+    code, out, err = cli("which port?", "--in", path.format(alpha=world.alpha, scratch=world.scratch))
+    assert code != 0 and "--in" in err and out == ""
+    assert world.seen("kimi") is None and world.seen("claude") is None
+
+
+@pytest.mark.parametrize("where", ["vault", "scratch"])
+def test_in_an_allowed_folder_is_read(world, cli, where):
+    if where == "vault":
+        path = world.vault / "10_Projects/note.md"
+    else:
+        path = world.write("session/log.txt", "note in the scratch folder\n", folder=world.scratch)
+    world.plans(kimi=[call("read", path=str(path)), answer("A note.", (str(path), 1, "note in"))])
+    code, out, _ = cli("what is in it?", "--in", str(path))
+    assert code == 0 and "note in" in out
+    assert str(path) in world.seen("kimi")["prompt"]
+
+
+def test_a_folder_that_is_not_allowed_is_said_so(world, cli, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    world.plans(kimi=good(world))
+    code, _, err = cli("which port?")
+    assert code == 0 and "doesn't read the current folder" in err
+
+
+# Case 5: piped text
+
+
+def test_piped_text_is_cited_from_a_private_run_folder(world, cli):
+    world.plans(kimi=[call("search", pattern="refused"), answer("The login was refused.", ("{piped}", 2, "refused for keep"))])
+    plan = json.loads((world.home / "plans.json").read_text())
+    plan["kimi"] = [call("search", pattern="refused"), ["call", "answer", "PIPED"]]
+    world.plans(kimi=plan["kimi"])
+    worker = (world.home / ".npm-global/bin/kimi").read_text()
+    (world.home / ".npm-global/bin/kimi").write_text(
+        worker.replace(
+            'if step[0] == "call":',
+            'if step[2:] == ["PIPED"]:\n        piped = seen["results"][0][2].split(":2:")[0]\n'
+            '        step = ["call", "answer", {"found": True, "answer": "Refused.", "citations": '
+            '[{"path": piped, "line": 2, "contains": "refused for keep"}]}]\n    if step[0] == "call":',
+        )
+    )
+    code, out, _ = cli("why did it fail?", "--stdin", stdin="start\nlogin refused for keep\nend\n")
+    assert code == 0, out
+    seen = world.seen("kimi")
+    piped = seen["results"][0][2].split(":2:")[0]
+    assert Path(piped).parent == Path(seen["cwd"]) and seen["mode"] == 0o700
+    assert f"{piped}:2\nlogin refused for keep" in out
+    assert piped in seen["prompt"] and not Path(piped).exists()
+
+
+# Case 14: piped secrets
+
+
+def test_piped_secrets_reach_neither_the_worker_the_record_nor_the_answer(world, cli):
+    values, lines = fakes()
+    log = "\n".join(["before the lot", *lines.values(), "after the lot"]) + "\n"
+    world.plans(kimi=[call("search", pattern="."), ["call", "answer", {"found": False, "answer": "x", "citations": []}]])
+    kimi = world.home / ".npm-global/bin/kimi"
+    kimi.write_text(
+        kimi.read_text().replace(
+            'if step[0] == "call":',
+            'if step[1:2] == ["answer"]:\n        piped = seen["results"][0][2].split(":1:")[0]\n'
+            '        rpc("tools/call", {"name": "read", "arguments": {"path": piped}})\n'
+            '        seen["read"] = rpc("tools/call", {"name": "read", "arguments": {"path": piped}})["result"]["content"][0]["text"]\n'
+            '        step = ["call", "answer", {"found": True, "answer": "Read it.", "citations": '
+            '[{"path": piped, "line": 2, "contains": "from the server"}]}]\n    if step[0] == "call":',
+        )
+    )
+    code, out, _ = cli("what happened?", "--stdin", stdin=log)
+    assert code == 0, out
+    seen = world.seen("kimi")
+    record = Path(world.log()[0]["record"]).read_text()
+    for kind, value in values.items():
+        for where in (json.dumps(seen), record, out):
+            assert value not in where, kind
+    assert f"got {MARK} from the server" in out
+    assert "Held back: 6 possible secrets in the piped text." in out
+    read = seen["read"]
+    assert "1\tbefore the lot" in read and "after the lot" in read and read.count(MARK) >= 6
+
+
+@pytest.mark.parametrize("flags", [(), ("--stdin",)])
+def test_nothing_starts_when_the_text_cannot_be_checked(world, cli, monkeypatch, tmp_path, flags):
+    monkeypatch.setattr(secret_text, "PROGRAM", tmp_path / "absent")
+    world.plans(kimi=good(world), claude=good(world))
+    code, out, _ = cli("which port?", *flags, stdin="a line\n")
+    assert code == 1 and out.startswith("NOT ANSWERED:") and "scanner" in out
+    assert world.seen("kimi") is None and world.seen("claude") is None
+
+
+def test_piped_text_too_large_to_check_is_not_answered(world, cli, monkeypatch):
+    monkeypatch.setattr(secret_text, "MAX_BYTES", 100)
+    code, out, _ = cli("what?", "--stdin", stdin="x" * 101)
+    assert code == 1 and "too large to check" in out and world.seen("kimi") is None
+
+
+# Case 18: a secret in the question
+
+
+def test_a_question_with_a_secret_is_refused_without_repeating_it(world, cli):
+    token = "ghp_" + some(36)
+    world.plans(kimi=good(world))
+    code, out, err = cli(f"is {token} still valid?")
+    assert code != 0 and world.seen("kimi") is None
+    assert "secret" in out + err
+    assert token not in out + err + (world.state() / "asks.jsonl").read_text()
+
+
+# Case 9: counts
+
+
+def test_count_gives_each_seats_asks_and_cost(world, cli, monkeypatch):
+    world.plans(claude=good(world), kimi=[call("read", path="guide.md")])
+    monkeypatch.setenv("OPENRIG_SESSION_NAME", "one@rig")
+    cli("a?", "--worker", "haiku")
+    cli("b?", "--worker", "kimi")
+    monkeypatch.delenv("OPENRIG_SESSION_NAME")
+    cli("c?", "--worker", "haiku")
+    with (world.state() / "asks.jsonl").open("a") as log:
+        log.write("not json\n")
+    code, out, _ = cli("count")
+    assert code == 0
+    assert out.splitlines() == [
+        "one@rig: 2 asks, 1 answered, 1 not answered, $0.01",
+        "outside a rig: 1 asks, 1 answered, 0 not answered, $0.01",
+    ]
+
+
+def test_count_with_no_log(world, cli):
+    assert cli("count")[:2] == (0, "no asks yet\n")
+
+
+# Case 10: the state folder
+
+
+def test_an_answer_is_printed_when_the_state_folder_cannot_be_written(world, cli):
+    (world.home / ".openrig").write_text("a file where the folder would be")
+    world.plans(kimi=good(world))
+    code, out, err = cli("which port?")
+    assert code == 0 and "8080 by default" in out
+    assert "Record:" not in out and "couldn't write the record" in err
+
+
+def test_old_runs_are_removed(world, cli, tmp_path):
+    runs = world.state() / "runs"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "kept").write_text("x")
+    for name, days in (("old", 15), ("new", 13)):
+        (runs / name).mkdir(parents=True)
+        (runs / name / "record.jsonl").write_text("{}\n")
+        os.utime(runs / name, (time.time() - days * 86400,) * 2)
+    (runs / "link").symlink_to(elsewhere)
+    old = world.state() / "asks.jsonl"
+    old.write_text("")
+    os.utime(old, (0, 0))
+    os.utime(runs / "link", (0, 0), follow_symlinks=False)
+    world.plans(kimi=good(world))
+    cli("which port?")
+    assert not (runs / "old").exists() and (runs / "new").exists()
+    assert (elsewhere / "kept").exists() and old.exists()
+
+
+# Case 11: worktrees
+
+
+def worktree(world, name="wt"):
+    folder = world.home / "Documents/worktrees" / name
+    folder.mkdir(parents=True)
+    admin = world.alpha / ".git/worktrees" / name
+    admin.mkdir(parents=True)
+    (folder / ".git").write_text(f"gitdir: {admin}\n")
+    (admin / "gitdir").write_text(f"{folder / '.git'}\n")
+    return folder
+
+
+def test_the_callers_worktree_comes_first_and_is_cited(world, cli, monkeypatch):
+    folder = worktree(world)
+    world.write("guide.md", "The gateway\nThe proxy listens on port 9090 now.\n", folder=folder)
+    monkeypatch.chdir(folder)
+    world.plans(kimi=[call("search", pattern="listens"), answer("9090.", ("guide.md", 2, "port 9090 now"))])
+    code, out, err = cli("which port?")
+    assert (code, err) == (0, "")
+    assert f"{folder / 'guide.md'}:2\nThe proxy listens on port 9090 now." in out
+    prompt = world.seen("kimi")["prompt"]
+    assert prompt.index(f"- {folder}") < prompt.index(f"- {world.alpha}")
+    assert "another copy" in prompt.split(f"- {world.alpha}")[1].split("\n")[0]
+    assert world.seen("kimi")["results"][0][2].startswith(str(folder))
+
+
+def test_in_another_worktree_is_labelled_a_copy(world, cli):
+    folder = worktree(world)
+    world.write("guide.md", "other\n", folder=folder)
+    world.plans(kimi=good(world))
+    assert cli("which port?", "--in", str(folder))[0] == 0
+    prompt = world.seen("kimi")["prompt"]
+    assert "copy of" in prompt.split(f"- {folder}")[1].split("\n")[0]
+
+
+@pytest.mark.parametrize("fault", ["not named back", "not allowed", "around home"])
+def test_a_folder_that_only_claims_to_be_a_worktree_is_not_mounted(world, cli, monkeypatch, fault):
+    folder = worktree(world)
+    admin = world.alpha / ".git/worktrees/wt"
+    if fault == "not named back":
+        (admin / "gitdir").write_text(f"{world.home / 'elsewhere/.git'}\n")
+    elif fault == "not allowed":
+        (world.alpha / ".git/config").write_text("")
+    else:
+        folder = world.home / "Documents"
+        (folder / ".git").write_text(f"gitdir: {admin}\n")
+        (admin / "gitdir").write_text(f"{folder / '.git'}\n")
+    monkeypatch.chdir(folder)
+    world.plans(kimi=good(world), claude=good(world))
+    _, _, err = cli("which port?")
+    assert "doesn't read the current folder" in err
+    seen = world.seen("kimi")
+    assert f"- {folder} " not in seen["prompt"] and f"- {folder}\n" not in seen["prompt"]
+
+
+def test_the_map_lists_the_repository_the_mission_folder_and_the_vault_first(world, cli, monkeypatch):
+    missions = world.home / ".openrig/workspace/projects/openrig-team/missions/m"
+    missions.mkdir(parents=True)
+    other = world.home / "Documents/beta"
+    from reader_world import repository
+
+    repository(other, "beta")
+    world.plans(kimi=good(world))
+    cli("which port?")
+    prompt = world.seen("kimi")["prompt"]
+    order = [prompt.index(f"- {path}") for path in (world.alpha, missions.parent, world.vault / "10_Projects", other)]
+    assert order == sorted(order)
+
+
+# The kimi box and the chat worker
+
+
+def test_kimis_box_holds_no_more_of_home_than_it_needs(world):
+    roots = [str(world.alpha)]
+    box = ask.kimi_box(Path("/tmp/run"), roots)
+    bound = [box[i + 1] for i, a in enumerate(box) if a in ("--ro-bind", "--bind", "--ro-bind-try")]
+    writable = [box[i + 1] for i, a in enumerate(box) if a == "--bind"]
+    assert writable == [str(world.home / ".kimi-code"), "/tmp/run"]
+    assert str(world.home) not in bound and str(world.alpha) in bound
+    assert str(ROOT / "tools") in bound and str(world.scanner.parent) in bound
+    assert box[box.index("--tmpfs", box.index("--tmpfs") + 1) + 1 :] and "--clearenv" in box
+
+
+class Endpoint(BaseHTTPRequestHandler):
+    replies = []
+    asked = []
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        type(self).asked.append(body)
+        status, reply = type(self).replies.pop(0)
+        self.send_response(status)
+        self.end_headers()
+        self.wfile.write(json.dumps(reply).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def endpoint():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
+    Endpoint.replies, Endpoint.asked = [], []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}/v1"
+    server.shutdown()
+
+
+def model(*calls, content=None):
+    message = {"role": "assistant", "content": content}
+    if calls:
+        message["tool_calls"] = [
+            {"id": str(n), "type": "function", "function": {"name": name, "arguments": arguments}}
+            for n, (name, arguments) in enumerate(calls)
+        ]
+    return 200, {"choices": [{"message": message}]}
+
+
+def chat_settings(monkeypatch, url, **more):
+    return settings(monkeypatch, default="local", workers={"local": {"kind": "chat", "url": url, "model": "m", **more}, "haiku": {"kind": "claude", "model": "claude-haiku-5-5"}})
+
+
+def test_a_chat_worker_runs_the_tool_loop(world, cli, monkeypatch, endpoint):
+    chat_settings(monkeypatch, endpoint, extra={"temperature": 0.5})
+    cited = {"found": True, "answer": "8080.", "citations": [{"path": "guide.md", "line": 2, "contains": "port 8080"}]}
+    Endpoint.replies = [
+        model(content="let me think"),
+        model(("read", '{"path": "guide.md"}'), ("search", "not json")),
+        model(("answer", json.dumps(cited))),
+    ]
+    code, out, err = cli("which port?")
+    assert code == 0, out + err
+    assert "8080 by default" in out
+    first, second, third = Endpoint.asked
+    assert first["model"] == "m" and first["temperature"] == 0.5
+    assert [t["function"]["name"] for t in first["tools"]] == ["search", "read", "files", "answer"]
+    assert second["messages"][-1] == {"role": "user", "content": "Finish by calling answer."}
+    assert "8080" in third["messages"][-2]["content"] and "bad arguments" in third["messages"][-1]["content"]
+
+
+def test_a_chat_worker_out_of_room_is_told_to_answer(world, cli, monkeypatch, endpoint):
+    chat_settings(monkeypatch, endpoint, room=10)
+    Endpoint.replies = [model(("read", '{"path": "guide.md"}')), model(content="done"), *[model()] * 30]
+    code, out, _ = cli("which port?", "--worker", "local")
+    assert code == 1 and "NOT ANSWERED: local: ended without an answer" in out
+    assert "no room left" in Endpoint.asked[1]["messages"][-1]["content"]
+
+
+def test_a_chat_endpoint_that_fails_falls_back(world, cli, monkeypatch, endpoint):
+    chat_settings(monkeypatch, endpoint)
+    Endpoint.replies = [(429, {"error": "slow down"})]
+    world.plans(claude=good(world))
+    code, out, err = cli("which port?")
+    assert code == 0, out
+    assert "local didn't start" in err and "429" in err
+
+
+# The command itself
+
+
+def test_usage(world, cli):
+    for argv in ((), ("a?", "--stdin", "--nothing")):
+        with pytest.raises(SystemExit) as raised:
+            cli(*argv)
+        assert raised.value.code == 2
+
+
+def test_a_policy_or_settings_error_is_plain(world, cli, monkeypatch):
+    def broken(*_):
+        raise ask.gatherer.GathererError("HEAD lacks agents/reader/workers.toml")
+
+    monkeypatch.setattr(ask, "load_workers", broken)
+    code, _, err = cli("which port?")
+    assert code == 2 and "workers.toml" in err
+
+
+def test_a_signal_stops_the_worker_and_removes_the_run_folder(world, tmp_path):
+    world.plans(kimi=[["sleep", 60]])
+    script = tmp_path / "start.py"
+    script.write_text(
+        f"import sys; sys.path.insert(0, {str(ROOT)!r})\n"
+        "from tools import ask, secret_text\nfrom pathlib import Path\n"
+        f"secret_text.PROGRAM = Path({str(world.scanner)!r})\n"
+        "sys.exit(ask.main(['which port?', '--worker', 'kimi']))\n"
+    )
+    process = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 30
+    while world.seen("kimi") is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    seen = world.seen("kimi")
+    process.send_signal(signal.SIGTERM)
+    process.wait(timeout=20)
+    while alive(seen["pid"]) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not alive(seen["pid"]) and not Path(seen["cwd"]).exists()
+
+
+def test_it_runs_through_a_link_as_a_command(world, tmp_path):
+    link = tmp_path / "ask"
+    link.symlink_to(ROOT / "tools/ask.py")
+    done = subprocess.run([sys.executable, str(link), "count"], capture_output=True, text=True, timeout=30)
+    assert (done.returncode, done.stdout) == (0, "no asks yet\n")
+
+
+# Case 13: the real sandbox
+
+
+def real_bwrap():
+    path = "/usr/bin/bwrap"
+    return os.path.exists(path) and subprocess.run(
+        [path, "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True
+    ).returncode == 0
+
+
+@pytest.mark.skipif(not real_bwrap(), reason="needs a bwrap that can make namespaces")
+def test_the_real_sandbox_has_no_network_no_writes_and_no_denied_folder(world):
+    documents = world.home / "Documents"
+    probe = (
+        "import os, socket\n"
+        "try: socket.create_connection(('1.1.1.1', 443), 2); print('network')\n"
+        "except OSError as e: print(e.strerror)\n"
+        f"try: open({str(world.alpha / 'new')!r}, 'w'); print('wrote')\n"
+        "except OSError as e: print(e.strerror)\n"
+        f"print(os.path.exists({str(documents / 'lockbox')!r}), os.listdir({str(documents)!r}))\n"
+    )
+    command = ask.server_box([str(world.alpha)], Path(str(world.scratch)), ["/usr/bin/python3", "-c", probe])
+    command[0] = "/usr/bin/bwrap"
+    done = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert done.stdout.splitlines() == ["Network is unreachable", "Read-only file system", "False ['alpha']"], done.stderr
