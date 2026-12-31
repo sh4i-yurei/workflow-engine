@@ -98,6 +98,7 @@ def actual(panes=None, tabs=None, workspaces=None):
         else [{"workspace_id": WORKSPACE, "label": RIG}],
         "tabs": tabs if tabs is not None else [],
         "panes": panes if panes is not None else [],
+        "unrestored": [],
     }
 
 
@@ -3616,7 +3617,7 @@ def test_end_attach_wakes_watch_before_poll(monkeypatch):
     harness.wakes.get = get_or_poll
     seen = 0
 
-    def reconcile(adapter, retries=None, now=0, launched=()):
+    def reconcile(adapter, retries=None, now=0, launched=(), idle=None):
         nonlocal seen
         seen += 1
         return {"actions": [{"kind": "end_attach"}] if seen == 1 else [], "issues": []}

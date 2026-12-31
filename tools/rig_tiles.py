@@ -26,6 +26,9 @@ ROLE_ORDER = {"owner": 0, "builder": 1, "reviewer": 2, "rules": 3}
 REPAIR_WAITS = (10, 30, 90)
 JOBS = re.compile(r"jobs(?: [0-9]+)?", re.IGNORECASE)
 JOB_PANE = re.compile(r"^[a-z][a-z0-9_-]*: .+")
+# The whole form "<seat>: <item> <job>"; only such a pane is ever closed.
+JOB = re.compile(r"[a-z][a-z0-9_-]*: \S+ \S.*")
+IDLE_SECONDS = 300
 
 
 def _field(value, name, source, kind=str):
@@ -532,7 +535,82 @@ def _read(adapter):
     return desired, adapter.read_herdr()
 
 
-def reconcile(adapter, retries=None, now=0, launched=()):
+def close_dead_job_panes(adapter, actual, idle, now):
+    """Close each job pane whose job is dead; return the actions and the issues.
+
+    A job pane is dead when herdr couldn't restore it, or when every look for
+    IDLE_SECONDS found its shell idle. idle holds, per pane id, the label and the
+    time of the first such look, and the watch keeps it between its passes."""
+    jobs_tabs = {
+        tab["tab_id"]
+        for tab in _field(actual, "tabs", "herdr", list)
+        if JOBS.fullmatch(_label(tab, "tab"))
+    }
+    panes = [
+        *_field(actual, "panes", "herdr", list),
+        *_field(actual, "unrestored", "herdr", list),
+    ]
+    left = defaultdict(int)
+    dead, still_idle = [], {}
+    for pane in panes:
+        left[_field(pane, "workspace_id", "pane")] += 1
+        label = _label(pane, "pane")
+        if pane["tab_id"] not in jobs_tabs or not JOB.fullmatch(label):
+            continue
+        pane_id = pane["pane_id"]
+        if pane.get("restore_error"):
+            dead.append((pane, label, "not restored"))
+        elif _idle_shell(pane):
+            judged, since = idle.get(pane_id, (label, now))
+            if judged != label:
+                since = now
+            still_idle[pane_id] = (label, since)
+            if now - since >= IDLE_SECONDS:
+                dead.append((pane, label, "idle for 5 minutes"))
+    idle.clear()
+    idle.update(still_idle)
+
+    actions, issues = [], []
+    for pane, label, reason in dead:
+        pane_id, workspace = pane["pane_id"], pane["workspace_id"]
+        # herdr closes a workspace with its last pane.
+        if left[workspace] == 1:
+            issues.append(
+                {
+                    "pane": pane_id,
+                    "reason": "dead job pane is the last in its workspace",
+                }
+            )
+            continue
+        action = {
+            "kind": "close_pane",
+            "pane_id": pane_id,
+            "label": label,
+            "reason": reason,
+        }
+        try:
+            if pane_id in still_idle:
+                # An idle shell may have been given work since the list was read.
+                found = adapter.read_pane(pane_id)
+                if found is None:
+                    left[workspace] -= 1
+                    del idle[pane_id]
+                    continue
+                if not _idle_shell(found) or _label(found, "pane") != label:
+                    del idle[pane_id]
+                    continue
+            adapter.apply(action)
+            actions.append(action)
+        except HerdrCommandError as error:
+            if error.code != "pane_not_found":
+                raise
+        left[workspace] -= 1
+        idle.pop(pane_id, None)
+    return actions, issues
+
+
+def reconcile(adapter, retries=None, now=0, launched=(), idle=None):
+    """Run one pass. Only a caller that keeps idle between passes closes job panes."""
     retries = retries if retries is not None else {}
     with _pass_lock():
         pod_workspaces = _workspace_map()
@@ -642,6 +720,10 @@ def reconcile(adapter, retries=None, now=0, launched=()):
                 }
                 adapter.apply(action)
                 result["actions"].append(action)
+        if idle is not None:
+            actions, issues = close_dead_job_panes(adapter, fresh, idle, now)
+            result["actions"] += actions
+            result["issues"] += issues
         result["desired"] = desired
         return result
 
@@ -782,7 +864,7 @@ class CLIAdapter:
             self._herdr("workspace", "list"), "result", "workspace list", dict
         )
         workspaces = _field(result, "workspaces", "workspace list", list)
-        tabs, panes = [], []
+        tabs, panes, unrestored = [], [], []
         for workspace in workspaces:
             workspace_id = _field(workspace, "workspace_id", "workspace list")
             tab_reply = _field(
@@ -813,20 +895,21 @@ class CLIAdapter:
                         "pane", "process-info", "--pane", pane_id
                     )
                 except HerdrCommandError as error:
-                    if error.code == "pane_not_found":
-                        continue
-                    raise
-                process_result = _field(
-                    process_reply, "result", "pane process-info", dict
-                )
-                pane["processes"] = _processes(process_result)
-                process_info = _field(
-                    process_result, "process_info", "pane process-info", dict
-                )
-                pane["shell_pid"] = process_info.get("shell_pid")
-                pane["foreground_process_group_id"] = process_info.get(
-                    "foreground_process_group_id"
-                )
+                    if error.code != "pane_not_found":
+                        raise
+                    # herdr lists a pane it couldn't restore, but has no process.
+                    if pane.get("restore_error"):
+                        unrestored.append(
+                            {
+                                "pane_id": pane_id,
+                                "tab_id": _field(pane, "tab_id", "pane get"),
+                                "workspace_id": workspace_id,
+                                "label": _label(pane, "pane get"),
+                                "restore_error": pane["restore_error"],
+                            }
+                        )
+                    continue
+                self._add_processes(pane, process_reply)
                 foreground = pane["foreground_process_group_id"]
                 pane["report_source"] = (
                     "rig-tiles"
@@ -835,7 +918,37 @@ class CLIAdapter:
                     else None
                 )
                 panes.append(pane)
-        return {"workspaces": workspaces, "tabs": tabs, "panes": panes}
+        return {
+            "workspaces": workspaces,
+            "tabs": tabs,
+            "panes": panes,
+            "unrestored": unrestored,
+        }
+
+    def _add_processes(self, pane, process_reply):
+        process_result = _field(process_reply, "result", "pane process-info", dict)
+        pane["processes"] = _processes(process_result)
+        process_info = _field(
+            process_result, "process_info", "pane process-info", dict
+        )
+        pane["shell_pid"] = process_info.get("shell_pid")
+        pane["foreground_process_group_id"] = process_info.get(
+            "foreground_process_group_id"
+        )
+
+    def read_pane(self, pane_id):
+        """Read one pane again; None when it has gone."""
+        try:
+            detail_reply = self._herdr("pane", "get", pane_id)
+            process_reply = self._herdr("pane", "process-info", "--pane", pane_id)
+        except HerdrCommandError as error:
+            if error.code == "pane_not_found":
+                return None
+            raise
+        detail = _field(detail_reply, "result", "pane get", dict)
+        pane = dict(_field(detail, "pane", "pane get", dict))
+        self._add_processes(pane, process_reply)
+        return pane
 
     def apply(self, action):
         kind = action["kind"]
@@ -933,6 +1046,8 @@ class CLIAdapter:
             self._call("herdr", "tab", "rename", action["tab_id"], action["label"])
         elif kind == "rename_pane":
             self._call("herdr", "pane", "rename", action["pane_id"], action["label"])
+        elif kind == "close_pane":
+            self._call("herdr", "pane", "close", action["pane_id"])
         elif kind == "run":
             process_reply = self._herdr(
                 "pane", "process-info", "--pane", action["pane_id"]
@@ -1011,7 +1126,7 @@ def watch(adapter, clock=None, stop=None):
         result = reconcile(adapter, now=clock())
         result["wake"] = "herdr-reconnect"
         return result
-    retries = {}
+    retries, idle = {}, {}
     wakeups = queue.Queue()
     workers = (
         threading.Thread(target=_openrig_events, args=(wakeups,), daemon=True),
@@ -1044,7 +1159,9 @@ def watch(adapter, clock=None, stop=None):
             running = {row["canonicalSessionName"] for row in rows if _running(row)}
             launches.update(running - previous_running)
             previous_running = running
-            result = reconcile(adapter, retries, now=clock(), launched=launches)
+            result = reconcile(
+                adapter, retries, now=clock(), launched=launches, idle=idle
+            )
             if any(action["kind"] == "end_attach" for action in result["actions"]):
                 wakeups.put(("end_attach", ()))
             print(
