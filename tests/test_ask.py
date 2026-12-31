@@ -814,10 +814,45 @@ def test_a_process_that_is_already_gone_is_left_alone():
     assert process.returncode == 0
 
 
-def test_a_signal_becomes_an_exit():
-    with pytest.raises(SystemExit) as raised:
-        ask.stop(signal.SIGTERM, None)
-    assert raised.value.code == 128 + signal.SIGTERM
+class Ended(BaseException):
+    """What stands in for the process ending, in a case that runs ``stop`` in its own."""
+
+
+def test_a_signal_ends_every_child_and_the_runs_folder(tmp_path, monkeypatch):
+    outside = tmp_path / "outside"
+    outside.mkdir(mode=0o500)
+    run = tmp_path / "ask-run"
+    (run / "kimi/locked").mkdir(parents=True)
+    (run / "kimi/locked/file").write_text("x")
+    (run / "kimi/link").symlink_to(outside)
+    (run / "kimi/locked").chmod(0o000)
+    monkeypatch.setattr(ask, "RUN_FOLDERS", {run})
+    codes = []
+
+    def end(code):
+        codes.append(code)
+        raise Ended
+
+    monkeypatch.setattr(ask.os, "_exit", end)
+    alone = subprocess.Popen(["sleep", "60"])
+    # One that leads a group, with a child of its own in it.
+    leader = subprocess.Popen(
+        ["sh", "-c", "sleep 60 & echo $!; wait"], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    grandchild = int(leader.stdout.readline())
+    before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    try:
+        with pytest.raises(Ended):
+            ask.stop(signal.SIGTERM, None)
+        # A second signal doesn't cut the ending short.
+        assert [signal.getsignal(number) for number in before] == [signal.SIG_IGN] * 3
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+    assert codes == [128 + signal.SIGTERM]
+    assert not alive(alone.pid) and not alive(leader.pid) and gone(grandchild)
+    assert not run.exists()
+    assert outside.stat().st_mode & 0o777 == 0o500
 
 
 def test_a_text_that_cannot_be_checked_is_not_printed(monkeypatch, tmp_path):
@@ -1913,3 +1948,129 @@ def test_a_program_in_kimis_place_has_a_network_of_its_own(world, cli, monkeypat
         assert connected == 0
     else:
         assert seen["direct"] == "connected" and seen["abstract"] and connected == 1
+
+
+# A signal at any moment ends the ask and leaves nothing
+
+START = """
+import os, signal, subprocess, sys, threading
+sys.path.insert(0, ROOT)
+from pathlib import Path
+from tools import ask, secret_text
+secret_text.PROGRAM = Path(SCANNER)
+ask.run_base = lambda: BASE
+# As in a terminal, whatever the test run was started with.
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+
+def send():
+    signal.raise_signal(SIGNAL)
+
+
+class TakenThenSignalled:
+    '''The lock a wait with a time limit polls: the signal lands just as it is taken.'''
+
+    def __init__(self):
+        self.lock, self.sent = threading.Lock(), False
+
+    def acquire(self, *args, **kwargs):
+        taken = self.lock.acquire(*args, **kwargs)
+        if taken and not self.sent:
+            self.sent = True
+            send()
+        return taken
+
+    def release(self):
+        self.lock.release()
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self, *_):
+        self.release()
+
+
+def before(owner, name):
+    real = getattr(owner, name)
+
+    def signalled(*args, **kwargs):
+        send()
+        return real(*args, **kwargs)
+
+    setattr(owner, name, signalled)
+
+
+if POINT == "as the wait takes its lock":
+    class Popen(subprocess.Popen):
+        def __init__(self, command, *args, **kwargs):
+            super().__init__(command, *args, **kwargs)
+            if "kimi" in command:
+                self._waitpid_lock = TakenThenSignalled()
+
+    subprocess.Popen = Popen
+elif POINT == "before the worker starts":
+    before(ask, "folder_map")
+elif POINT == "as the worker's group is killed":
+    before(ask, "kill_group")
+elif POINT == "as the way out is left":
+    before(ask.way_out.WayOut, "__exit__")
+elif POINT == "as the folder is removed":
+    before(ask.shutil, "rmtree")
+ask.main(["which port?", "--worker", "kimi"])
+sys.exit(99)
+"""
+
+
+def signalled(world, tmp_path, point, number=signal.SIGTERM, steps=()):
+    """Run ``ask`` as a program, with a signal at that point. Returns the folder that held
+    its run, once it has ended and nothing of it is left."""
+    base = Path(tempfile.mkdtemp(prefix="s-", dir="/tmp"))
+    world.plans(kimi=list(steps) or good(world))
+    values = {"ROOT": str(ROOT), "SCANNER": str(world.scanner), "BASE": str(base), "SIGNAL": int(number), "POINT": point}
+    start = tmp_path / "start.py"
+    start.write_text("".join(f"{name} = {value!r}\n" for name, value in values.items()) + START)
+    process = subprocess.Popen([sys.executable, str(start)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        _, err = process.communicate(timeout=20)
+        assert process.returncode == 128 + number, err
+        assert none_left(base), of_the_run(base)
+        assert list(base.iterdir()) == []
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        shutil.rmtree(base)
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT], ids=["TERM", "HUP", "INT"])
+def test_a_signal_as_the_wait_takes_its_lock_ends_the_ask(world, tmp_path, number):
+    signalled(world, tmp_path, "as the wait takes its lock", number, [["spawn"], ["sleep", 60]])
+
+
+@pytest.mark.parametrize(
+    "point",
+    ["before the worker starts", "as the worker's group is killed", "as the way out is left", "as the folder is removed"],
+)
+def test_a_signal_at_that_point_ends_the_ask(world, tmp_path, point):
+    signalled(world, tmp_path, point)
+
+
+def test_a_signal_while_the_certificate_is_made_ends_the_ask(world, tmp_path):
+    openssl = world.home / ".npm-global/bin/openssl"
+    openssl.write_text("#!/bin/sh\nkill -TERM $PPID\nexec /usr/bin/sleep 30\n")
+    openssl.chmod(0o755)
+    started = time.monotonic()
+    signalled(world, tmp_path, "")
+    assert time.monotonic() - started < 15
+
+
+def test_an_interrupt_that_is_ignored_stays_ignored(world, cli, monkeypatch):
+    heard = []
+    monkeypatch.setattr(ask, "ask", lambda *a, **k: heard.append(signal.getsignal(signal.SIGINT)) or (0, ""))
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        cli("which port?")
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert heard == [signal.SIG_IGN]
