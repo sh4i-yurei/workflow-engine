@@ -60,7 +60,7 @@ server = config["mcpServers"]["reader"]
 plan = json.loads((home / "plans.json").read_text())[kind]
 seen = {"argv": sys.argv[1:], "prompt": prompt, "env": sorted(os.environ), "cwd": os.getcwd(),
         "mode": stat.S_IMODE(os.stat(os.getcwd()).st_mode), "server": [server["command"], *server["args"]],
-        "results": [], "pid": os.getpid()}
+        "above": stat.S_IMODE(os.stat("..").st_mode), "results": [], "pid": os.getpid()}
 
 def save():
     # Written whole, then renamed: a case may read it while the worker still runs.
@@ -87,6 +87,22 @@ for step in plan:
         reply = rpc("tools/call", {"name": step[1], "arguments": step[2]})["result"]
         seen["results"].append([step[1], reply["isError"], reply["content"][0]["text"]])
         save()
+    elif step[0] == "connect":
+        # A second connection, with the first left open.
+        seen.setdefault("held", []).append(process.pid)
+        first, process = process, None
+    elif step[0] == "linger":
+        # A program of its own that holds a connection open and never ends it.
+        client = ("import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); "
+                  "s.sendall(b'{\"id\":1,\"method\":\"ping\"}\\n'); s.recv(100); print('up', flush=True); time.sleep(60)")
+        lingering = subprocess.Popen([sys.executable, "-c", client, server["args"][-1]],
+                                     stdout=subprocess.PIPE, text=True, start_new_session=True)
+        seen["linger"] = [lingering.pid, lingering.stdout.readline().strip()]
+        save()
+    elif step[0] == "block":
+        # Puts a folder where the socket was, which a plain removal can't take away.
+        os.unlink(server["args"][-1])
+        os.mkdir(server["args"][-1])
     elif step[0] == "spawn":
         seen["child"] = subprocess.Popen(["sleep", "60"]).pid
         save()

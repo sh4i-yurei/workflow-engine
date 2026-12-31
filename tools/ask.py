@@ -11,7 +11,7 @@ else. The answer is printed with the cited lines, copied from the files by the p
 
 import argparse
 import collections
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import datetime
 import json
 import os
@@ -19,9 +19,11 @@ from pathlib import Path
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import urllib.error
@@ -41,6 +43,23 @@ SECONDS = 110
 KEEP_DAYS = 14
 CHAT_TURNS = 25
 CHAT_ROOM = 120_000
+# Passes bytes between a worker's standard input and output and the server's socket.
+RELAY = """
+import os, socket, sys, threading
+
+connection = socket.socket(socket.AF_UNIX)
+connection.connect(sys.argv[1])
+
+def send():
+    while data := os.read(0, 65536):
+        connection.sendall(data)
+    connection.shutdown(socket.SHUT_WR)
+
+threading.Thread(target=send, daemon=True).start()
+while data := connection.recv(65536):
+    while data:
+        data = data[os.write(1, data):]
+"""
 NO_ROOM = "[no room left for more reading: call answer now with what you have]"
 TOOL_NAMES = ("search", "read", "files", "answer")
 
@@ -271,9 +290,10 @@ def server_box(roots, run, command):
     return box + ["--unshare-all", "--die-with-parent", *command]
 
 
-def kimi_box(run, roots):
-    """Kimi's sandbox. Of the home folder it holds Kimi's program and state, and what
-    the reading server inside it must be able to mount."""
+def kimi_box(folder):
+    """Kimi's sandbox. Of the home folder it holds Kimi's program and state, and besides
+    them only one folder of its own. Kimi has the network, so nothing that may be read is
+    in here: the reading server runs outside, behind a socket in that folder."""
     home = Path.home()
     state = home / ".kimi-code"
     box = usr() + [
@@ -296,10 +316,9 @@ def kimi_box(run, roots):
     ]
     box += binds([home / ".npm-global"])
     box += ["--bind", str(state), str(state)]
-    box += binds([*server_parts(), *roots])
-    box += ["--bind", str(run), str(run)]
-    box += ["--unshare-pid", "--unshare-ipc", "--die-with-parent", "--chdir", str(run)]
-    box.append("--clearenv")
+    box += ["--bind", str(folder), str(folder)]
+    box += ["--unshare-pid", "--unshare-ipc", "--die-with-parent"]
+    box += ["--chdir", str(folder), "--clearenv"]
     for key, value in (
         ("HOME", str(home)),
         ("PATH", f"{home}/.npm-global/bin:/usr/bin:/bin"),
@@ -311,7 +330,56 @@ def kimi_box(run, roots):
     return box
 
 
-# The workers: each returns the command, its environment and what goes to standard input.
+class Door:
+    """A Unix socket behind which the reading server runs, one server for each connection.
+
+    Leaving the ``with`` block removes the socket and ends every server started here. Each
+    is in its own sandbox with --die-with-parent, so none outlives ``ask`` either way.
+    """
+
+    def __init__(self, path, command, errors):
+        self.path, self.command, self.errors = path, command, errors
+        self.servers = []
+        self.listener = socket.socket(socket.AF_UNIX)
+
+    def __enter__(self):
+        self.listener.bind(str(self.path))
+        self.listener.listen()
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+        return self
+
+    def serve(self):
+        while True:
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            with connection, self.errors.open("a") as errors:
+                self.servers.append(
+                    subprocess.Popen(
+                        self.command,
+                        stdin=connection,
+                        stdout=connection,
+                        stderr=errors,
+                        start_new_session=True,
+                    )
+                )
+
+    def __exit__(self, *_):
+        # Waking and ending the accept comes first: no server can start after it.
+        self.listener.shutdown(socket.SHUT_RDWR)
+        self.thread.join()
+        self.listener.close()
+        for server in self.servers:
+            kill_group(server)
+        # The worker could write here: what it left goes with the run's folder.
+        with suppress(OSError):
+            self.path.unlink()
+
+
+# The workers: each gives the command, its environment and what goes to standard input, for as
+# long as the worker runs.
 
 
 def plain_environment():
@@ -323,7 +391,8 @@ def plain_environment():
     }
 
 
-def claude_command(spec, run, server, roots, prompt):
+@contextmanager
+def claude_command(spec, run, server, prompt):
     config = {"mcpServers": {"reader": {"command": server[0], "args": server[1:]}}}
     command = [
         "claude",
@@ -348,7 +417,7 @@ def claude_command(spec, run, server, roots, prompt):
         "--max-turns",
         "30",
     ]
-    return command, {**plain_environment(), "ENABLE_TOOL_SEARCH": "false"}, prompt
+    yield command, {**plain_environment(), "ENABLE_TOOL_SEARCH": "false"}, prompt
 
 
 def kimi_models():
@@ -364,38 +433,43 @@ def kimi_models():
         raise CannotStart(f"its list of models can't be read: {error}") from None
 
 
-def kimi_command(spec, run, server, roots, prompt):
+@contextmanager
+def kimi_command(spec, run, server, prompt):
     if spec["model"] not in kimi_models():
         raise CannotStart(f"Kimi's own list has no model {spec['model']}")
-    (run / "no-skills").mkdir(exist_ok=True)
-    (run / ".mcp.json").write_text(
-        json.dumps(
-            {"mcpServers": {"reader": {"command": server[0], "args": server[1:]}}}
-        )
+    folder = run / "kimi"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    (folder / "no-skills").mkdir(exist_ok=True)
+    socket_path = folder / "server.sock"
+    relay = ["/usr/bin/python3", "-c", RELAY, str(socket_path)]
+    (folder / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"reader": {"command": relay[0], "args": relay[1:]}}})
     )
-    (run / "worker.md").write_text(
+    (folder / "worker.md").write_text(
         "---\nname: reader-worker\ndescription: Answers one question from files.\n"
         f'tools: ["mcp__reader__*"]\nsubagents: []\n---\n{SYSTEM}\n'
     )
-    (run / "prompt.txt").write_text(prompt)
-    command = kimi_box(run, roots) + [
+    (folder / "prompt.txt").write_text(prompt)
+    command = kimi_box(folder) + [
         "kimi",
         "-p",
         "--file",
-        str(run / "prompt.txt"),
+        str(folder / "prompt.txt"),
         "--agent-file",
-        str(run / "worker.md"),
+        str(folder / "worker.md"),
         "-m",
         spec["model"],
         "--skills-dir",
-        str(run / "no-skills"),
+        str(folder / "no-skills"),
         "--output-format",
         "stream-json",
     ]
-    return command, dict(os.environ), None
+    with Door(socket_path, server, run / "server-stderr"):
+        yield command, dict(os.environ), None
 
 
-def chat_command(spec, run, server, roots, prompt):
+@contextmanager
+def chat_command(spec, run, server, prompt):
     config = run / "chat.json"
     config.write_text(
         json.dumps(
@@ -408,7 +482,7 @@ def chat_command(spec, run, server, roots, prompt):
         )
     )
     command = [sys.executable, str(Path(__file__).resolve()), "chat-worker"]
-    return command + [str(config)], dict(os.environ), None
+    yield command + [str(config)], dict(os.environ), None
 
 
 COMMANDS = {"claude": claude_command, "kimi": kimi_command, "chat": chat_command}
@@ -517,34 +591,36 @@ def result_events(stdout):
             yield event
 
 
-def attempt(spec, run, server, roots, prompt, deadline, limit):
+def attempt(spec, run, server, prompt, deadline, limit):
     """Run one worker. Returns why it gave no answer (None when it did), and its cost."""
     try:
-        command, environment, entry = COMMANDS[spec["kind"]](
-            spec, run, server, roots, prompt
-        )
-        with (run / "stdout").open("w+") as out, (run / "stderr").open("w+") as err:
-            process = subprocess.Popen(
-                command,
-                cwd=run,
-                env=environment,
-                stdin=subprocess.DEVNULL if entry is None else subprocess.PIPE,
-                stdout=out,
-                stderr=err,
-                text=True,
-                start_new_session=True,
-            )
-            try:
-                process.communicate(entry, timeout=max(0, deadline - time.monotonic()))
-                late = False
-            except subprocess.TimeoutExpired:
-                late = True
-            finally:
-                kill_group(process)
-            out.seek(0)
-            err.seek(0)
-            events = list(result_events(out.read()))
-            complaint = err.read().strip()
+        worker = COMMANDS[spec["kind"]](spec, run, server, prompt)
+        with (
+            worker as (command, environment, entry),
+            (run / "stdout").open("w+") as out,
+            (run / "stderr").open("w+") as err,
+        ):
+                process = subprocess.Popen(
+                    command,
+                    cwd=run,
+                    env=environment,
+                    stdin=subprocess.DEVNULL if entry is None else subprocess.PIPE,
+                    stdout=out,
+                    stderr=err,
+                    text=True,
+                    start_new_session=True,
+                )
+                try:
+                    process.communicate(entry, timeout=max(0, deadline - time.monotonic()))
+                    late = False
+                except subprocess.TimeoutExpired:
+                    late = True
+                finally:
+                    kill_group(process)
+                out.seek(0)
+                err.seek(0)
+                events = list(result_events(out.read()))
+                complaint = err.read().strip()
     except (CannotStart, OSError) as error:
         return str(error), None
     costs = [e["total_cost_usd"] for e in events if "total_cost_usd" in e]
@@ -558,7 +634,10 @@ def attempt(spec, run, server, roots, prompt, deadline, limit):
     else:
         reason = f"ended without an answer (exit {process.returncode})"
     said = [str(e.get("result")) for e in events if e.get("is_error")]
-    detail = " ".join([*said, complaint]).strip()[-300:]
+    # A server that ask started beside the worker writes its own complaints.
+    errors = run / "server-stderr"
+    served = errors.read_text(errors="replace").strip() if errors.exists() else ""
+    detail = " ".join([*said, complaint, served]).strip()[-300:]
     return f"{reason}: {detail}" if detail else reason, cost
 
 
@@ -591,9 +670,7 @@ def answered_by(run, roots, prompt, settings, secret_names, named):
     for name in dict.fromkeys(names):
         spec = settings["workers"][name]
         limit = spec.get("seconds", SECONDS)
-        reason, cost = attempt(
-            spec, run, server, roots, prompt, started + limit, limit
-        )
+        reason, cost = attempt(spec, run, server, prompt, started + limit, limit)
         costs += [] if cost is None else [cost]
         if reason is None:
             break

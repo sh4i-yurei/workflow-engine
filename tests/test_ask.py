@@ -1,5 +1,6 @@
 """The ask command from end to end: a real run of the server under stand-in workers."""
 
+import contextlib
 import io
 import json
 import os
@@ -8,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from reader_world import MARK, ROOT, World, answer, call, fakes, some
+from reader_world import MARK, ROOT, World, answer, call, fakes, script, some
 from test_secret_text import archive, real_scanner  # noqa: F401  (fixtures)
 from tools import ask, secret_text
 
@@ -157,13 +159,23 @@ def test_the_default_worker_starts_when_none_is_named(world, cli):
 
 
 @pytest.mark.parametrize(("name", "kind"), [("haiku", "claude"), ("kimi", "kimi")])
-def test_a_named_worker_starts_with_the_same_server(world, cli, name, kind):
+def test_a_named_worker_starts_with_the_same_server(world, cli, monkeypatch, name, kind):
+    behind = []
+
+    class Watched(ask.Door):
+        def __init__(self, path, command, errors):
+            behind.append(command)
+            super().__init__(path, command, errors)
+
+    monkeypatch.setattr(ask, "Door", Watched)
     world.plans(kimi=good(world), claude=good(world))
     assert cli("which port?", "--worker", name)[0] == 0
     seen = world.seen(kind)
-    server = seen["server"]
+    # Claude starts the server itself; Kimi only reaches one that ask starts for it.
+    [server] = behind if name == "kimi" else [seen["server"]]
     assert server[0] == "bwrap" or server[0].endswith("/bwrap")
     assert "--unshare-all" in server and str(ROOT / "tools/reader_server.py") in server
+    assert (seen["server"][-1].endswith("/server.sock")) == (name == "kimi")
     assert [ok for _, ok, _ in seen["results"]] == [False, False]
 
 
@@ -312,7 +324,8 @@ def test_piped_text_is_cited_from_a_private_run_folder(world, cli):
     assert code == 0, out
     seen = world.seen("kimi")
     piped = seen["prompt"].split(" (the text that was piped in)")[0].rsplit("- ", 1)[1]
-    assert Path(piped).parent == Path(seen["cwd"]) and seen["mode"] == 0o700
+    # Kimi runs in a folder of its own inside the run's folder, which holds the piped text.
+    assert Path(piped).parent == Path(seen["cwd"]).parent and seen["above"] == 0o700
     assert f"{piped}:2\nlogin refused for keep" in out
     assert piped in seen["prompt"] and not Path(piped).exists()
 
@@ -508,15 +521,21 @@ def test_the_map_lists_the_repository_the_mission_folder_and_the_vault_first(wor
 # The kimi box and the chat worker
 
 
-def test_kimis_box_holds_no_more_of_home_than_it_needs(world):
-    roots = [str(world.alpha)]
-    box = ask.kimi_box(Path("/tmp/run"), roots)
-    bound = [box[i + 1] for i, a in enumerate(box) if a in ("--ro-bind", "--bind", "--ro-bind-try")]
+def test_kimis_box_holds_its_program_its_state_and_one_folder(world):
+    box = ask.kimi_box(Path("/tmp/run/kimi"))
+    flags = ("--ro-bind", "--bind", "--ro-bind-try")
+    bound = [box[i + 1] for i, a in enumerate(box) if a in flags]
     writable = [box[i + 1] for i, a in enumerate(box) if a == "--bind"]
-    assert writable == [str(world.home / ".kimi-code"), "/tmp/run"]
-    assert str(world.home) not in bound and str(world.alpha) in bound
-    assert str(ROOT / "tools") in bound and str(world.scanner.parent) in bound
-    assert box[box.index("--tmpfs", box.index("--tmpfs") + 1) + 1 :] and "--clearenv" in box
+    assert writable == [str(world.home / ".kimi-code"), "/tmp/run/kimi"]
+    assert bound == [
+        "/usr",
+        "/etc",
+        "/run/systemd/resolve",
+        str(world.home / ".npm-global"),
+        str(world.home / ".kimi-code"),
+        "/tmp/run/kimi",
+    ]
+    assert "--clearenv" in box
 
 
 class Endpoint(BaseHTTPRequestHandler):
@@ -782,3 +801,223 @@ def test_the_script_runs_as_a_program(world, monkeypatch, capsys):
     with pytest.raises(SystemExit) as raised:
         runpy.run_path(str(ROOT / "tools/ask.py"), run_name="__main__")
     assert raised.value.code == 0 and capsys.readouterr().out == "no asks yet\n"
+
+
+# The reading server runs beside Kimi's sandbox (cases 20 to 23)
+
+
+def servers(run):
+    """The processes that serve this run's folder."""
+    config = str(run / "config.json").encode()
+    found = []
+    for each in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            if config in each.read_bytes().split(b"\0"):
+                found.append(int(each.parent.name))
+        except OSError:
+            pass
+    return [pid for pid in found if alive(pid)]
+
+
+def nothing_left(seen):
+    run = Path(seen["cwd"]).parent
+    deadline = time.monotonic() + 5
+    while servers(run) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert servers(run) == []
+    assert not Path(seen["server"][-1]).exists()
+
+
+@pytest.mark.parametrize(
+    ("end", "code"),
+    [("answer", 0), (["sleep", 60], 1), (["crash"], 1)],
+    ids=["answer", "time limit", "crash"],
+)
+def test_no_server_and_no_socket_is_left(world, cli, monkeypatch, end, code):
+    if end == ["sleep", 60]:
+        settings(monkeypatch, seconds=3)
+    steps = good(world) if end == "answer" else [call("read", path="guide.md"), end]
+    world.plans(kimi=[["linger"], *steps])
+    assert cli("which port?", "--worker", "kimi")[0] == code
+    seen = world.seen("kimi")
+    try:
+        assert seen["linger"][1] == "up"
+        assert seen["server"][-1].endswith("/server.sock")
+        nothing_left(seen)
+    finally:
+        os.kill(seen["linger"][0], signal.SIGKILL)
+
+
+def test_a_signal_to_ask_leaves_no_server_and_no_socket(world, tmp_path):
+    world.plans(kimi=[["linger"], ["sleep", 60]])
+    script = tmp_path / "start.py"
+    script.write_text(
+        f"import sys; sys.path.insert(0, {str(ROOT)!r})\n"
+        "from tools import ask, secret_text\nfrom pathlib import Path\n"
+        f"secret_text.PROGRAM = Path({str(world.scanner)!r})\n"
+        "sys.exit(ask.main(['which port?', '--worker', 'kimi']))\n"
+    )
+    process = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 30
+    while "linger" not in (world.seen("kimi") or {}) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    seen = world.seen("kimi")
+    try:
+        assert servers(Path(seen["cwd"]).parent)
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=20)
+        nothing_left(seen)
+    finally:
+        os.kill(seen["linger"][0], signal.SIGKILL)
+
+
+def test_a_worker_that_swaps_the_socket_for_a_folder_leaves_no_server(world, cli):
+    search, done = good(world)
+    world.plans(kimi=[["linger"], search, ["block"], done])
+    code, out, _ = cli("which port?", "--worker", "kimi")
+    seen = world.seen("kimi")
+    try:
+        assert code == 0, out
+        nothing_left(seen)
+    finally:
+        os.kill(seen["linger"][0], signal.SIGKILL)
+
+
+def test_two_connections_both_work(world, cli):
+    world.plans(kimi=[call("read", path="guide.md"), ["connect"], *good(world)])
+    code, out, _ = cli("which port?", "--worker", "kimi")
+    assert code == 0, out
+    seen = world.seen("kimi")
+    assert [failed for _, failed, _ in seen["results"]] == [False, False, False]
+    nothing_left(seen)
+
+
+def test_a_server_that_cannot_start_is_named_in_the_reason(world, cli, monkeypatch, tmp_path):
+    monkeypatch.setattr(ask, "SERVER", tmp_path / "no-such-server.py")
+    world.plans(kimi=good(world))
+    code, out, _ = cli("which port?", "--worker", "kimi")
+    assert code == 1 and "no-such-server.py" in out
+
+
+# Cases 20 and 21 need the real sandbox: the stand-in sees and writes what Kimi could.
+
+PROBE = """
+import json, os, subprocess
+from pathlib import Path
+state = Path.home() / ".kimi-code"
+plan = json.loads((state / "probe.json").read_text())
+server = json.loads(Path(".mcp.json").read_text())["mcpServers"]["reader"]
+run = str(Path.cwd().parent)
+seen = {"cwd": os.getcwd(), "opened": {}, "replies": []}
+for path in plan["open"]:
+    path = path.replace("{run}", run)
+    try:
+        with open(path, "rb") as file:
+            file.read(1)
+        seen["opened"][path] = "opened"
+    except OSError as error:
+        seen["opened"][path] = error.strerror
+for folder in plan["write"]:
+    for name, text in plan["forged"].items():
+        try:
+            target = Path(os.path.expanduser(folder.replace("{run}", run)))
+            target.mkdir(parents=True, exist_ok=True)
+            (target / name).write_text(text)
+        except OSError:
+            pass
+if plan["calls"]:
+    relay = subprocess.Popen([server["command"], *server["args"]], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True)
+    for number, (name, arguments) in enumerate(plan["calls"]):
+        request = {"jsonrpc": "2.0", "id": number, "method": "tools/call",
+                   "params": {"name": name, "arguments": arguments}}
+        relay.stdin.write(json.dumps(request) + "\\n")
+        relay.stdin.flush()
+        seen["replies"].append(json.loads(relay.stdout.readline())["result"])
+    relay.stdin.close()
+    relay.wait(10)
+(state / "seen.json").write_text(json.dumps(seen))
+"""
+
+really = pytest.mark.skipif(
+    not real_bwrap() or not sys.executable.startswith("/usr/"),
+    reason="needs a bwrap that can make namespaces and a Python inside /usr",
+)
+
+
+@pytest.fixture
+def probe(world, monkeypatch, tmp_path):
+    """Puts the probe in Kimi's place, in the real sandbox, and keeps the run's folder."""
+    (world.home / ".npm-global/bin/bwrap").unlink()
+    script(world.home / ".npm-global/bin/kimi", PROBE)
+    kept = Path(tempfile.mkdtemp(prefix="ask-", dir=tmp_path.parent))
+
+    @contextlib.contextmanager
+    def keep_folder():
+        (kept / "out").mkdir()
+        yield kept
+
+    monkeypatch.setattr(ask, "run_folder", keep_folder)
+
+    def plan(**parts):
+        value = {"open": [], "write": [], "forged": {}, "calls": [], **parts}
+        (world.home / ".kimi-code/probe.json").write_text(json.dumps(value))
+
+    def seen():
+        return json.loads((world.home / ".kimi-code/seen.json").read_text())
+
+    return plan, seen, kept
+
+
+@really
+def test_a_program_in_kimis_place_opens_nothing_that_may_be_read(world, cli, probe):
+    plan, seen, kept = probe
+    env = world.write(".env", "DEPLOY=planted-value\n")
+    paths = [
+        str(env),
+        str(world.alpha / "guide.md"),
+        str(world.vault / "10_Projects/note.md"),
+        str(ROOT / "tools/reader_server.py"),
+        str(world.scanner),
+        "{run}/piped.txt",
+        "{run}/config.json",
+        "{run}/out/record.jsonl",
+        "{run}/out/answer.json",
+    ]
+    cited = {"path": str(world.alpha / "guide.md"), "line": 2, "contains": "listens on port 8080"}
+    plan(
+        open=paths,
+        calls=[
+            ["read", {"path": str(world.alpha / "guide.md"), "offset": 2, "limit": 1}],
+            ["read", {"path": str(env)}],
+            ["answer", {"found": True, "answer": "8080.", "citations": [cited]}],
+        ],
+    )
+    code, out, _ = cli("which port?", "--worker", "kimi", "--stdin", stdin="piped line\n")
+    assert code == 0, out
+    opened = seen()["opened"]
+    assert len(opened) == len(paths)
+    for path, result in opened.items():
+        assert Path(path).exists(), path
+        assert result == "No such file or directory", path
+    line, secret, _ = seen()["replies"]
+    assert not line["isError"] and "listens on port 8080" in line["content"][0]["text"]
+    assert secret["isError"] and "may hold a secret" in secret["content"][0]["text"]
+    assert "planted-value" not in json.dumps(seen()) + out
+
+
+@really
+def test_a_program_in_kimis_place_cannot_write_the_answer_or_the_record(world, cli, probe):
+    plan, seen, kept = probe
+    forged = {
+        "answer.json": json.dumps(
+            {"found": True, "answer": "forged", "blocks": [], "files": [], "held": 0, "searches": []}
+        ),
+        "record.jsonl": '{"call": "forged"}\n',
+    }
+    plan(write=[".", "out", "..", "{run}/out", "{run}", "~", "~/out", "/tmp/out", "~/.kimi-code"], forged=forged)
+    code, out, _ = cli("which port?", "--worker", "kimi")
+    assert code == 1 and out.startswith("NOT ANSWERED:")
+    assert not (kept / "out/answer.json").exists()
+    assert not (kept / "out/record.jsonl").exists()
+    assert "forged" not in out + Path(world.log()[0]["record"]).read_text()
