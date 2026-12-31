@@ -1433,3 +1433,15 @@ def test_text_that_is_not_utf_8_is_printed_with_marks():
 def test_the_command_reads_its_own_arguments(world, monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["ask", "count"])
     assert ask.main() == 0 and capsys.readouterr().out == "no asks yet\n"
+
+
+@pytest.mark.parametrize("length", [70, 90, 200])
+def test_kimi_can_start_however_long_the_temporary_folders_path_is(world, cli, monkeypatch, tmp_path, length):
+    base = tmp_path / ("t" * max(1, length - len(str(tmp_path)) - 1))
+    base.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(base))
+    world.plans(kimi=good(world))
+    code, out, _ = cli("which port?", "--worker", "kimi")
+    assert code == 0, out
+    # A temporary folder that leaves room for the socket is still the one used.
+    assert Path(world.seen("kimi")["cwd"]).is_relative_to(base) == (len(str(base)) <= 77)

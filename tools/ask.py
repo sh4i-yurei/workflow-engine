@@ -41,6 +41,8 @@ SCRATCH = Path(f"/tmp/claude-{os.getuid()}")
 # An agent's own command limit is 120 seconds by default.
 SECONDS = 110
 KEEP_DAYS = 14
+# The longest path a Unix socket can have, in bytes.
+SOCKET_PATH = 107
 CHAT_TURNS = 25
 CHAT_ROOM = 120_000
 # Passes bytes between a worker's standard input and output and the server's socket.
@@ -755,9 +757,17 @@ def report(accepted, piped_held):
     return "\n\n".join(parts)
 
 
+def run_base():
+    """Where to make a run's folder: the usual temporary folder, unless its path is so
+    long that a Unix socket inside the run's folder couldn't be named."""
+    usual = os.path.realpath(tempfile.gettempdir())
+    socket_path = os.path.join(usual, "ask-12345678", "kimi", "server.sock")
+    return usual if len(os.fsencode(socket_path)) <= SOCKET_PATH else "/tmp"
+
+
 @contextmanager
 def run_folder():
-    with tempfile.TemporaryDirectory(prefix="ask-") as folder:
+    with tempfile.TemporaryDirectory(prefix="ask-", dir=run_base()) as folder:
         run = Path(os.path.realpath(folder))
         (run / "out").mkdir()
         yield run
