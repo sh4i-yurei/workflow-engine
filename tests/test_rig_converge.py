@@ -616,7 +616,11 @@ def run(world, tmp_path, mode="apply", processes=None):
 
 
 def state_calls(calls):
-    return [c for c in calls if c[:2] in (["rig", "add"], ["rig", "policy"], ["rig", "seat"])]
+    return [
+        c
+        for c in calls
+        if c[:2] in (["rig", "add"], ["rig", "policy"], ["rig", "seat"])
+    ]
 
 
 def test_02_add_sequence_and_marker_removed(tmp_path):
@@ -952,9 +956,7 @@ def test_16_18_resume_marked_seat_sequence(tmp_path, stopped):
     code, output, calls = run(world, tmp_path)
     assert code == 0
     assert [c[2] for c in state_calls(calls)] == (
-        ["apply", "launch"]
-        if stopped
-        else ["apply", "stop", "launch"]
+        ["apply", "launch"] if stopped else ["apply", "stop", "launch"]
     )
     assert not list(pending.iterdir())
 
@@ -1909,7 +1911,11 @@ def posture_line(seat, logical):
 
 
 def rules_line(seat, logical, missing, shared=False):
-    first = "" if shared else ", after saving the member's claude_permissions as JSON in claude-rules.json"
+    first = (
+        ""
+        if shared
+        else ", after saving the member's claude_permissions as JSON in claude-rules.json"
+    )
     path = f"~/Documents/workflow-engine/{RULES}" if shared else "claude-rules.json"
     return (
         f"rules drift: {seat}: missing deny rules: {', '.join(missing)}; "
@@ -1923,11 +1929,16 @@ def rules_line(seat, logical, missing, shared=False):
 def claude_processes(mode="auto", *settings):
     def read(_):
         tree = copy.deepcopy(
-            process_snapshot()["seats"]["openrig-team-owner@workflow-engine"]["processes"]
+            process_snapshot()["seats"]["openrig-team-owner@workflow-engine"][
+                "processes"
+            ]
         )
         line = [tree[1]["cmdline"][0], "--permission-mode", mode]
         for value in settings:
-            line += ["--settings", value if isinstance(value, str) else json.dumps(value)]
+            line += [
+                "--settings",
+                value if isinstance(value, str) else json.dumps(value),
+            ]
         tree[1]["cmdline"] = line
         return tree
 
@@ -1961,13 +1972,19 @@ def test_a2_member_policy_is_checked_beside_the_same_rig_policy(tmp_path):
 
 def test_a3_guard_another_member_policy_is_not_checked(tmp_path):
     files = declared([member("owner", permission_policy="builtin:default")])
-    assert plan_mode(tmp_path, files, [row()], claude_processes("acceptEdits")) == (0, "")
+    assert plan_mode(tmp_path, files, [row()], claude_processes("acceptEdits")) == (
+        0,
+        "",
+    )
 
 
 def test_a4_codex_builder_running_on_claude_is_checked(tmp_path):
     files = {**declared([member(runtime="codex")]), RULES: '{"deny": ["Agent"]}'}
     code, output = plan_mode(
-        tmp_path, files, [row("builder")], claude_processes("acceptEdits", deny("Agent"))
+        tmp_path,
+        files,
+        [row("builder")],
+        claude_processes("acceptEdits", deny("Agent")),
     )
     assert (code, output) == (
         0,
@@ -1978,24 +1995,39 @@ def test_a4_codex_builder_running_on_claude_is_checked(tmp_path):
 
 def test_a5_guard_claude_member_running_on_codex_has_only_its_drift(tmp_path):
     files = declared([member("owner", claude_permissions={"deny": ["Agent"]})])
-    code, output = plan_mode(tmp_path, files, [row(runtime="codex")], claude_processes("acceptEdits"))
-    assert (code, output) == (0, f"drift: {SEAT}: rig seat set-runtime {SEAT} claude-code\n")
+    code, output = plan_mode(
+        tmp_path, files, [row(runtime="codex")], claude_processes("acceptEdits")
+    )
+    assert (code, output) == (
+        0,
+        f"drift: {SEAT}: rig seat set-runtime {SEAT} claude-code\n",
+    )
 
 
 def test_b1_missing_declared_rule_is_reported(tmp_path):
-    files = declared([member("owner", claude_permissions={"deny": ["Agent", "WebFetch", "Workflow"]})])
-    assert plan_mode(tmp_path, files, [row()], claude_processes("auto", deny("WebFetch"))) == (
+    files = declared(
+        [
+            member(
+                "owner", claude_permissions={"deny": ["Workflow", "Agent", "WebFetch"]}
+            )
+        ]
+    )
+    assert plan_mode(
+        tmp_path, files, [row()], claude_processes("auto", deny("Agent"))
+    ) == (
         0,
         rules_line(
             SEAT,
             "work-system.owner",
-            ["Agent", "Workflow"],
+            ["Workflow", "WebFetch"],
         ),
     )
 
 
 def test_b2_guard_other_order_and_extra_rules_are_not_reported(tmp_path):
-    files = declared([member("owner", claude_permissions={"deny": ["Agent", "WebFetch"]})])
+    files = declared(
+        [member("owner", claude_permissions={"deny": ["Agent", "WebFetch"]})]
+    )
     ps = claude_processes("auto", deny("WebFetch", "Bash(gh *)", "Agent"))
     assert plan_mode(tmp_path, files, [row()], ps) == (0, "")
 
@@ -2003,9 +2035,14 @@ def test_b2_guard_other_order_and_extra_rules_are_not_reported(tmp_path):
 def test_b3_the_last_settings_argument_counts(tmp_path):
     files = declared([member("owner", claude_permissions={"deny": ["Agent"]})])
     code, output = plan_mode(
-        tmp_path, files, [row()], claude_processes("auto", deny("Agent"), deny("WebFetch"))
+        tmp_path,
+        files,
+        [row()],
+        claude_processes("auto", deny("Agent"), deny("WebFetch")),
     )
-    assert code == 0 and "rules drift" in output and "missing deny rules: Agent;" in output
+    assert (
+        code == 0 and "rules drift" in output and "missing deny rules: Agent;" in output
+    )
 
 
 def test_b4_codex_builder_on_claude_uses_the_shared_file(tmp_path):
@@ -2016,13 +2053,19 @@ def test_b4_codex_builder_on_claude_uses_the_shared_file(tmp_path):
     assert plan_mode(tmp_path, files, [row("builder")], claude_processes("auto")) == (
         0,
         f"drift: {BUILDER}: rig seat set-runtime {BUILDER} codex\n"
-        + rules_line(BUILDER, "work-system.builder", ["Agent", "Bash(git push *)"], shared=True),
+        + rules_line(
+            BUILDER, "work-system.builder", ["Agent", "Bash(git push *)"], shared=True
+        ),
     )
 
 
-def test_b5_an_unreadable_shared_file_is_an_error_and_other_seats_are_still_checked(tmp_path):
+def test_b5_an_unreadable_shared_file_is_an_error_and_other_seats_are_still_checked(
+    tmp_path,
+):
     files = {
-        **declared([member(runtime="codex"), member("owner", permission_policy="builtin:auto")]),
+        **declared(
+            [member(runtime="codex"), member("owner", permission_policy="builtin:auto")]
+        ),
         RULES: "not json",
     }
     code, output = plan_mode(
@@ -2036,19 +2079,26 @@ def test_b5_an_unreadable_shared_file_is_an_error_and_other_seats_are_still_chec
 
 def test_b6_guard_the_shared_file_is_not_needed_when_no_builder_is_on_claude(tmp_path):
     files = {**declared([member(runtime="codex")]), RULES: "not json"}
-    code, output = plan_mode(tmp_path, files, [row("builder", runtime="codex")], claude_processes())
+    code, output = plan_mode(
+        tmp_path, files, [row("builder", runtime="codex")], claude_processes()
+    )
     assert (code, output) == (0, "")
 
 
 def test_b7_guard_a_stopped_seat_has_no_rules_line(tmp_path):
     files = declared([member("owner", claude_permissions={"deny": ["Agent"]})])
     rows = [row(intentionallyStopped=True, sessionStatus="exited")]
-    assert "rules drift" not in plan_mode(tmp_path, files, rows, claude_processes("acceptEdits"))[1]
+    assert (
+        "rules drift"
+        not in plan_mode(tmp_path, files, rows, claude_processes("acceptEdits"))[1]
+    )
 
 
 def test_b8_settings_that_are_not_an_object_count_as_no_rules(tmp_path):
     files = declared([member("owner", claude_permissions={"deny": ["Agent"]})])
-    output = plan_mode(tmp_path, files, [row()], claude_processes("auto", "/some/settings.json"))[1]
+    output = plan_mode(
+        tmp_path, files, [row()], claude_processes("auto", "/some/settings.json")
+    )[1]
     assert "missing deny rules: Agent;" in output
 
 
@@ -2066,9 +2116,26 @@ def test_b9_settings_given_as_one_argument_are_read(tmp_path, held, missing):
     assert plan_mode(tmp_path, files, [row()], ps) == (0, expected)
 
 
+def test_settings_as_one_argument_keep_equals_signs_inside_a_rule(tmp_path):
+    rule = "Bash(NAME=value *)"
+
+    def ps(pid):
+        tree = claude_processes("auto")(pid)
+        tree[1]["cmdline"].append("--settings=" + json.dumps(deny(rule)))
+        return tree
+
+    assert plan_mode(tmp_path, own_rules_files(rule), [row()], ps) == (0, "")
+
+
 def test_b10_a_seat_with_no_mode_check_still_has_its_rules_checked(tmp_path):
     files = declared(
-        [member("owner", permission_policy="builtin:default", claude_permissions={"deny": ["Agent"]})]
+        [
+            member(
+                "owner",
+                permission_policy="builtin:default",
+                claude_permissions={"deny": ["Agent"]},
+            )
+        ]
     )
     assert plan_mode(tmp_path, files, [row()], claude_processes("acceptEdits")) == (
         0,
@@ -2078,11 +2145,18 @@ def test_b10_a_seat_with_no_mode_check_still_has_its_rules_checked(tmp_path):
 
 def test_b11_the_mode_line_comes_before_the_rules_line(tmp_path):
     files = declared(
-        [member("owner", permission_policy="builtin:auto", claude_permissions={"deny": ["Agent"]})]
+        [
+            member(
+                "owner",
+                permission_policy="builtin:auto",
+                claude_permissions={"deny": ["Agent"]},
+            )
+        ]
     )
     assert plan_mode(tmp_path, files, [row()], claude_processes("acceptEdits")) == (
         0,
-        posture_line(SEAT, "work-system.owner") + rules_line(SEAT, "work-system.owner", ["Agent"]),
+        posture_line(SEAT, "work-system.owner")
+        + rules_line(SEAT, "work-system.owner", ["Agent"]),
     )
 
 
@@ -2094,21 +2168,38 @@ def seed_marker(tmp_path, seat):
 
 def test_c1_the_repair_records_the_lasting_policy(tmp_path):
     seed_marker(tmp_path, SEAT)
-    world = World(declared([member("owner", permission_policy="builtin:auto")]), [row()])
+    world = World(
+        declared([member("owner", permission_policy="builtin:auto")]), [row()]
+    )
     _, _, calls = run(world, tmp_path, processes=claude_processes("acceptEdits"))
     why = "rig-converge: declared posture"
     assert [c for c in calls if c[:2] in (["rig", "policy"], ["rig", "seat"])] == [
-        ["rig", "policy", "apply", "auto", "--seat", SEAT, "--operator", "main-lead@hq", "--reason", why],
+        [
+            "rig",
+            "policy",
+            "apply",
+            "auto",
+            "--seat",
+            SEAT,
+            "--operator",
+            "main-lead@hq",
+            "--reason",
+            why,
+        ],
         ["rig", "seat", "stop", SEAT, "--reason", why],
         ["rig", "seat", "launch", SEAT, "--fresh", "--reason", why],
     ]
 
 
-def test_c2_a_marked_builder_that_moved_is_reported_and_never_relaunched_fresh(tmp_path):
+def test_c2_a_marked_builder_that_moved_is_reported_and_never_relaunched_fresh(
+    tmp_path,
+):
     seed_marker(tmp_path, BUILDER)
     files = {**declared([member(runtime="codex")]), RULES: '{"deny": []}'}
     _, output, calls = run(
-        World(files, [row("builder")]), tmp_path, processes=claude_processes("acceptEdits")
+        World(files, [row("builder")]),
+        tmp_path,
+        processes=claude_processes("acceptEdits"),
     )
     assert posture_line(BUILDER, "work-system.builder") in output
     assert not [c for c in calls if c[:2] in (["rig", "policy"], ["rig", "seat"])]
@@ -2130,6 +2221,7 @@ def test_d1_the_shared_file_covers_every_member_declared_as_codex():
         if m["runtime"] == "codex"
     ]
     assert ids and set(ids) == {"builder"}
+
 
 def own_rules_files(*rules):
     return declared([member("owner", claude_permissions={"deny": list(rules)})])
@@ -2190,15 +2282,55 @@ def test_unusable_shared_list_names_its_cause(tmp_path, shared, cause):
 
 def test_unusable_shared_list_is_reported_once_for_two_builders(tmp_path):
     files = {
-        **declared(
-            [member(runtime="codex"), member("second", runtime="codex")]
-        ),
+        **declared([member(runtime="codex"), member("second", runtime="codex")]),
         RULES: "[]",
     }
     rows = [row("builder"), row("second")]
     code, output = plan_mode(tmp_path, files, rows, claude_processes())
     assert code == 1
     assert output.count("rules file unreadable") == 1
+
+
+def test_unusable_shared_list_does_not_hide_a_missing_seat_on_apply(tmp_path):
+    files = {
+        **declared(
+            [
+                member(runtime="codex"),
+                member("owner", permission_policy="builtin:default"),
+            ]
+        ),
+        RULES: "[]",
+    }
+    world = World(files, [row("builder")])
+    code, output, calls = run(world, tmp_path, processes=claude_processes("auto"))
+    assert code == 1
+    assert output.count("rules file unreadable") == 1
+    assert f"add: {SEAT}: " in output
+    assert [c[:4] for c in calls if c[:2] == ["rig", "add"]] == [
+        ["rig", "add", "workflow-engine", "work-system"]
+    ]
+
+
+def test_shared_rules_are_read_from_the_supplied_repository(tmp_path):
+    class RepositoryWorld(World):
+        def __call__(self, args):
+            if args[:2] == ["git", "-C"] and args[3:5] == [
+                "show",
+                f"origin/main:{RULES}",
+            ]:
+                if args[2] != "/repo":
+                    return 128, "", "rules belong to a different repository"
+            return super().__call__(args)
+
+    files = {**declared([member(runtime="codex")]), RULES: '{"deny": ["Agent"]}'}
+    world = RepositoryWorld(files, [row("builder")])
+    code, output, _ = run(
+        world, tmp_path, mode="plan", processes=claude_processes("auto", deny("Agent"))
+    )
+    assert (code, output) == (
+        0,
+        f"drift: {BUILDER}: rig seat set-runtime {BUILDER} codex\n",
+    )
 
 
 def test_apply_with_an_unusable_shared_list_exits_one_and_changes_nothing(tmp_path):
