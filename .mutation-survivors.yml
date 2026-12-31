@@ -1192,6 +1192,99 @@
     The seat is found full after it was replaced, both times read from one
     machine's clock, so the difference is positive, and int of a positive
     quotient equals int of its floor.
+- mutant: tools.secret_text.x_hidden__mutmut_3
+  reason: >-
+    X is a letter, so it is never in a hidden category, and the four whitespace
+    characters are still left out.
+- mutant: tools.secret_text.x_views__mutmut_24
+  reason: >-
+    The pattern gets this ending only when the text has no hidden character. A colour
+    code starts with one, so there is none to find with either pattern.
+- mutant: tools.secret_text.x_windows__mutmut_7
+  reason: >-
+    \x1e and \x1E are the same byte.
+- mutant: tools.secret_text.x_digest__mutmut_12
+  reason: >-
+    Hash names are not case-sensitive, so SHA256 and sha256 give the same digest.
+- mutant: tools.secret_text.x_scan__mutmut_12
+  reason: >-
+    The log level only changes what the scanner writes to standard error, which nothing
+    reads.
+- mutant: tools.secret_text.x_scan__mutmut_13
+  reason: >-
+    The log level only changes what the scanner writes to standard error, which nothing
+    reads.
+- mutant: tools.secret_text.x_find__mutmut_14
+  reason: >-
+    The piece before the one a finding starts in ends before the finding does. It gives a
+    place whose begin is not below its stop, so it is never added. The same goes for the
+    last piece, which is looked at when the finding starts in the first one.
+- mutant: tools.secret_text.x_find__mutmut_22
+  reason: >-
+    A piece that ends before the finding starts gives a place whose begin is not below
+    its stop, so it is never added. Starting at the first piece only does more work.
+- mutant: tools.secret_text.x_install__mutmut_13
+  reason: >-
+    The name of the download inside its temporary folder is never seen.
+- mutant: tools.secret_text.x_install__mutmut_14
+  reason: >-
+    The name of the download inside its temporary folder is never seen.
+- mutant: tools.secret_text.x_install__mutmut_24
+  reason: >-
+    Python 3.14 uses the data filter when none is given, so the extraction is the same.
+- mutant: tools.secret_text.x_install__mutmut_27
+  reason: >-
+    Python 3.14 uses the data filter when none is given, so the extraction is the same.
+- mutant: tools.secret_text.x_main__mutmut_2
+  reason: >-
+    Only the wording of the command's help changes.
+- mutant: tools.secret_text.x_main__mutmut_3
+  reason: >-
+    Only the wording of the command's help changes.
+- mutant: tools.secret_text.x_main__mutmut_7
+  reason: >-
+    argparse uses dest only to name the missing command in its usage error; the command
+    is refused with the same exit code.
+- mutant: tools.secret_text.x_main__mutmut_9
+  reason: >-
+    argparse uses dest only to name the missing command in its usage error; the command
+    is refused with the same exit code.
+- mutant: tools.secret_text.x_main__mutmut_10
+  reason: >-
+    argparse uses dest only to name the missing command in its usage error; the command
+    is refused with the same exit code.
+- mutant: tools.secret_text.x_main__mutmut_14
+  reason: >-
+    Only the wording of the command's help changes.
+- mutant: tools.secret_text.x_main__mutmut_16
+  reason: >-
+    Only the wording of the command's help changes.
+- mutant: tools.secret_text.x_main__mutmut_19
+  reason: >-
+    Only the wording of the command's help changes.
+- mutant: tools.secret_text.x_main__mutmut_20
+  reason: >-
+    Only the wording of the command's help changes.
+- mutant: tools.secret_text.x_main__mutmut_22
+  reason: >-
+    open and tarfile.open take a text path as well as a Path, so the same archive is
+    installed.
+- mutant: tools.secret_text.x_main__mutmut_23
+  reason: >-
+    Only the wording of the command's help changes.
+- mutant: tools.secret_text.x_main__mutmut_25
+  reason: >-
+    open and tarfile.open take a text path as well as a Path, so the same archive is
+    installed.
+- mutant: tools.secret_text.x_main__mutmut_26
+  reason: >-
+    Only the wording of the command's help changes.
+- mutant: tools.secret_text.x_main__mutmut_29
+  reason: >-
+    Only the wording of the command's help changes.
+- mutant: tools.secret_text.x_main__mutmut_30
+  reason: >-
+    Only the wording of the command's help changes.
 - mutant: tools.context_sample.x_start_collector__mutmut_7
   reason: >-
     The string only labels the anonymous file that holds the input, as seen
@@ -1447,3 +1540,19 @@
     The thread stops taking jobs after one that the session's end cut short, in
     place of skipping the rest. The end never clears, so every later job would be
     skipped unanswered, and Serena is stopped after the loop either way.
+- mutant: tools.secret_text.xǁFinderǁ__init____mutmut_3
+  reason: >-
+    Before the first search the two places only have to describe an empty stretch, and from
+    2 to 0 is as empty as from 1 to 0.
+- mutant: tools.secret_text.xǁFinderǁ__call____mutmut_2
+  reason: >-
+    Asked again for the place it last searched from, it searches again and finds the same
+    match. Only the time differs.
+- mutant: tools.secret_text.xǁFinderǁ__call____mutmut_3
+  reason: >-
+    Asked for the place where its match starts, it searches again and finds that match at
+    once. Only the time differs.
+- mutant: tools.secret_text.x_looks_random__mutmut_7
+  reason: >-
+    A value has no word only when it is empty or all blanks. The six blanks give at most 2.6
+    bits a byte, under every threshold, and XXXX gives none, so the answer is no either way.
