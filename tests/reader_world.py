@@ -172,9 +172,10 @@ def script(path, body):
     path.chmod(0o755)
 
 
-# Under mutation testing the programs a case starts run mutated files too. Those import mutmut,
-# which may be in the user's own packages, and must not try to record which tests reach them:
-# that works only in the test's own process.
+# Under mutation testing the programs a case starts import mutated files, which import mutmut,
+# maybe from the user's own packages, and must not try to record which tests reach them. A
+# script started by path is the module `__main__`, so no mutant of `tools.*` is ever active
+# in it: only what a case calls in its own process is tried against mutants.
 UNDER_MUTATION = """import os
 if os.environ.get("MUTANT_UNDER_TEST") == "stats":
     os.environ["MUTANT_UNDER_TEST"] = ""

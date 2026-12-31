@@ -1,6 +1,7 @@
 """The ask command from end to end: a real run of the server under stand-in workers."""
 
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -541,10 +542,15 @@ def test_kimis_box_holds_its_program_its_state_and_one_folder(world):
 class Endpoint(BaseHTTPRequestHandler):
     replies = []
     asked = []
+    heard = []
+    wait = 0
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).asked.append(body)
+        headers = {name.lower(): value for name, value in self.headers.items()}
+        type(self).heard.append((self.path, headers, body))
+        time.sleep(type(self).wait)
         status, reply = type(self).replies.pop(0)
         self.send_response(status)
         self.end_headers()
@@ -557,7 +563,7 @@ class Endpoint(BaseHTTPRequestHandler):
 @pytest.fixture
 def endpoint():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
-    Endpoint.replies, Endpoint.asked = [], []
+    Endpoint.replies, Endpoint.asked, Endpoint.heard, Endpoint.wait = [], [], [], 0
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield f"http://127.0.0.1:{server.server_port}/v1"
@@ -1021,3 +1027,409 @@ def test_a_program_in_kimis_place_cannot_write_the_answer_or_the_record(world, c
     assert not (kept / "out/answer.json").exists()
     assert not (kept / "out/record.jsonl").exists()
     assert "forged" not in out + Path(world.log()[0]["record"]).read_text()
+
+
+# What each sandbox holds
+
+
+def holds(box):
+    """What a bwrap command gives the program inside it, read back from its arguments."""
+    held = {"ro": [], "ro_if_there": [], "rw": [], "tmpfs": [], "links": [], "env": {}, "flags": []}
+    two = {"--ro-bind": "ro", "--ro-bind-try": "ro_if_there", "--bind": "rw", "--symlink": "links"}
+    assert box[0] == "bwrap"
+    at = 1
+    while at < len(box) and box[at].startswith("--"):
+        flag = box[at]
+        if flag in two:
+            held[two[flag]].append((box[at + 1], box[at + 2]))
+            at += 3
+        elif flag == "--setenv":
+            held["env"][box[at + 1]] = box[at + 2]
+            at += 3
+        elif flag in ("--tmpfs", "--proc", "--dev", "--chdir"):
+            if flag == "--tmpfs":
+                held["tmpfs"].append(box[at + 1])
+            else:
+                held[flag[2:]] = box[at + 1]
+            at += 2
+        else:
+            held["flags"].append(flag)
+            at += 1
+    held["command"] = box[at:]
+    return held
+
+
+def same(*paths):
+    return [(str(path), str(path)) for path in paths]
+
+
+LINKS = [(f"usr/{name}", f"/{name}") for name in ("bin", "sbin", "lib", "lib64")]
+
+
+def test_the_servers_sandbox_holds_its_code_the_scanner_and_the_folders(world, tmp_path):
+    run = tmp_path / "run"
+    (run / "out").mkdir(parents=True)
+    (run / "config.json").write_text("{}")
+    assert holds(ask.server_box([world.alpha], run, ["the", "server"])) == {
+        "ro": same("/usr", ROOT / "tools", ROOT / "agents", world.scanner.parent, world.alpha, run / "config.json"),
+        "ro_if_there": [],
+        "rw": same(run / "out"),
+        "tmpfs": ["/tmp"],
+        "links": LINKS,
+        "proc": "/proc",
+        "dev": "/dev",
+        "env": {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(world.home),
+            "LANG": "C.UTF-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        },
+        "flags": ["--clearenv", "--unshare-all", "--die-with-parent"],
+        "command": ["the", "server"],
+    }
+
+
+def test_kimis_sandbox_holds_no_more(world):
+    home = world.home
+    assert holds(ask.kimi_box(Path("/tmp/run/kimi"))) == {
+        "ro": same("/usr", "/etc", home / ".npm-global"),
+        "ro_if_there": same("/run/systemd/resolve"),
+        "rw": same(home / ".kimi-code", "/tmp/run/kimi"),
+        "tmpfs": ["/tmp", "/run", str(home)],
+        "links": LINKS,
+        "proc": "/proc",
+        "dev": "/dev",
+        "chdir": "/tmp/run/kimi",
+        "env": {
+            "HOME": str(home),
+            "PATH": f"{home}/.npm-global/bin:/usr/bin:/bin",
+            "LANG": "C.UTF-8",
+            "TERM": "dumb",
+            "KIMI_CODE_TRUST_WORKSPACE": "1",
+        },
+        "flags": ["--unshare-pid", "--unshare-ipc", "--die-with-parent", "--clearenv"],
+        "command": [],
+    }
+
+
+# What a chat worker's endpoint and server are sent
+
+RECORDER = """
+import json, sys
+log = open(sys.argv[1], "a")
+for line in sys.stdin:
+    request = json.loads(line)
+    log.write(line)
+    log.flush()
+    if "id" not in request:
+        sys.exit(3)
+    if request["method"] == "tools/list":
+        result = {"tools": [{"name": "read", "description": "Reads.", "inputSchema": {"type": "object"}}]}
+    else:
+        result = {"content": [{"type": "text", "text": "x" * 40}], "isError": False}
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+"""
+
+
+@pytest.fixture
+def recorded(tmp_path):
+    """A chat worker's config over a server that only writes down what it is sent."""
+
+    def write(url, **spec):
+        server, log = tmp_path / "recorder.py", tmp_path / "requests"
+        server.write_text(RECORDER)
+        config = tmp_path / "recorded.json"
+        config.write_text(
+            json.dumps(
+                {
+                    "spec": {"kind": "chat", "url": url, "model": "m", **spec},
+                    "server": [sys.executable, str(server), str(log)],
+                    "prompt": "Question: which port?",
+                    "out": str(tmp_path),
+                }
+            )
+        )
+        return str(config), lambda: [json.loads(line) for line in log.read_text().splitlines()]
+
+    return write
+
+
+def test_the_tool_loop_speaks_both_protocols(recorded, endpoint, monkeypatch):
+    monkeypatch.setattr(ask, "CHAT_TURNS", 3)
+    config, requests = recorded(endpoint, extra={"temperature": 0.5}, room=80)
+    Endpoint.replies = [model(("read", ""), ("read", "{}"), ("answer", "{}")), model(), model()]
+    assert ask.chat_worker(config) == 0
+    sent = requests()
+    assert [(r["jsonrpc"], r["id"], r["method"]) for r in sent[:2]] == [
+        ("2.0", 1, "tools/list"),
+        ("2.0", 2, "tools/call"),
+    ]
+    assert sent[0]["params"] == {} and sent[1]["params"] == {"name": "read", "arguments": {}}
+    assert [r["id"] for r in sent] == [1, 2, 3, 4]
+    path, headers, first = Endpoint.heard[0]
+    assert path == "/v1/chat/completions" and headers["content-type"] == "application/json"
+    assert first == {
+        "temperature": 0.5,
+        "model": "m",
+        "messages": [
+            {"role": "system", "content": ask.SYSTEM},
+            {"role": "user", "content": "Question: which port?"},
+        ],
+        "tools": [
+            {
+                "type": "function",
+                "function": {"name": "read", "description": "Reads.", "parameters": {"type": "object"}},
+            }
+        ],
+    }
+    second = Endpoint.heard[1][2]["messages"]
+    # Two reads of 40 fill a room of 80 exactly, and the answer's reply is never held back.
+    assert [(m["role"], m.get("tool_call_id"), m.get("content")) for m in second[3:]] == [
+        ("tool", "0", "x" * 40),
+        ("tool", "1", "x" * 40),
+        ("tool", "2", "x" * 40),
+    ]
+    assert Endpoint.heard[2][2]["messages"][-1] == {"role": "user", "content": "Finish by calling answer."}
+
+
+@pytest.mark.parametrize("where", ["the worker's setting", "the usual limit"])
+def test_the_tool_loop_gives_up_on_a_silent_endpoint(recorded, endpoint, monkeypatch, capsys, where):
+    spec = {"seconds": 0.2} if where == "the worker's setting" else {}
+    if not spec:
+        monkeypatch.setattr(ask, "SECONDS", 0.2)
+    config, _ = recorded(endpoint, **spec)
+    Endpoint.replies, Endpoint.wait = [model()] * 2, 1.0
+    monkeypatch.setattr(ask, "CHAT_TURNS", 1)
+    assert ask.chat_worker(config) == 1
+    assert "timed out" in capsys.readouterr().err
+
+
+def test_the_tool_loop_reads_with_the_usual_room_unless_told(recorded, endpoint, monkeypatch):
+    monkeypatch.setattr(ask, "CHAT_TURNS", 2)
+    config, _ = recorded(endpoint)
+    Endpoint.replies = [model(("read", "{}")), model()]
+    assert ask.chat_worker(config) == 0
+    assert Endpoint.heard[1][2]["messages"][-1]["content"] == "x" * 40
+
+
+# What the caller and the worker are told
+
+
+def lines_of_map(world):
+    return world.seen("kimi")["prompt"].split("\n\nQuestion:")[0].splitlines()[1:]
+
+
+def test_the_map_has_one_line_a_folder_with_its_visible_folders(world, cli, monkeypatch):
+    for name in ("docs", "src", ".hidden"):
+        (world.alpha / name).mkdir()
+    from reader_world import repository
+
+    wide = repository(world.home / "Documents/wide", "wide")
+    for n in range(60):
+        (wide / f"folder-{n:02}").mkdir()
+    bare = repository(world.home / "Documents/bare", "bare")
+    for each in bare.iterdir():
+        assert each.name == ".git"
+    world.plans(kimi=good(world))
+    cli("which port?")
+    lines = {line.split(" (")[0].split(":")[0]: line for line in lines_of_map(world)}
+    assert lines[f"- {world.alpha}"].endswith("): docs, src")
+    assert lines[f"- {bare}"] == f"- {bare}"
+    listed = lines[f"- {wide}"].split(": ", 1)[1]
+    assert len(listed) == 200 and listed.startswith("folder-00, folder-01")
+    assert "piped in" not in world.seen("kimi")["prompt"]
+
+
+def test_the_allowed_folders_that_have_a_part_to_play_are_labelled(world, cli, monkeypatch):
+    projects = world.home / ".openrig/workspace/projects"
+    for name in ("openrig", "openrig-team"):
+        (projects / name / "missions").mkdir(parents=True)
+    world.plans(kimi=good(world))
+    cli("which port?")
+    lines = lines_of_map(world)
+    for folder in (world.alpha, projects / "openrig-team/missions", world.vault / "10_Projects"):
+        [line] = [each for each in lines if each.startswith(f"- {folder} (")]
+        assert lines.index(line) < 3
+    assert not [each for each in lines if f"{projects}/openrig/missions" in each]
+
+
+@pytest.mark.parametrize(("made", "listed"), [("missions", True), ("nothing", False)])
+def test_the_repositorys_own_project_is_found_and_only_if_it_has_missions(world, cli, monkeypatch, made, listed):
+    monkeypatch.setenv("OPENRIG_SESSION_NAME", "someone@rig")
+    missions = world.home / ".openrig/workspace/projects/alpha/missions"
+    (missions if listed else missions.parent).mkdir(parents=True)
+    world.plans(kimi=good(world))
+    cli("which port?")
+    assert any(line.startswith(f"- {missions} (") for line in lines_of_map(world)) == listed
+
+
+@pytest.mark.parametrize("name", ["wt", "a work tree"])
+def test_a_folder_inside_a_worktree_is_in_it(world, cli, monkeypatch, name):
+    folder = worktree(world, name)
+    (folder / "deep/er").mkdir(parents=True)
+    monkeypatch.chdir(folder / "deep/er")
+    world.plans(kimi=good(world))
+    _, _, err = cli("which port?")
+    assert err == "" and lines_of_map(world)[0].startswith(f"- {folder} (")
+
+
+@pytest.mark.parametrize("fault", ["another word", "not under worktrees"])
+def test_a_git_file_that_does_not_read_as_a_worktrees_is_not_one(world, cli, monkeypatch, fault):
+    folder = worktree(world)
+    admin = world.alpha / ".git/worktrees/wt"
+    if fault == "another word":
+        (folder / ".git").write_text(f"nonsense: {admin}\n")
+    else:
+        elsewhere = world.alpha / ".git/modules/wt"
+        elsewhere.mkdir(parents=True)
+        (elsewhere / "gitdir").write_text(f"{folder / '.git'}\n")
+        (folder / ".git").write_text(f"gitdir: {elsewhere}\n")
+    monkeypatch.chdir(folder)
+    world.plans(kimi=good(world))
+    assert "doesn't read the current folder" in cli("which port?")[2]
+
+
+def test_a_refused_question_leaves_a_whole_log_line(world, cli, monkeypatch, real_scanner):  # noqa: F811
+    shutil.copy(real_scanner, world.scanner)
+    code, out, _ = cli(f"is ghp_{some(36)} valid?")
+    assert code == 1 and out.startswith("NOT ANSWERED: ")
+    [line] = world.log()
+    when = line.pop("time")
+    assert when.endswith("Z")
+    assert line == {
+        "seat": "openrig-team-builder@workflow-engine",
+        "worker": None,
+        "seconds": 0,
+        "cost": None,
+        "files": [],
+        "outcome": "not answered",
+        "record": None,
+    }
+
+
+def test_the_log_has_the_time_in_utc_and_how_long_it_took(world, cli, monkeypatch):
+    monkeypatch.setenv("TZ", "Etc/GMT+6")
+    time.tzset()
+    world.plans(kimi=[["sleep", 1.2], *good(world)])
+    try:
+        cli("which port?")
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()
+    [line] = world.log()
+    when = datetime.datetime.fromisoformat(line["time"])
+    assert abs((datetime.datetime.now(datetime.UTC) - when).total_seconds()) < 120
+    assert isinstance(line["seconds"], float) and 1.1 < line["seconds"] < 60
+    assert line["seconds"] == round(line["seconds"], 1)
+    assert line["cost"] is None
+    record = Path(line["record"])
+    assert record.parent.parent == world.state() / "runs"
+    assert record.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_log_line_that_cannot_be_checked_keeps_no_file_names(world, cli, monkeypatch):
+    real = ask.checked
+
+    def not_the_line(data):
+        if b'"outcome"' in data:
+            raise secret_text.Unchecked("no")
+        return real(data)
+
+    monkeypatch.setattr(ask, "checked", not_the_line)
+    world.plans(kimi=good(world))
+    assert cli("which port?")[0] == 0
+    [line] = world.log()
+    assert line["files"] == [] and line["outcome"] == "answered"
+
+
+def test_an_answer_that_cannot_be_recorded_ends_with_its_lines(world, cli):
+    (world.home / ".openrig").write_text("in the way")
+    world.plans(kimi=good(world))
+    assert cli("which port?")[1].endswith("8080 by default.\n")
+
+
+def test_nothing_is_recorded_but_the_question_when_no_call_was_made(world, cli):
+    world.plans(claude=[["exit", 0]])
+    code, out, _ = cli("which port?", "--worker", "haiku")
+    record = Path(world.log()[0]["record"]).read_text()
+    assert record == '{"question": "which port?", "worker": "haiku"}\n'
+    assert out == f"NOT ANSWERED: haiku: ended without an answer (exit 0)\n\nRecord: {world.log()[0]['record']}\n"
+
+
+def test_a_workers_complaint_is_cut_to_300_characters(world, cli):
+    world.plans(claude=[["complain", "y" * 1000], ["exit", 1]])
+    said = cli("which port?", "--worker", "haiku")[1].split("\n\nRecord: ")[0]
+    assert said.endswith(": " + "y" * 300) and not said.endswith("y" * 301)
+
+
+def test_a_server_complaint_that_is_not_utf_8_is_still_reported(world, cli, monkeypatch, tmp_path):
+    broken = tmp_path / "broken.py"
+    broken.write_text("import sys\nsys.stderr.buffer.write(b'broke \\xff here')\nsys.exit(1)\n")
+    monkeypatch.setattr(ask, "SERVER", broken)
+    world.plans(kimi=good(world))
+    assert "here" in cli("which port?", "--worker", "kimi")[1]
+
+
+def test_a_worker_starts_in_the_runs_folder_with_its_own_settings_folder(world, cli, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/the/settings")
+    world.plans(claude=good(world))
+    cli("which port?", "--worker", "haiku")
+    seen = world.seen("claude")
+    assert Path(seen["cwd"]).name.startswith("ask-")
+    assert "CLAUDE_CONFIG_DIR" in seen["env"]
+
+
+@pytest.mark.parametrize("event", ["not an event", '{"type": "other", "total_cost_usd": 5}'])
+def test_only_result_events_count_towards_the_cost(world, cli, event):
+    world.plans(claude=[["say", event], *good(world)])
+    cli("which port?", "--worker", "haiku")
+    assert world.log()[0]["cost"] == 0.01
+
+
+def test_both_workers_cost_is_counted(world, cli, monkeypatch):
+    workers = {name: {"kind": "claude", "model": name} for name in ("one", "two")}
+    settings(monkeypatch, default="one", fallback="two", workers=workers)
+    spent = json.dumps({"type": "result", "total_cost_usd": 0.02, "result": "no"})
+    script_ = world.home / ".npm-global/bin/claude"
+    script_.write_text(
+        script_.read_text().replace(
+            'server = config["mcpServers"]["reader"]',
+            'server = config["mcpServers"]["reader"]\n'
+            'if "one" in sys.argv:\n    print(' + repr(spent) + ")\n    sys.exit(1)",
+        )
+    )
+    world.plans(claude=good(world))
+    assert cli("which port?")[0] == 0
+    assert world.log()[0]["cost"] == 0.03
+
+
+def test_count_passes_over_a_bad_line_in_the_middle(world, cli):
+    world.plans(claude=good(world))
+    cli("a?", "--worker", "haiku")
+    with (world.state() / "asks.jsonl").open("a") as log:
+        log.write("not json\n")
+    cli("b?", "--worker", "haiku")
+    assert cli("count")[1].startswith("openrig-team-builder@workflow-engine: 2 asks")
+
+
+def test_not_found_is_said_once(world, cli):
+    searches = [call("search", pattern=p) for p in ("zebra", "giraffe", "okapi")]
+    said = ["call", "answer", {"found": False, "answer": "NOT FOUND: nothing.", "citations": []}]
+    world.plans(kimi=[*searches, said])
+    assert cli("zebra?")[1].startswith("NOT FOUND: nothing.\n")
+
+
+@pytest.mark.usefixtures("real")
+def test_a_held_back_secret_on_a_cited_line_is_said(world, cli):
+    path = world.write("keys.md", f"the login used ghp_{some(36)} today\n")
+    world.plans(kimi=[answer("Used.", (str(path), 1, "the login used"))])
+    assert "\n\nHeld back: 1 possible secret in the cited lines.\n\n" in cli("was it used?")[1]
+
+
+def test_text_that_is_not_utf_8_is_printed_with_marks():
+    assert ask.clean("a\udcff") == "a?"
+
+
+def test_the_command_reads_its_own_arguments(world, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["ask", "count"])
+    assert ask.main() == 0 and capsys.readouterr().out == "no asks yet\n"
