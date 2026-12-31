@@ -31,7 +31,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import gatherer, secret_text  # noqa: E402
+from tools import gatherer, secret_text, way_out  # noqa: E402
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SERVER = REPOSITORY / "tools/reader_server.py"
@@ -45,6 +45,21 @@ KEEP_DAYS = 14
 SOCKET_PATH = 107
 CHAT_TURNS = 25
 CHAT_ROOM = 120_000
+# What Kimi's way out passes on: for each host, the methods and paths. Nothing else leaves
+# its sandbox, and no file or variable changes this.
+KIMI_MODEL = ("api.kimi.ai", "/coding/v1/chat/completions")
+KIMI_REACHES = {
+    "api.kimi.ai": frozenset(
+        (("POST", "/coding/v1/chat/completions"), ("GET", "/coding/v1/models"))
+    ),
+    "auth.kimi.ai": frozenset((("POST", "/api/oauth/token"),)),
+}
+# Refused in every good run, so never the reason a run failed.
+KIMI_QUIET = frozenset(("telemetry-logs.kimi.ai:443", "/coding/v1/client_configs"))
+KIMI_CONNECT = way_out.connect_tcp
+# Kimi tries on and on when it gets nowhere. With no call to the reader by then it is
+# ended, so that the fallback still has time.
+FIRST_CALL_SECONDS = 30
 # Passes bytes between a worker's standard input and output and the server's socket.
 RELAY = """
 import os, socket, sys, threading
@@ -61,6 +76,56 @@ threading.Thread(target=send, daemon=True).start()
 while data := connection.recv(65536):
     while data:
         data = data[os.write(1, data):]
+"""
+# Started in Kimi's sandbox, which has only its own loopback. It passes each connection to a
+# port there on to the way out's socket, and becomes Kimi with that port as its proxy.
+INSIDE = """
+import os, signal, socket, sys, threading
+
+way, certificate, program = sys.argv[1], sys.argv[2], sys.argv[3:]
+listener = socket.create_server(("127.0.0.1", 0))
+proxy = f"http://127.0.0.1:{listener.getsockname()[1]}"
+if os.fork():
+    listener.close()
+    # Python ignores these two, and a program started from it would too.
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+    os.environ.update(HTTPS_PROXY=proxy, NODE_USE_ENV_PROXY="1", NODE_EXTRA_CA_CERTS=certificate)
+    try:
+        os.execvp(program[0], program)
+    except OSError as error:
+        sys.exit(f"{program[0]}: {error.strerror}")
+
+# Nothing of this half reaches the worker's output.
+null = os.open(os.devnull, os.O_RDWR)
+for stream in (0, 1, 2):
+    os.dup2(null, stream)
+
+def pass_on(source, target):
+    try:
+        while data := source.recv(65536):
+            target.sendall(data)
+        target.shutdown(socket.SHUT_WR)
+    except OSError:
+        for each in (source, target):
+            try:
+                each.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+def carry(near):
+    with near, socket.socket(socket.AF_UNIX) as far:
+        try:
+            far.connect(way)
+        except OSError:
+            return
+        back = threading.Thread(target=pass_on, args=(far, near), daemon=True)
+        back.start()
+        pass_on(near, far)
+        back.join()
+
+while True:
+    threading.Thread(target=carry, args=(listener.accept()[0],), daemon=True).start()
 """
 NO_ROOM = "[no room left for more reading: call answer now with what you have]"
 TOOL_NAMES = ("search", "read", "files", "answer")
@@ -296,8 +361,9 @@ def server_box(roots, run, command):
 
 def kimi_box(folder):
     """Kimi's sandbox. Of the home folder it holds Kimi's program and state, and besides
-    them only one folder of its own. Kimi has the network, so nothing that may be read is
-    in here: the reading server runs outside, behind a socket in that folder."""
+    them only one folder of its own. It has a network of its own, with one way out behind a
+    socket in that folder. Nothing that may be read is in here: the reading server runs
+    outside, behind another socket."""
     home = Path.home()
     state = home / ".kimi-code"
     box = usr() + [
@@ -312,16 +378,13 @@ def kimi_box(folder):
         "/tmp",
         "--tmpfs",
         "/run",
-        "--ro-bind-try",
-        "/run/systemd/resolve",
-        "/run/systemd/resolve",
         "--tmpfs",
         str(home),
     ]
     box += binds([home / ".npm-global"])
     box += ["--bind", str(state), str(state)]
     box += ["--bind", str(folder), str(folder)]
-    box += ["--unshare-pid", "--unshare-ipc", "--die-with-parent"]
+    box += ["--unshare-pid", "--unshare-ipc", "--unshare-net", "--die-with-parent"]
     box += ["--chdir", str(folder), "--clearenv"]
     for key, value in (
         ("HOME", str(home)),
@@ -382,7 +445,8 @@ class Door:
             self.path.unlink()
 
 
-# The workers: each gives the command, its environment and what goes to standard input, for as
+# The workers: each gives the command, its environment, what goes to standard input, and how
+# long it has for its first call to the reader with what to say when it makes none, for as
 # long as the worker runs.
 
 
@@ -421,7 +485,7 @@ def claude_command(spec, run, server, prompt):
         "--max-turns",
         "30",
     ]
-    yield command, {**plain_environment(), "ENABLE_TOOL_SEARCH": "false"}, prompt
+    yield command, {**plain_environment(), "ENABLE_TOOL_SEARCH": "false"}, prompt, None
 
 
 def kimi_models():
@@ -435,6 +499,19 @@ def kimi_models():
             return set(tomllib.load(config)["models"])
     except (OSError, UnicodeError, tomllib.TOMLDecodeError, KeyError) as error:
         raise CannotStart(f"its list of models can't be read: {error}") from None
+
+
+def kimi_trouble(way):
+    """Why Kimi made no call to the reader, as far as its way out saw."""
+    if way.trouble:
+        return way.trouble
+    if not way.connected:
+        return "it never connected"
+    if KIMI_MODEL in way.answered:
+        return "the model answered, but asked for nothing"
+    if way.refused_certificate:
+        return "it didn't accept the certificate"
+    return "the model didn't answer"
 
 
 @contextmanager
@@ -454,7 +531,9 @@ def kimi_command(spec, run, server, prompt):
         f'tools: ["mcp__reader__*"]\nsubagents: []\n---\n{SYSTEM}\n'
     )
     (folder / "prompt.txt").write_text(prompt)
-    command = kimi_box(folder) + [
+    way, certificate = folder / "way.sock", folder / "way.pem"
+    inside = ["/usr/bin/python3", "-I", "-c", INSIDE, str(way), str(certificate)]
+    command = kimi_box(folder) + inside + [
         "kimi",
         "-p",
         "--file",
@@ -468,8 +547,14 @@ def kimi_command(spec, run, server, prompt):
         "--output-format",
         "stream-json",
     ]
-    with Door(socket_path, server, run / "server-stderr"):
-        yield command, dict(os.environ), None
+    with (
+        Door(socket_path, server, run / "server-stderr"),
+        way_out.WayOut(
+            way, certificate, run / "way.key", KIMI_REACHES, KIMI_CONNECT, KIMI_QUIET
+        ) as out,
+    ):
+        first_call = FIRST_CALL_SECONDS, lambda: kimi_trouble(out)
+        yield command, dict(os.environ), None, first_call
 
 
 @contextmanager
@@ -486,7 +571,7 @@ def chat_command(spec, run, server, prompt):
         )
     )
     command = [sys.executable, str(Path(__file__).resolve()), "chat-worker"]
-    yield command + [str(config)], dict(os.environ), None
+    yield command + [str(config)], dict(os.environ), None, None
 
 
 COMMANDS = {"claude": claude_command, "kimi": kimi_command, "chat": chat_command}
@@ -595,12 +680,21 @@ def result_events(stdout):
             yield event
 
 
+def finished(process, entry, until):
+    """Whether the process ended by then, given its input."""
+    try:
+        process.communicate(entry, timeout=max(0, until - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
 def attempt(spec, run, server, prompt, deadline, limit):
     """Run one worker. Returns why it gave no answer (None when it did), and its cost."""
     try:
         worker = COMMANDS[spec["kind"]](spec, run, server, prompt)
         with (
-            worker as (command, environment, entry),
+            worker as (command, environment, entry, first_call),
             (run / "stdout").open("w+") as out,
             (run / "stderr").open("w+") as err,
         ):
@@ -614,11 +708,21 @@ def attempt(spec, run, server, prompt, deadline, limit):
                     text=True,
                     start_new_session=True,
                 )
+                silent = None
                 try:
-                    process.communicate(entry, timeout=max(0, deadline - time.monotonic()))
-                    late = False
-                except subprocess.TimeoutExpired:
-                    late = True
+                    until = deadline
+                    if first_call:
+                        until = min(deadline, time.monotonic() + first_call[0])
+                    done = finished(process, entry, until)
+                    if not done and until < deadline:
+                        if made_a_call(run / "out"):
+                            done = finished(process, None, deadline)
+                        else:
+                            silent = (
+                                f"no call to the reader in {first_call[0]} seconds: "
+                                f"{first_call[1]()}"
+                            )
+                    late = not done
                 finally:
                     kill_group(process)
                 out.seek(0)
@@ -631,6 +735,8 @@ def attempt(spec, run, server, prompt, deadline, limit):
     cost = sum(costs) if costs else None
     if (run / "out/answer.json").exists():
         return None, cost
+    if silent:
+        return silent, cost
     if late:
         return f"no answer in {limit} seconds", cost
     if process.returncode < 0:
