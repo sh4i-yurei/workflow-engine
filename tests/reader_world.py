@@ -94,7 +94,8 @@ for step in plan:
         sys.exit(step[1])
     elif step[0] == "crash":
         os.kill(os.getpid(), 9)
-print(json.dumps({"type": "result", "total_cost_usd": 0.01, "result": "done"}))
+if kind == "claude":
+    print(json.dumps({"type": "result", "total_cost_usd": 0.01, "result": "done"}))
 '''
 
 

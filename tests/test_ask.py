@@ -295,7 +295,7 @@ def test_piped_text_is_cited_from_a_private_run_folder(world, cli):
     (world.home / ".npm-global/bin/kimi").write_text(
         worker.replace(
             'if step[0] == "call":',
-            'if step[2:] == ["PIPED"]:\n        piped = seen["results"][0][2].split(":2:")[0]\n'
+            'if step[2:] == ["PIPED"]:\n        piped = seen["prompt"].split(" (the text that was piped in)")[0].rsplit("- ", 1)[1]\n'
             '        step = ["call", "answer", {"found": True, "answer": "Refused.", "citations": '
             '[{"path": piped, "line": 2, "contains": "refused for keep"}]}]\n    if step[0] == "call":',
         )
@@ -303,7 +303,7 @@ def test_piped_text_is_cited_from_a_private_run_folder(world, cli):
     code, out, _ = cli("why did it fail?", "--stdin", stdin="start\nlogin refused for keep\nend\n")
     assert code == 0, out
     seen = world.seen("kimi")
-    piped = seen["results"][0][2].split(":2:")[0]
+    piped = seen["prompt"].split(" (the text that was piped in)")[0].rsplit("- ", 1)[1]
     assert Path(piped).parent == Path(seen["cwd"]) and seen["mode"] == 0o700
     assert f"{piped}:2\nlogin refused for keep" in out
     assert piped in seen["prompt"] and not Path(piped).exists()
@@ -320,7 +320,7 @@ def test_piped_secrets_reach_neither_the_worker_the_record_nor_the_answer(world,
     kimi.write_text(
         kimi.read_text().replace(
             'if step[0] == "call":',
-            'if step[1:2] == ["answer"]:\n        piped = seen["results"][0][2].split(":1:")[0]\n'
+            'if step[1:2] == ["answer"]:\n        piped = seen["prompt"].split(" (the text that was piped in)")[0].rsplit("- ", 1)[1]\n'
             '        rpc("tools/call", {"name": "read", "arguments": {"path": piped}})\n'
             '        seen["read"] = rpc("tools/call", {"name": "read", "arguments": {"path": piped}})["result"]["content"][0]["text"]\n'
             '        step = ["call", "answer", {"found": True, "answer": "Read it.", "citations": '
