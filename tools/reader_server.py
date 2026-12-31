@@ -10,6 +10,7 @@ has seen it.
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,8 @@ class Reader:
     def locate(self, name, folder=False):
         """The path as named and the real file, when it is under a root and no secret."""
         path = gatherer.resolve_path(name)
+        if not path.exists():
+            path = Path(unprinted(str(path)))
         real = Path(os.path.realpath(path))
         if not (folder and real.is_dir()) and gatherer.secret_name(
             (path.name, real.name), self.names
@@ -173,6 +176,7 @@ class Reader:
                     shown, count = [name], 0
                 else:
                     shown = [row.replace("\0", "", 1) for row in shown]
+                shown = [printable(row) for row in shown]
                 rows += shown
                 held += count
                 size += sum(len(row) + 1 for row in shown)
@@ -211,7 +215,7 @@ class Reader:
         body = "\n".join(
             f"{number}\t{line[:READ_LINE]}" for number, line in enumerate(chosen, first)
         )
-        header = f"{real}, lines {first}-{first + len(chosen) - 1} of {len(lines)}\n"
+        header = f"{printable(str(real))}, lines {first}-{first + len(chosen) - 1} of {len(lines)}\n"
         note = held_note(sum(held[first - 1 : first - 1 + len(chosen)]))
         return header + cut(body, "read on with offset") + note
 
@@ -221,16 +225,10 @@ class Reader:
         for skipped in SKIPPED:
             command += ["-name", skipped, "-prune", "-o"]
         command += ["-type", "f", "-name", name, "-printf", "%p\\0%s\\0"]
-        done = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=SEARCH_SECONDS,
-        )
+        done = output(command, SEARCH_SECONDS)
         parts = done.stdout.split("\0")
         rows = [
-            f"{file}\t{size}"
+            f"{printable(file)}\t{size}"
             for file, size in zip(parts[::2], parts[1::2])
             if not gatherer.secret_name((Path(file).name,), self.names)
         ]
@@ -277,13 +275,17 @@ class Reader:
         blocks = gatherer.cited_blocks(
             gatherer.parse_citations(citations), self.shown, self.cited_lines
         )
+        held = sum(map(self.held_in, blocks))
+        blocks = [printable(block) for block in blocks]
         gatherer.within_limit("\n\n".join([answer, *blocks]))
         value = {
             "found": found,
-            "held": sum(map(self.held_in, blocks)),
+            "held": held,
             "answer": answer.strip(),
             "blocks": blocks,
-            "files": list(dict.fromkeys(str(self.shown(c["path"])[1]) for c in citations)),
+            "files": list(dict.fromkeys(
+                    printable(str(self.shown(c["path"])[1])) for c in citations
+                )),
             "searches": list(self.searches.values()),
         }
         part = self.out / "answer.part"
@@ -377,19 +379,39 @@ def stopped():
     return gatherer.Refused(f"the search was stopped after {SEARCH_SECONDS} seconds")
 
 
+def output(command, seconds, env=None):
+    """Run grep or find, reading their output as it is.
+
+    Only a line feed ends a line, as for read and the citation check, so a carriage
+    return stays inside its line. A file name need not be UTF-8, and keeps its bytes.
+    """
+    done = subprocess.run(command, capture_output=True, env=env, timeout=seconds)
+    done.stdout = done.stdout.decode(errors="surrogateescape")
+    done.stderr = done.stderr.decode(errors="replace")
+    return done
+
+
 def grep(args, deadline):
     try:
-        return subprocess.run(
+        return output(
             ["grep", "-s", *args],
-            capture_output=True,
-            text=True,
-            # A file name need not be UTF-8, and it has to name the same file again.
-            errors="surrogateescape",
-            env={**os.environ, "LC_ALL": "C"},
-            timeout=max(0, deadline - time.monotonic()),
+            max(0, deadline - time.monotonic()),
+            {**os.environ, "LC_ALL": "C"},
         )
     except subprocess.TimeoutExpired:
         raise stopped() from None
+
+
+def printable(name):
+    """A file name as it can be written out: a byte that isn't UTF-8 as \\xNN."""
+    return name.encode(errors="surrogateescape").decode(errors="backslashreplace")
+
+
+def unprinted(name):
+    """The name that ``printable`` wrote out, with its bytes back."""
+    return re.sub(
+        r"\\x([89a-f][0-9a-f])", lambda byte: chr(0xDC00 + int(byte[1], 16)), name
+    )
 
 
 def rendered(path, checked, numbers, around):

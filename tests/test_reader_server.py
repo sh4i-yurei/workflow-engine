@@ -557,10 +557,17 @@ def test_lines_that_just_fit_do_not_end_a_search_in_silence(two_roots, monkeypat
     assert str(note) in said or "[cut:" in said
 
 
-def test_a_file_whose_name_is_not_utf_8_is_searched(world, server):
+def test_a_file_whose_name_is_not_utf_8_is_found_read_and_cited_by_the_name_shown(world, server):
     (world.alpha / os.fsdecode(b"bad-\xff.md")).write_text("needle here\n")
-    said = ok(server(), "search", pattern="needle")
-    assert said.startswith(f"{world.alpha}/bad-") and said.endswith(".md:1:needle here")
+    reader = server()
+    name = f"{world.alpha}/bad-\\xff.md"
+    assert ok(reader, "search", pattern="needle") == f"{name}:1:needle here"
+    assert ok(reader, "search", pattern="needle", files_only=True) == name
+    assert name in ok(reader, "files")
+    assert ok(reader, "read", path=name) == f"{name}, lines 1-1 of 1\n1\tneedle here"
+    ok(reader, "answer", **reply(citations=[cite(name, 1, "needle here")]))
+    assert accepted(reader)["blocks"] == [f"{name}:1\nneedle here"]
+    assert accepted(reader)["files"] == [name]
 
 
 def test_names_only_still_say_which_file_was_too_large_to_search(world, server, monkeypatch):
@@ -568,3 +575,19 @@ def test_names_only_still_say_which_file_was_too_large_to_search(world, server, 
     world.write("big.txt", "needle " * 400 + "\n")
     said = ok(server(), "search", pattern="needle", files_only=True)
     assert said == f"{world.alpha / 'big.txt'}: too large to check for secrets, not searched"
+
+
+@pytest.mark.parametrize("ending", [b"\n", b"\r\n"], ids=["LF", "CRLF"])
+def test_a_bare_carriage_return_in_a_matching_line_does_not_fail_the_search(world, server, ending):
+    log = world.alpha / "run.log"
+    log.write_bytes(ending.join([b"error: fetch 10%\rfetch 100%", b"then", b"error: done", b""]))
+    note = world.write("notes.md", "error: the port is taken\n")
+    reader = server()
+    said = ok(reader, "search", pattern="error")
+    end = "\r" if ending == b"\r\n" else ""
+    assert f"{log}:1:error: fetch 10%\rfetch 100%{end}\n" in said
+    assert f"{log}:3:error: done{end}" in said and f"{note}:1:error: the port is taken" in said
+    assert list(reader.searches) == ["error"]
+    assert ok(reader, "read", path=str(log), offset=3, limit=1).endswith(f"\n3\terror: done{end}")
+    ok(reader, "answer", **reply(citations=[cite(log, 3, "error: done")]))
+    assert accepted(reader)["blocks"] == [f"{log}:3\nerror: done{end}"]
