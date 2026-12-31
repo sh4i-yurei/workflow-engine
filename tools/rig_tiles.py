@@ -601,9 +601,17 @@ def close_dead_job_panes(adapter, actual, idle, now):
                     continue
             adapter.apply(action)
             actions.append(action)
-        except HerdrCommandError as error:
-            if error.code != "pane_not_found":
-                raise
+        except (OSError, RuntimeError, ValueError) as error:
+            # Ending the pass here would lose the line that lists the panes
+            # already closed, so this pane is reported and the pass goes on.
+            gone = (
+                isinstance(error, HerdrCommandError) and error.code == "pane_not_found"
+            )
+            if not gone:
+                issues.append(
+                    {"pane": pane_id, "reason": f"dead job pane not closed: {error}"}
+                )
+                continue
         left[workspace] -= 1
         idle.pop(pane_id, None)
     return actions, issues

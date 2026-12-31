@@ -5564,11 +5564,62 @@ def test_another_herdr_error_on_a_job_pane_ends_the_pass(monkeypatch, call):
             adapter.apply({"kind": "close_pane", "pane_id": "p1"})
 
 
-def test_a_refused_close_is_reported_as_a_failed_pass(monkeypatch, capsys):
+DENIED = rig_tiles.HerdrCommandError("close refused", "permission_denied")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [DENIED, ValueError("pane get: invalid JSON"), OSError("herdr is gone")],
+    ids=["herdr refuses", "bad reply", "herdr missing"],
+)
+@pytest.mark.parametrize("call", ["read", "close"])
+def test_a_later_failure_loses_no_close(monkeypatch, capsys, call, error):
+    class Failing(JobsAdapter):
+        broken = True
+
+        def read_pane(self, pane_id):
+            if self.broken and call == "read" and pane_id == "two":
+                raise error
+            return super().read_pane(pane_id)
+
+        def apply(self, action):
+            if self.broken and call == "close" and action["pane_id"] == "two":
+                raise error
+            return super().apply(action)
+
+    def mend(fake):
+        fake.broken = False
+
+    fake = Failing([job("one"), job("two"), job("three"), keeper()])
+    passes = watch_passes(monkeypatch, capsys, fake, [0, 300, 360], {360: mend})
+    assert passes[1]["line"] is not None, "the pass printed no line"
+    # The pane that failed stays, the one after it still closes, and both closes show.
+    assert [a["pane_id"] for a in passes[1]["line"]["actions"]] == ["one", "three"]
+    assert passes[1]["line"]["issues"] == [
+        {"pane": "two", "reason": f"dead job pane not closed: {error}"}
+    ]
+    # It keeps its idle time, so the next pass closes it.
+    assert closed_after(passes)[-1] == ["one", "three", "two"]
+
+
+def test_a_pane_that_failed_to_close_still_counts_as_left(monkeypatch, capsys):
     class Refused(JobsAdapter):
         def apply(self, action):
-            raise rig_tiles.HerdrCommandError("close refused", "permission_denied")
+            if action["pane_id"] == "one":
+                raise DENIED
+            return super().apply(action)
 
     fake = Refused([], [not_restored("one"), not_restored("two")])
-    watch_passes(monkeypatch, capsys, fake, [0])
-    assert fake.closed() == []
+    passes = watch_passes(monkeypatch, capsys, fake, [0])
+    assert passes[0]["line"] is not None, "the pass printed no line"
+    assert passes[0]["line"]["actions"] == [
+        {
+            "kind": "close_pane",
+            "pane_id": "two",
+            "label": "p-owner: item job",
+            "reason": "not restored",
+        }
+    ]
+    assert passes[0]["line"]["issues"] == [
+        {"pane": "one", "reason": "dead job pane not closed: close refused"}
+    ]
