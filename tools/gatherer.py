@@ -3,6 +3,7 @@
 
 import argparse
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -53,6 +54,7 @@ AGENT_PI_FILES = {
 }
 POLICY_FILE = "agents/gatherer/reads.toml"
 POLICY_KEYS = {"owner", "roots", "deny", "extras", "secret_names", "only"}
+SECRET_REFUSAL = "that file may hold a secret and is not read"
 
 
 class GathererError(Exception):
@@ -254,6 +256,15 @@ def discover_reads(policy, home):
     return list(dict.fromkeys(paths)), messages
 
 
+def secret_name(names, patterns):
+    """Whether any of the file names is one that may hold a secret, in any letter case."""
+    return any(
+        fnmatch.fnmatch(name.lower(), pattern.lower())
+        for name in names
+        for pattern in patterns
+    )
+
+
 def hidden_files(paths, patterns):
     for root in paths:
         if root.is_file():
@@ -268,10 +279,7 @@ def hidden_files(paths, patterns):
             if (
                 path.is_file()
                 and not path.is_symlink()
-                and any(
-                    fnmatch.fnmatch(path.name.lower(), pattern.lower())
-                    for pattern in patterns
-                )
+                and secret_name((path.name,), patterns)
             ):
                 yield path
 
@@ -496,6 +504,21 @@ def cap(data, used_tokens, start, tool=None, path=None, limit=None, shown=None):
 class Refused(GathererError):
     """An answer the model must correct; its message is what the model sees."""
 
+    # What is wrong with the arguments' shape, without the words meant for one caller.
+    rule = None
+
+
+def checked_path(name, patterns):
+    """Resolve a tool path once, to the path as named and the file it really is.
+
+    Both names are checked, and the real file is the one to open.
+    """
+    path = resolve_path(name)
+    real = Path(os.path.realpath(path))
+    if secret_name((path.name, real.name), patterns):
+        raise Refused(SECRET_REFUSAL)
+    return path, real
+
 
 def file_lines(path):
     """Return a cited file's lines as requirement 1 counts them.
@@ -524,7 +547,11 @@ def file_lines(path):
 
 def shape_error(rule):
     """The refusal for arguments of the wrong shape, with an example in prose."""
-    return Refused(f"answer refused: {rule}. Call answer_row again. {ANSWER_EXAMPLE}")
+    error = Refused(
+        f"answer refused: {rule}. Call answer_row again. {ANSWER_EXAMPLE}"
+    )
+    error.rule = rule
+    return error
 
 
 def whole_number(value, name):
@@ -632,6 +659,15 @@ def parse_answer(raw):
     citations = value.get("citations", [])
     if not isinstance(citations, list):
         raise shape_error("citations must be a list")
+    checked = parse_citations(citations)
+    answer = answer.strip()
+    if not checked and not answer.startswith("NOT FOUND:"):
+        raise shape_error("with no citations, the answer must start NOT FOUND:")
+    return checked, answer
+
+
+def parse_citations(citations):
+    """Check the shape of each citation and return it as (path, line, last, contains)."""
     checked = []
     for index, citation in enumerate(citations, 1):
         name = f"citation {index}"
@@ -644,15 +680,36 @@ def parse_answer(raw):
         first = whole_number(citation.get("line"), f"{name} line")
         last = whole_number(citation.get("last_line", first), f"{name} last_line")
         checked.append((citation["path"], first, last, citation["contains"]))
-    answer = answer.strip()
-    if not checked and not answer.startswith("NOT FOUND:"):
-        raise shape_error("with no citations, the answer must start NOT FOUND:")
-    return checked, answer
+    return checked
 
 
-def build_answer(raw):
+def build_answer(raw, locate=None, lines_of=None):
     """Build the resolution from the cited files' own lines."""
     citations, answer = parse_answer(raw)
+    if locate is None:
+        names = load_reads(*committed_head())["secret_names"]
+        locate = functools.partial(checked_path, patterns=names)
+    blocks = cited_blocks(citations, locate, lines_of or file_lines)
+    parts = [answer, *blocks] if answer.startswith("NOT FOUND:") else [*blocks, answer]
+    return within_limit("\n\n".join(parts))
+
+
+def within_limit(resolution):
+    size = len(resolution.encode())
+    if size > RESOLUTION_LIMIT:
+        raise Refused(
+            f"answer refused: the resolution is {size} bytes, "
+            f"over the {RESOLUTION_LIMIT}-byte limit; cite fewer lines"
+        )
+    return resolution
+
+
+def cited_blocks(citations, locate, lines_of):
+    """One block of the file's own lines for each citation, or Refused.
+
+    ``locate`` turns a cited name into the path to show and the file to open, and
+    ``lines_of`` reads that file's lines.
+    """
     blocks = []
     # Each cited file is read and split into tokens once per call, since the
     # search tries every run of up to RANGE_LIMIT lines in it.
@@ -668,13 +725,13 @@ def build_answer(raw):
             raise citation_error(
                 index, reference, f"a range is at most {RANGE_LIMIT} lines"
             )
-        path = resolve_path(name)
-        if path not in files:
-            try:
-                lines = file_lines(path)
-            except Refused as error:
-                raise citation_error(index, reference, str(error)) from None
-            files[path] = lines, [TOKEN.findall(line) for line in lines]
+        try:
+            path, real = locate(name)
+            if path not in files:
+                lines = lines_of(real)
+                files[path] = lines, [TOKEN.findall(line) for line in lines]
+        except Refused as error:
+            raise citation_error(index, reference, str(error)) from None
         lines, tokens = files[path]
         if last > len(lines):
             raise citation_error(
@@ -723,15 +780,7 @@ def build_answer(raw):
             f"{path}:{span_text(start, end)} (cited as {cited_as})\n"
             + "\n".join(lines[start - 1 : end])
         )
-    parts = [answer, *blocks] if answer.startswith("NOT FOUND:") else [*blocks, answer]
-    resolution = "\n\n".join(parts)
-    size = len(resolution.encode())
-    if size > RESOLUTION_LIMIT:
-        raise Refused(
-            f"answer refused: the resolution is {size} bytes, "
-            f"over the {RESOLUTION_LIMIT}-byte limit; cite fewer lines"
-        )
-    return resolution
+    return blocks
 
 
 def close_row(row_id, resolution):
@@ -862,15 +911,7 @@ def launch(command, dry_run=False, *, agent):
 
 
 def secret_check(name):
-    policy = load_reads(*committed_head())
-    path = resolve_path(name)
-    real = Path(os.path.realpath(path))
-    if any(
-        fnmatch.fnmatch(base.lower(), pattern.lower())
-        for base in (path.name, real.name)
-        for pattern in policy["secret_names"]
-    ):
-        raise GathererError("that file may hold a secret and is not read")
+    checked_path(name, load_reads(*committed_head())["secret_names"])
 
 
 def main(argv):
