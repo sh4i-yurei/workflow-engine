@@ -60,6 +60,12 @@ KIMI_CONNECT = way_out.connect_tcp
 # Kimi tries on and on when it gets nowhere. With no call to the reader by then it is
 # ended, so that the fallback still has time.
 FIRST_CALL_SECONDS = 30
+# The signals that end an ask, and the folders of the runs they have to remove.
+STOPS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+RUN_FOLDERS = set()
+# The process group of each worker under way. Once the worker is reaped, what it started
+# is no child of this process, and only the group still names it.
+GROUPS = set()
 # Passes bytes between a worker's standard input and output and the server's socket.
 RELAY = """
 import os, socket, sys, threading
@@ -668,6 +674,7 @@ def kill_group(process):
     except ProcessLookupError:
         pass
     process.wait()
+    GROUPS.discard(process.pid)
 
 
 def result_events(stdout):
@@ -708,6 +715,7 @@ def attempt(spec, run, server, prompt, deadline, limit):
                     text=True,
                     start_new_session=True,
                 )
+                GROUPS.add(process.pid)
                 silent = None
                 try:
                     until = deadline
@@ -873,12 +881,33 @@ def run_base():
     return usual if len(os.fsencode(socket_path)) <= SOCKET_PATH else "/tmp"
 
 
+def remove_run(run):
+    """Remove a run's folder, also where the worker took its own rights away."""
+    for folder, inner, _ in os.walk(run):
+        for name in inner:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path):
+                with suppress(OSError):
+                    os.chmod(path, 0o700)
+    shutil.rmtree(run, ignore_errors=True)
+
+
 @contextmanager
 def run_folder():
-    with tempfile.TemporaryDirectory(prefix="ask-", dir=run_base()) as folder:
-        run = Path(os.path.realpath(folder))
+    run = Path(os.path.realpath(run_base())) / f"ask-{secrets.token_hex(4)}"
+    # Named before it is made, so that no moment has a folder a signal doesn't know of.
+    RUN_FOLDERS.add(run)
+    try:
+        run.mkdir(mode=0o700)
+    except OSError:
+        RUN_FOLDERS.discard(run)
+        raise
+    try:
         (run / "out").mkdir()
         yield run
+    finally:
+        remove_run(run)
+        RUN_FOLDERS.discard(run)
 
 
 def refuse(line, text, code=1):
@@ -977,8 +1006,43 @@ def count():
     return 0
 
 
+def children():
+    """The processes this one has started and not yet reaped. The kernel lists them for
+    each thread, so this can name no process of anyone else's."""
+    found = []
+    for each in Path("/proc/self/task").glob("*/children"):
+        with suppress(OSError):
+            found += map(int, each.read_text().split())
+    return found
+
+
+def end_children():
+    """Kill the workers' groups, and kill and reap every child with the group it leads."""
+    for group in list(GROUPS):
+        with suppress(ProcessLookupError):
+            os.killpg(group, signal.SIGKILL)
+    while found := children():
+        for pid in found:
+            for kill in (os.killpg, os.kill):
+                with suppress(ProcessLookupError):
+                    kill(pid, signal.SIGKILL)
+            with suppress(ChildProcessError):
+                os.waitpid(pid, 0)
+
+
 def stop(number, _frame):
-    raise SystemExit(128 + number)
+    """End the ask now, wherever it is.
+
+    Nothing is raised, so nothing the interrupted code holds is waited for: a lock it had
+    just taken would never be given back. The children and the run's folder are ended from
+    outside, and everything else goes with the process.
+    """
+    for each in STOPS:
+        signal.signal(each, signal.SIG_IGN)
+    end_children()
+    for run in list(RUN_FOLDERS):
+        remove_run(run)
+    os._exit(128 + number)
 
 
 def parse(argv):
@@ -1028,9 +1092,11 @@ def main(argv=None):
         return 2
     if note:
         print(note, file=sys.stderr)
+    # One that the caller had ignored, as nohup does, stays ignored.
     handlers = {
         number: signal.signal(number, stop)
-        for number in (signal.SIGTERM, signal.SIGHUP)
+        for number in STOPS
+        if signal.getsignal(number) != signal.SIG_IGN
     }
     try:
         code, text = ask(
