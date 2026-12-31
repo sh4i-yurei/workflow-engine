@@ -130,9 +130,7 @@ class Reader:
             except gatherer.Refused:
                 pass
         around = 0 if files_only else max(0, min(int(context), 10))
-        result, held, complete = self.matches(
-            matched, flags, pattern, around, deadline
-        )
+        result, held = self.matches(matched, flags, pattern, around, deadline)
         if files_only:
             result = list(dict.fromkeys(row.split("\0")[0] for row in result))
         else:
@@ -140,7 +138,8 @@ class Reader:
         notes = []
         if done.returncode > 1:
             notes.append("[some files couldn't be read]")
-        if complete and not path and not glob:
+        # Reached only when the search ran to the end: a stopped one has raised.
+        if not path and not glob:
             self.searches.setdefault("".join(pattern.lower().split()), pattern)
         text = cut("\n".join(result), "narrow the pattern or the path")
         note = "" if files_only else held_note(held)
@@ -150,8 +149,8 @@ class Reader:
         """The matching lines of these files, as they read after the secret check.
 
         A line that matches only by what was held back is no match, so a guess at a
-        secret finds nothing. Returns the lines, how much was held back on the lines
-        shown, and whether every file was looked at, or enough of them to fill a result.
+        secret finds nothing. It stops once there is enough to fill a result. Returns the
+        lines and how much was held back on them.
         """
         rows, size, batch, pending, held = [], 0, [], 0, 0
         for number, path in enumerate(paths, 1):
@@ -170,7 +169,7 @@ class Reader:
             batch, pending = [], 0
             if size > CAP:
                 break
-        return rows, held, True
+        return rows, held
 
     def batch_matches(self, paths, flags, pattern, around, deadline):
         found = self.checked(paths)
