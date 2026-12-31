@@ -1429,7 +1429,7 @@ def test_a_held_back_secret_on_a_cited_line_is_said(world, cli):
     assert "\n\nHeld back: 1 possible secret in the cited lines.\n\n" in cli("was it used?")[1]
 
 
-def test_text_that_is_not_utf_8_is_printed_with_marks():
+def test_text_that_is_not_utf_8_is_printed_with_marks(world):
     assert ask.clean("a\udcff") == "a?"
 
 
