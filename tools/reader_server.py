@@ -130,27 +130,31 @@ class Reader:
             except gatherer.Refused:
                 pass
         around = 0 if files_only else max(0, min(int(context), 10))
-        result, held = self.matches(matched, flags, pattern, around, deadline)
-        if files_only:
-            result = list(dict.fromkeys(row.split("\0")[0] for row in result))
-        else:
-            result = [row.replace("\0", "", 1) for row in result]
+        result, held, left = self.matches(
+            matched, flags, pattern, around, files_only, deadline
+        )
         notes = []
         if done.returncode > 1:
             notes.append("[some files couldn't be read, so this search doesn't count]")
-        # A stopped search has raised by now, and one that met an error doesn't count.
-        elif not path and not glob:
+        if left:
+            notes.append(
+                "[not every matching file was looked at, so this search doesn't count: "
+                "narrow the pattern or the path]"
+            )
+        # A stopped search has raised by now; one that met an error or left a matching
+        # file unexamined didn't run to the end.
+        if not notes and not path and not glob:
             self.searches.setdefault("".join(pattern.lower().split()), pattern)
         text = cut("\n".join(result), "narrow the pattern or the path")
-        note = "" if files_only else held_note(held)
-        return "\n".join([text or "no match", *notes]) + note
+        return "\n".join([text or "no match", *notes]) + held_note(held)
 
-    def matches(self, paths, flags, pattern, around, deadline):
-        """The matching lines of these files, as they read after the secret check.
+    def matches(self, paths, flags, pattern, around, files_only, deadline):
+        """What these files show for the pattern, as they read after the secret check.
 
         A line that matches only by what was held back is no match, so a guess at a
-        secret finds nothing. It stops once there is enough to fill a result. Returns the
-        lines and how much was held back on them.
+        secret finds nothing. It stops once what it would return fills a result. Returns
+        the rows, how much was held back on the lines in them, and whether any file was
+        left unexamined.
         """
         rows, size, batch, pending, held = [], 0, [], 0, 0
         for number, path in enumerate(paths, 1):
@@ -163,13 +167,20 @@ class Reader:
             for shown, count in self.batch_matches(
                 batch, flags, pattern, around, deadline
             ):
+                name, rest = shown[0].split("\0", 1)
+                # A file that wasn't searched keeps the words that say so.
+                if files_only and TOO_LARGE not in rest:
+                    shown, count = [name], 0
+                else:
+                    shown = [row.replace("\0", "", 1) for row in shown]
                 rows += shown
                 held += count
                 size += sum(len(row) + 1 for row in shown)
             batch, pending = [], 0
-            if size > CAP:
-                break
-        return rows, held
+            # The text has one line break fewer than there are rows.
+            if size - 1 > CAP:
+                return rows, held, number < len(paths)
+        return rows, held, False
 
     def batch_matches(self, paths, flags, pattern, around, deadline):
         found = self.checked(paths)
@@ -372,7 +383,8 @@ def grep(args, deadline):
             ["grep", "-s", *args],
             capture_output=True,
             text=True,
-            errors="replace",
+            # A file name need not be UTF-8, and it has to name the same file again.
+            errors="surrogateescape",
             env={**os.environ, "LC_ALL": "C"},
             timeout=max(0, deadline - time.monotonic()),
         )

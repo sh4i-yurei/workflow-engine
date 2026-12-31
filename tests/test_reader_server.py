@@ -514,3 +514,57 @@ def test_the_script_runs_as_a_program(world, tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as raised:
         runpy.run_path(str(reader_server.__file__), run_name="__main__")
     assert raised.value.code == 0
+
+
+# A search that stops before the last matching file says so, and doesn't count
+
+
+@pytest.fixture
+def two_roots(world, server, tmp_path, monkeypatch):
+    """A reader over two roots, looking at one file at a time, so that the second is only
+    reached when the first leaves room."""
+    monkeypatch.setattr(reader_server, "SEARCH_BATCH", 1)
+    one, two = tmp_path / "one", tmp_path / "two"
+    log = world.write("1.log", "needle\n" * 20, folder=one)
+    note = world.write("2.md", "needle is 90\n", folder=two)
+    return server(one, two), log, note
+
+
+def test_names_only_are_measured_as_names_so_no_file_is_lost(two_roots, monkeypatch):
+    reader, log, note = two_roots
+    monkeypatch.setattr(reader_server, "CAP", len(f"{log}\n{note}"))
+    assert ok(reader, "search", pattern="needle", files_only=True) == f"{log}\n{note}"
+    assert list(reader.searches) == ["needle"]
+
+
+@pytest.mark.parametrize("files_only", [True, False])
+def test_a_search_that_leaves_a_file_unexamined_says_so_and_does_not_count(
+    two_roots, monkeypatch, files_only
+):
+    reader, _, note = two_roots
+    monkeypatch.setattr(reader_server, "CAP", 10)
+    said = ok(reader, "search", pattern="needle", files_only=files_only)
+    assert str(note) not in said
+    assert "not every matching file was looked at" in said
+    assert reader.searches == {}
+
+
+def test_lines_that_just_fit_do_not_end_a_search_in_silence(two_roots, monkeypatch):
+    reader, log, note = two_roots
+    first = "\n".join(f"{log}:{number}:needle" for number in range(1, 21))
+    monkeypatch.setattr(reader_server, "CAP", len(first) + 5)
+    said = ok(reader, "search", pattern="needle")
+    assert str(note) in said or "[cut:" in said
+
+
+def test_a_file_whose_name_is_not_utf_8_is_searched(world, server):
+    (world.alpha / os.fsdecode(b"bad-\xff.md")).write_text("needle here\n")
+    said = ok(server(), "search", pattern="needle")
+    assert said.startswith(f"{world.alpha}/bad-") and said.endswith(".md:1:needle here")
+
+
+def test_names_only_still_say_which_file_was_too_large_to_search(world, server, monkeypatch):
+    monkeypatch.setattr(secret_text, "MAX_BYTES", 2000)
+    world.write("big.txt", "needle " * 400 + "\n")
+    said = ok(server(), "search", pattern="needle", files_only=True)
+    assert said == f"{world.alpha / 'big.txt'}: too large to check for secrets, not searched"

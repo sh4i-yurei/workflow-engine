@@ -87,6 +87,9 @@ for step in plan:
         reply = rpc("tools/call", {"name": step[1], "arguments": step[2]})["result"]
         seen["results"].append([step[1], reply["isError"], reply["content"][0]["text"]])
         save()
+    elif step[0] == "spawn":
+        seen["child"] = subprocess.Popen(["sleep", "60"]).pid
+        save()
     elif step[0] == "sleep":
         time.sleep(step[1])
     elif step[0] == "say":

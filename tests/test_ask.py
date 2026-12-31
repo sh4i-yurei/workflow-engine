@@ -119,17 +119,19 @@ def test_not_found_is_printed_with_the_searches(world, cli):
 
 
 def test_past_the_time_limit_it_is_not_answered_and_no_process_is_left(world, cli, monkeypatch):
-    settings(monkeypatch, seconds=2)
-    world.plans(kimi=[call("read", path="guide.md"), ["sleep", 60]], claude=good(world))
+    settings(monkeypatch, seconds=3)
+    world.plans(kimi=[call("read", path="guide.md"), ["spawn"], ["sleep", 60]], claude=good(world))
     started = time.monotonic()
     code, out, _ = cli("which port?")
     assert code == 1 and time.monotonic() - started < 30
-    assert out.startswith("NOT ANSWERED: kimi: no answer in 2 seconds")
+    assert out.startswith("NOT ANSWERED: kimi: no answer in 3 seconds")
     assert world.seen("claude") is None
+    # Neither the worker nor what it started is left.
+    seen = world.seen("kimi")
     deadline = time.monotonic() + 5
-    while alive(world.seen("kimi")["pid"]) and time.monotonic() < deadline:
+    while (alive(seen["pid"]) or alive(seen["child"])) and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert not alive(world.seen("kimi")["pid"])
+    assert not alive(seen["pid"]) and not alive(seen["child"])
     assert world.log()[0]["outcome"] == "not answered"
 
 
@@ -330,7 +332,8 @@ def test_piped_secrets_reach_neither_the_worker_the_record_nor_the_answer(world,
             'if step[1:2] == ["answer"]:\n        piped = seen["prompt"].split(" (the text that was piped in)")[0].rsplit("- ", 1)[1]\n'
             '        rpc("tools/call", {"name": "read", "arguments": {"path": piped}})\n'
             '        seen["read"] = rpc("tools/call", {"name": "read", "arguments": {"path": piped}})["result"]["content"][0]["text"]\n'
-            '        step = ["call", "answer", {"found": True, "answer": "Read it.", "citations": '
+            '        seen["disk"] = Path(piped).read_text()\n'
+        '        step = ["call", "answer", {"found": True, "answer": "Read it.", "citations": '
             '[{"path": piped, "line": 2, "contains": "from the server"}]}]\n    if step[0] == "call":',
         )
     )
@@ -342,6 +345,8 @@ def test_piped_secrets_reach_neither_the_worker_the_record_nor_the_answer(world,
         for where in (json.dumps(seen), record, out):
             assert value not in where, kind
     assert f"got {MARK} from the server" in out
+    # What was saved for the worker to read had already been checked.
+    assert "before the lot" in seen["disk"] and MARK in seen["disk"]
     assert "Held back: 6 possible secrets in the piped text." in out
     read = seen["read"]
     assert "1\tbefore the lot" in read and "after the lot" in read and read.count(MARK) >= 6
