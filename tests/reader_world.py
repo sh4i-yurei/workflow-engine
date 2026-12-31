@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import site
 import string
 import subprocess
 import sys
@@ -28,7 +29,7 @@ args, env, at = sys.argv[1:], dict(os.environ), 0
 while at < len(args) and args[at].startswith("--"):
     flag = args[at]
     if flag == "--clearenv":
-        env = {k: v for k, v in env.items() if k == "MUTANT_UNDER_TEST"}
+        env = {k: v for k, v in env.items() if k in KEPT}
     if flag == "--setenv":
         env[args[at + 1]] = args[at + 2]
         at += 3
@@ -152,6 +153,15 @@ def script(path, body):
     path.chmod(0o755)
 
 
+# Under mutation testing the programs a case starts run mutated files too. Those import mutmut,
+# which may be in the user's own packages, and must not try to record which tests reach them:
+# that works only in the test's own process.
+UNDER_MUTATION = """import os
+if os.environ.get("MUTANT_UNDER_TEST") == "stats":
+    os.environ["MUTANT_UNDER_TEST"] = ""
+"""
+KEPT = ("MUTANT_UNDER_TEST", "PYTHONPATH", "PYTHONUSERBASE")
+
 # Stands in for the secret scanner where a case isn't about secrets: it reports a whole scan
 # that found nothing, in a few milliseconds where the real one takes a fifth of a second.
 CLEAN_SCAN = """#!/bin/sh
@@ -176,7 +186,7 @@ class World:
         self.scratch = tmp_path / "scratch"
         self.scratch.mkdir()
         bin_ = self.home / ".npm-global/bin"
-        script(bin_ / "bwrap", f"SERVER_PYTHON = {sys.executable!r}\n{BWRAP}")
+        script(bin_ / "bwrap", f"SERVER_PYTHON = {sys.executable!r}\nKEPT = {KEPT!r}\n{BWRAP}")
         for name in ("claude", "kimi"):
             script(bin_ / name, WORKER)
         kimi = self.home / ".kimi-code"
@@ -186,6 +196,11 @@ class World:
         program.parent.mkdir(parents=True)
         program.write_text(CLEAN_SCAN)
         program.chmod(0o755)
+        customize = tmp_path / "customize"
+        customize.mkdir()
+        (customize / "sitecustomize.py").write_text(UNDER_MUTATION)
+        monkeypatch.setenv("PYTHONPATH", str(customize))
+        monkeypatch.setenv("PYTHONUSERBASE", site.getuserbase())
         monkeypatch.setenv("HOME", str(self.home))
         monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
         monkeypatch.setenv("OPENRIG_SESSION_NAME", "openrig-team-builder@workflow-engine")
