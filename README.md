@@ -581,6 +581,10 @@ Every call, lookups included, is refused when:
 - TypeScript stops during the call, most likely because it ran out of memory. Its answer isn't given,
   because Serena would go on to say that names don't exist. The next call starts it again. A rename
   that had already written its files still answers that it did.
+- TypeScript refuses a diagnostics check, runs out of time, or does not return a findings list for
+  any of its syntactic, semantic and suggestion checks. The answer says `TypeScript didn't check
+  <file>, so it may have errors:` followed by the reason. An empty diagnostics answer means all
+  three checks finished and found no errors.
 
 A rename is also refused when:
 
@@ -642,8 +646,6 @@ The cache of `uv`:
 
 What it can't see:
 
-- Diagnostics that come too late. An empty answer about a large checkout isn't proof that there are
-  no errors, because TypeScript may have published nothing yet.
 - A file edited between the last comparison and the write is renamed in its new content if the old
   name is still at the position, and refused if not.
 - Only deny rules are read. A hook that refuses edits isn't asked, and settings that an

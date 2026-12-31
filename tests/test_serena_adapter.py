@@ -19,7 +19,7 @@ LIB = "export function addTwo() {}\n"
 
 @pytest.fixture
 def serena(monkeypatch):
-    """Serena's six modules, with only what the adapter touches."""
+    """Serena's seven modules, with only what the adapter touches."""
     seen = SimpleNamespace(found=[], argv=None, version="2.1.0")
 
     class Retriever:
@@ -48,6 +48,17 @@ def serena(monkeypatch):
             finally:
                 self.open.remove(f)
 
+        def _validate_text_document_diagnostics_request(self, *given):
+            self.asked.append(("valid", *given))
+            return "file:///co/" + given[0]
+
+        def request_text_document_diagnostics(self, relative_file_path, start_line=0, end_line=-1, min_severity=4):
+            return []  # what Serena says when nothing was published in time
+
+        def _filter_diagnostics(self, found, *given):
+            self.asked.append(("filter", *given))
+            return found
+
         def request_references(self, *at):
             self.asked.append(("references", *at, *self.open))
             return [{"relativePath": f, "range": {"start": {"line": line, "character": column}}} for f, line, column in self.uses]
@@ -55,6 +66,16 @@ def serena(monkeypatch):
         def request_implementation(self, *at):
             self.asked.append(("implementation", *at, *self.open))
             return getattr(self, "answers", {}).get(at[0], [f"found from {at[0]}"])
+
+    class SolidLSPException(Exception):
+        """What a request raises when the server answers with an error, or has gone."""
+
+        def __init__(self, message, cause):
+            super().__init__(message)
+            self.cause = cause
+
+        def is_language_server_terminated(self):
+            return isinstance(self.cause, EOFError)
 
     def top_level():
         seen.argv = list(sys.argv)
@@ -93,6 +114,7 @@ def serena(monkeypatch):
         "serena.task_executor": {"TaskExecutor": type("TaskExecutor", (), {"Task": Task})},
         "serena.code_editor": {"LanguageServerCodeEditor": type("Editor", (), {})},
         "serena.symbol": {"LanguageServerSymbolRetriever": Retriever},
+        "solidlsp.ls_exceptions": {"SolidLSPException": SolidLSPException},
         "solidlsp.language_servers.typescript_language_server": {"TypeScriptLanguageServer": TypeScript},
         "serena.cli": {"top_level": top_level},
     }
@@ -454,3 +476,86 @@ def test_168_a_rename_that_is_done_says_so_when_typescript_stops_after_it(serena
 
     tool.own = own
     assert tool.apply_ex() == "Renamed"
+
+
+@pytest.fixture
+def checker(serena):
+    """A TypeScript server that finds what a test gives it, and only in a file that is open."""
+    server = serena.load().TypeScript()
+    server.repository_root_path, server.open, server.opened, server.asked = "/co", [], [], []
+    server.finds = {}
+
+    def execute_command(params):
+        assert server.open == ["a/x.ts"]
+        assert params["command"] == "typescript.tsserverRequest"
+        (kind, given) = params["arguments"]
+        server.asked.append((kind, given))
+        said = server.finds.get(kind, {"success": True, "body": []})
+        if isinstance(said, TimeoutError):
+            raise said  # Serena wraps every other error, and not this one
+        if isinstance(said, Exception):
+            raise sys.modules["solidlsp.ls_exceptions"].SolidLSPException("Error processing request", said)
+        return said
+
+    server.server = SimpleNamespace(send=SimpleNamespace(execute_command=execute_command))
+    return server
+
+
+KINDS = ["syntacticDiagnosticsSync", "semanticDiagnosticsSync", "suggestionDiagnosticsSync"]
+
+
+def wrong(text, category, **more):
+    return {"success": True, "body": [{"text": text, "category": category, "start": {"line": 3, "offset": 1}, "end": {"line": 4, "offset": 9}, **more}]}
+
+
+def test_217_diagnostics_are_typescripts_own_answer(checker):
+    checker.finds = {KINDS[0]: wrong("a", "error", code=1), KINDS[1]: wrong("b", "warning", code=2), KINDS[2]: wrong("c", "suggestion")}
+    at = {"start": {"line": 2, "character": 0}, "end": {"line": 3, "character": 8}}
+    same = {"uri": "file:///co/a/x.ts", "range": at, "source": "typescript"}
+    assert checker.request_text_document_diagnostics("a/x.ts", 1, 9, min_severity=3) == [
+        {**same, "message": "a", "severity": 1, "code": 1},
+        {**same, "message": "b", "severity": 2, "code": 2},
+        {**same, "message": "c", "severity": 4, "code": None},
+    ]
+    assert checker.asked == [("valid", "a/x.ts", 1, 9, 3), *((k, {"file": "/co/a/x.ts"}) for k in KINDS), ("filter", 1, 9, 3)]
+    assert (checker.opened, checker.open) == (["a/x.ts"], [])
+
+
+def test_201_a_file_without_errors_and_an_unknown_category(checker):
+    assert checker.request_text_document_diagnostics("a/x.ts") == []
+    assert checker.asked[:1] + checker.asked[-1:] == [("valid", "a/x.ts", 0, -1, 4), ("filter", 0, -1, 4)]
+    checker.finds = {KINDS[1]: wrong("d", "message")}
+    assert [d["severity"] for d in checker.request_text_document_diagnostics("a/x.ts")] == [1]
+
+
+REFUSED = "<main> TypeScript Server Error (5.9.3)\nNo Project.\nError: No Project.\n    at Object.ThrowNoProject (-32603)"
+
+
+@pytest.mark.parametrize(
+    "said, why",
+    [
+        (None, "no answer"),
+        ({"type": "cancelled"}, "no answer"),
+        ({"success": True, "body": None}, "no answer"),
+        ({"success": True, "body": {}}, "no answer"),
+        (ValueError(REFUSED), "<main> TypeScript Server Error (5.9.3) No Project."),
+        (TimeoutError("Request timed out (timeout=235)"), "Request timed out (timeout=235)"),
+    ],
+)
+@pytest.mark.parametrize("kind", KINDS)
+def test_202_no_answer_is_not_no_errors(checker, kind, said, why):
+    checker.finds = {kind: said}
+    with pytest.raises(sys.modules["tools.serena_adapter"].ToolCallError) as e:
+        checker.request_text_document_diagnostics("a/x.ts")
+    assert str(e.value) == f"TypeScript didn't check a/x.ts, so it may have errors: {why}"
+    assert checker.open == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_205_a_server_that_has_gone_is_left_to_serena(checker, kind):
+    """Serena starts it again and asks once more, but only when it gets its own error."""
+    checker.finds = {kind: EOFError()}
+    with pytest.raises(sys.modules["solidlsp.ls_exceptions"].SolidLSPException) as e:
+        checker.request_text_document_diagnostics("a/x.ts")
+    assert e.value.is_language_server_terminated()
+    assert checker.open == []
