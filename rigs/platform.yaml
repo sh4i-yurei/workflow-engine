@@ -116,7 +116,30 @@ pods:
           approval: never
           network_access: true
           filesystem:
-            ":root": read
+            ":minimal": read
+            "~/.codex": read
+            "~/.openrig": read
+            "~/.local/bin": read
+            "~/go/bin": read
+            "~/.cargo/bin": read
+            "~/.rustup": read
+            "~/.local/lib": read
+            "~/.local/share/uv/python": read
+            "~/.local/share/builder-podman": read
+            "~/.npm-global": read
+            "~/.gitconfig": read
+            "~/.config/git": read
+            "~/.config/lumen": read
+            "~/go/pkg": read
+            "~/.local/share/uv/tools": read
+            "~/.local/share/mmdc-obsidian": read
+            "~/.agents": read
+            "~/.claude/skills": read
+            "~/.claude/hooks": read
+            "~/.claude/settings.json": read
+            "~/.ansible": read
+            "~/Documents": read
+            "~/.npm": read
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
@@ -135,6 +158,7 @@ pods:
             "~/.openrig/topology/rigs/platform/seats/ansible-configuration-management-builder": write
             "~/.openrig/shared-docs/rigs/platform/state/ansible": write
             "~/.cache": write
+            "/dev/shm": write
             "~/Documents/lockbox": deny
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
@@ -162,6 +186,15 @@ pods:
             "/run/host": deny
             "/run/user/1000": deny
             "/tmp/tmux-1000": deny
+            "~/.codex/.credentials.json": deny
+            "~/.openrig/activity-endpoint.json": deny
+            "~/.claude/projects": deny
+            "~/.claude/sessions": deny
+            "~/.config/microsoft-edge": deny
+            "~/.config/vivaldi": deny
+            "~/.config/opera": deny
+            "~/.local/share/uv/credentials": deny
+            "~/.bash_history": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -265,7 +298,30 @@ pods:
           approval: never
           network_access: true
           filesystem:
-            ":root": read
+            ":minimal": read
+            "~/.codex": read
+            "~/.openrig": read
+            "~/.local/bin": read
+            "~/go/bin": read
+            "~/.cargo/bin": read
+            "~/.rustup": read
+            "~/.local/lib": read
+            "~/.local/share/uv/python": read
+            "~/.local/share/builder-podman": read
+            "~/.npm-global": read
+            "~/.gitconfig": read
+            "~/.config/git": read
+            "~/.config/lumen": read
+            "~/go/pkg": read
+            "~/.local/share/uv/tools": read
+            "~/.local/share/mmdc-obsidian": read
+            "~/.agents": read
+            "~/.claude/skills": read
+            "~/.claude/hooks": read
+            "~/.claude/settings.json": read
+            "~/.ansible": read
+            "~/Documents": read
+            "~/.npm": read
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
@@ -284,6 +340,7 @@ pods:
             "~/.openrig/topology/rigs/platform/seats/infrastructure-as-code-builder": write
             "~/.openrig/shared-docs/rigs/platform/state/infrastructure": write
             "~/.cache": write
+            "/dev/shm": write
             "~/Documents/lockbox": deny
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
@@ -311,6 +368,15 @@ pods:
             "/run/host": deny
             "/run/user/1000": deny
             "/tmp/tmux-1000": deny
+            "~/.codex/.credentials.json": deny
+            "~/.openrig/activity-endpoint.json": deny
+            "~/.claude/projects": deny
+            "~/.claude/sessions": deny
+            "~/.config/microsoft-edge": deny
+            "~/.config/vivaldi": deny
+            "~/.config/opera": deny
+            "~/.local/share/uv/credentials": deny
+            "~/.bash_history": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
@@ -416,7 +482,30 @@ pods:
           approval: never
           network_access: true
           filesystem:
-            ":root": read
+            ":minimal": read
+            "~/.codex": read
+            "~/.openrig": read
+            "~/.local/bin": read
+            "~/go/bin": read
+            "~/.cargo/bin": read
+            "~/.rustup": read
+            "~/.local/lib": read
+            "~/.local/share/uv/python": read
+            "~/.local/share/builder-podman": read
+            "~/.npm-global": read
+            "~/.gitconfig": read
+            "~/.config/git": read
+            "~/.config/lumen": read
+            "~/go/pkg": read
+            "~/.local/share/uv/tools": read
+            "~/.local/share/mmdc-obsidian": read
+            "~/.agents": read
+            "~/.claude/skills": read
+            "~/.claude/hooks": read
+            "~/.claude/settings.json": read
+            "~/.ansible": read
+            "~/Documents": read
+            "~/.npm": read
             ":tmpdir": write
             ":slash_tmp": write
             "~/Documents/worktrees": write
@@ -435,6 +524,7 @@ pods:
             "~/.openrig/topology/rigs/platform/seats/engineserv-builder": write
             "~/.openrig/shared-docs/rigs/platform/state/engineserv": write
             "~/.cache": write
+            "/dev/shm": write
             "~/Documents/lockbox": deny
             "~/.ansible/galaxy_token": deny
             "~/.claude/.credentials.json": deny
@@ -462,6 +552,15 @@ pods:
             "/run/host": deny
             "/run/user/1000": deny
             "/tmp/tmux-1000": deny
+            "~/.codex/.credentials.json": deny
+            "~/.openrig/activity-endpoint.json": deny
+            "~/.claude/projects": deny
+            "~/.claude/sessions": deny
+            "~/.config/microsoft-edge": deny
+            "~/.config/vivaldi": deny
+            "~/.config/opera": deny
+            "~/.local/share/uv/credentials": deny
+            "~/.bash_history": deny
         cwd: "/var/home/sh4i_yurei/Documents/workflow-engine"
       - id: reviewer
         agent_ref: "local:../agents/reviewer"
