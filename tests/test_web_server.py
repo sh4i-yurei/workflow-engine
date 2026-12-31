@@ -1,0 +1,599 @@
+"""The reading server of the web reader, against a stand-in for Firecrawl on the loopback."""
+
+import base64
+import io
+import json
+import os
+import runpy
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from tools import web_server
+
+KEY = "fc-made-up-key-0123456789"
+PAGE = "https://example.org/hooks"
+OFFERED = [
+    "firecrawl_scrape",
+    "firecrawl_search",
+    "firecrawl_map",
+    "firecrawl_developer_search",
+    "firecrawl_gov_search",
+    "firecrawl_research_search_papers",
+    "firecrawl_research_inspect_paper",
+    "firecrawl_research_related_papers",
+    "firecrawl_research_read_paper",
+    "alexandria_library_search",
+]
+
+
+def tool(name):
+    return {"name": name, "description": f"Does {name}.", "inputSchema": {"type": "object", "properties": {name: {}}}}
+
+
+def text_result(value, is_error=False):
+    text = value if isinstance(value, str) else json.dumps(value)
+    return {"content": [{"type": "text", "text": text}], "isError": is_error}
+
+
+def page(markdown, url=PAGE, credits=1, title="Hooks"):
+    return text_result({"markdown": markdown, "metadata": {"sourceURL": url, "title": title, "creditsUsed": credits}})
+
+
+def attached(value):
+    """A result too large for one text: a preview, and the whole of it as an attached file."""
+    blob = base64.b64encode(json.dumps(value).encode()).decode()
+    return {
+        "content": [
+            {"type": "text", "text": '{"preview":true,"note":"the whole result is attached"}'},
+            {"type": "resource", "resource": {"uri": "firecrawl://results/a.json", "blob": blob}},
+        ]
+    }
+
+
+class Firecrawl:
+    """Answers as Firecrawl's server does: event streams, and a session id."""
+
+    def __init__(self):
+        self.tools = [tool(name) for name in OFFERED] + [tool("firecrawl_crawl")]
+        self.results = {}
+        self.calls, self.seen = [], []
+        self.fault = None
+        self.plain = False
+        stand_in = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                stand_in.handle(self)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}/v2/mcp"
+        threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
+        self.over = threading.Event()
+
+    def close(self):
+        self.over.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+    def handle(self, request):
+        body = json.loads(request.rfile.read(int(request.headers["Content-Length"])))
+        self.seen.append(({k.lower(): v for k, v in request.headers.items()}, body))
+        method = body["method"]
+        if method == "tools/call":
+            if self.fault is not None:
+                return self.fault(request, body)
+            self.calls.append((body["params"]["name"], body["params"]["arguments"]))
+        if "id" not in body:
+            request.send_response(202)
+            request.end_headers()
+            return
+        if method == "initialize":
+            reply = {"result": {"protocolVersion": "2025-06-18", "capabilities": {}}}
+        elif method == "tools/list":
+            start = int(body["params"].get("cursor", 0))
+            more = {"nextCursor": str(start + 6)} if start + 6 < len(self.tools) else {}
+            reply = {"result": {"tools": self.tools[start : start + 6], **more}}
+        else:
+            made = self.results.get(body["params"]["name"], text_result("nothing"))
+            reply = made if "error" in made else {"result": made}
+        self.send(request, {"jsonrpc": "2.0", "id": body["id"], **reply})
+
+    def send(self, request, message):
+        text = json.dumps(message)
+        sent = text if self.plain else f"event: message\ndata: {json.dumps({'jsonrpc': '2.0', 'method': 'notifications/message'})}\n\nevent: message\ndata: {text}\n\n"
+        request.send_response(200)
+        request.send_header("mcp-session-id", "session-7")
+        request.send_header("Content-Type", "application/json" if self.plain else "text/event-stream")
+        request.end_headers()
+        request.wfile.write(sent.encode())
+
+
+@pytest.fixture
+def firecrawl():
+    stand_in = Firecrawl()
+    yield stand_in
+    stand_in.close()
+
+
+@pytest.fixture
+def web(firecrawl, tmp_path):
+    return web_server.Web(web_server.Firecrawl(firecrawl.url, KEY), tmp_path)
+
+
+def ok(web, name, **arguments):
+    text, failed = web.call(name, arguments)
+    assert not failed, text
+    return text
+
+
+def refused(web, name, **arguments):
+    text, failed = web.call(name, arguments)
+    assert failed, text
+    return text
+
+
+def state(folder):
+    return json.loads((folder / "state.json").read_text())
+
+
+def accepted(folder):
+    path = folder / "answer.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def scrape(web, firecrawl, markdown, url=PAGE):
+    firecrawl.results["firecrawl_scrape"] = page(markdown, url)
+    return ok(web, "firecrawl_scrape", url=url)
+
+
+def answer(web, *quotes, found=True, text="It says so."):
+    return web.call("answer", {"found": found, "answer": text, "quotes": [{"address": a, "quote": q} for a, q in quotes]})
+
+
+# The list of tools (w8, w9)
+
+
+def test_only_the_listed_tools_are_offered_as_firecrawl_gives_them(web, firecrawl):
+    firecrawl.tools = [t for t in firecrawl.tools if t["name"] != "firecrawl_map"] + [tool("firecrawl_new_thing")]
+    listed = web.tools()
+    assert [t["name"] for t in listed] == [n for n in OFFERED if n != "firecrawl_map"] + ["look", "answer"]
+    assert listed[0] == tool("firecrawl_scrape")
+    look, answer_ = listed[-2:]
+    assert set(look["inputSchema"]["properties"]) == {"result", "find", "start"} and look["inputSchema"]["required"] == ["result"]
+    assert set(answer_["inputSchema"]["properties"]) == {"found", "answer", "quotes"}
+    assert answer_["inputSchema"]["required"] == ["found", "answer", "quotes"]
+    assert set(answer_["inputSchema"]["properties"]["quotes"]["items"]["properties"]) == {"address", "quote"}
+
+
+@pytest.mark.parametrize("name", ["firecrawl_crawl", "firecrawl_batch_run", "made_up"])
+def test_a_tool_that_is_not_listed_is_refused_and_not_passed_on(web, firecrawl, name):
+    assert refused(web, name, url=PAGE) == f"there is no tool {name}"
+    assert firecrawl.calls == []
+
+
+# What is passed on (w10)
+
+
+def test_a_scrape_asks_for_markdown_and_drops_what_it_may_not_ask(web, firecrawl):
+    ok(web, "firecrawl_scrape", url=PAGE, formats=["html"], profile={"name": "x"}, actions=[{"type": "click"}], alexandria={}, webhook="https://elsewhere.example", parsers=["pdf", "docx", {"type": "pdf", "mode": "fast"}, {"type": "image"}], onlyMainContent=True)
+    assert firecrawl.calls == [("firecrawl_scrape", {"url": PAGE, "formats": ["markdown"], "parsers": ["pdf", {"type": "pdf", "mode": "fast"}], "onlyMainContent": True})]
+
+
+@pytest.mark.parametrize("parsers", [["docx"], "pdf", []])
+def test_parsers_that_hold_no_pdf_are_left_out(web, firecrawl, parsers):
+    ok(web, "firecrawl_scrape", url=PAGE, parsers=parsers)
+    assert firecrawl.calls == [("firecrawl_scrape", {"url": PAGE, "formats": ["markdown"]})]
+
+
+def test_another_tools_arguments_are_passed_as_they_are(web, firecrawl):
+    ok(web, "firecrawl_search", query="x", formats=["html"], actions=[1])
+    assert firecrawl.calls == [("firecrawl_search", {"query": "x", "formats": ["html"], "actions": [1]})]
+
+
+def test_the_key_and_the_session_go_with_each_request(web, firecrawl):
+    ok(web, "firecrawl_search", query="x")
+    ok(web, "firecrawl_search", query="y")
+    methods = [body["method"] for _, body in firecrawl.seen]
+    assert methods == ["initialize", "notifications/initialized", "tools/call", "tools/call"]
+    for headers, body in firecrawl.seen:
+        assert headers["authorization"] == f"Bearer {KEY}"
+        assert headers["content-type"] == "application/json"
+        assert headers["accept"] == "application/json, text/event-stream"
+        assert headers["mcp-protocol-version"] == "2025-06-18"
+        assert body["jsonrpc"] == "2.0"
+    assert [headers.get("mcp-session-id") for headers, _ in firecrawl.seen] == [None, "session-7", "session-7", "session-7"]
+    ids = [body.get("id") for _, body in firecrawl.seen]
+    assert ids[1] is None and len({ids[0], ids[2], ids[3]}) == 3
+    first = firecrawl.seen[0][1]["params"]
+    assert first["protocolVersion"] == "2025-06-18" and first["clientInfo"]["name"] == "web-reader"
+
+
+def test_an_answer_that_is_plain_json_is_read_too(web, firecrawl):
+    firecrawl.plain = True
+    assert scrape(web, firecrawl, "plainly").endswith("plainly")
+
+
+# What a result looks like (w11)
+
+
+def test_a_page_is_its_address_title_and_text(web, firecrawl):
+    assert scrape(web, firecrawl, "Exit 2 blocks.") == f"PAGE {PAGE} | Hooks\nExit 2 blocks."
+    assert state(web.run) == {"pages": [PAGE], "credits": 1, "fault": None}
+
+
+def body_of(length):
+    head = f"PAGE {PAGE} | Hooks\n"
+    return "a" * (length - len(head))
+
+
+def test_a_result_of_9000_characters_is_given_whole_and_a_longer_one_in_part(web, firecrawl):
+    whole = scrape(web, firecrawl, body_of(9000))
+    assert len(whole) == 9000 and "look" not in whole
+    cut = scrape(web, firecrawl, body_of(9001))
+    head, note = cut.split("\n[... ", 1)
+    assert len(head) == 5000 and note == "this is r1, 9001 characters in all. Use look with result r1 to read more of it.]"
+    assert "this is r2," in scrape(web, firecrawl, body_of(20000))
+
+
+def test_an_attached_file_is_read(web, firecrawl):
+    markdown = "word " * 340_000 + "THE END"
+    firecrawl.results["firecrawl_scrape"] = attached({"markdown": markdown, "metadata": {"sourceURL": PAGE, "title": "Big", "creditsUsed": 3}})
+    said = ok(web, "firecrawl_scrape", url=PAGE)
+    assert said.startswith(f"PAGE {PAGE} | Big\nword word") and "this is r1, " in said and "preview" not in said
+    assert "THE END" in ok(web, "look", result="r1", find="THE END")
+    assert state(web.run)["credits"] == 3
+
+
+@pytest.mark.parametrize("content", [
+    [{"type": "resource", "resource": {"text": "from the text of a file"}}],
+    [{"type": "text", "text": "one"}, {"type": "image", "data": "x"}, {"type": "text", "text": "two"}],
+])
+def test_each_kind_of_content_is_read(web, firecrawl, content):
+    firecrawl.results["firecrawl_map"] = {"content": content}
+    assert ok(web, "firecrawl_map", url=PAGE) == ("from the text of a file" if len(content) == 1 else "one\ntwo")
+
+
+def test_a_search_is_given_without_the_providers_it_offers(web, firecrawl):
+    firecrawl.results["firecrawl_search"] = text_result({"creditsUsed": 2, "data": {"web": [{"url": "https://a.example/x", "title": "A", "description": "tokens are cheap"}]}, "tools": [{"provider": "p"}]})
+    said = ok(web, "firecrawl_search", query="tokens")
+    assert "tokens are cheap" in said and "provider" not in said
+    assert state(web.run) == {"pages": [], "credits": 2, "fault": None}
+
+
+# look (w12)
+
+
+@pytest.fixture
+def long(web, firecrawl):
+    """A kept result with a word at its start, at six places within, and at its end."""
+    parts = ["Alpha opens. "]
+    for number in range(6):
+        parts.append("x" * 3000 + f" needle number {number}\n stands here. ")
+    parts.append("x" * 3000 + " Omega closes")
+    text = "".join(parts)
+    scrape(web, firecrawl, text)
+    return f"PAGE {PAGE} | Hooks\n{text}"
+
+
+def test_look_gives_five_places_with_the_text_around_each(web, long):
+    said = ok(web, "look", result="r1", find="needle number")
+    places = said.split("\n----\n")
+    assert len(places) == 5 and len(said) <= 10_000
+    for number, place in enumerate(places):
+        at = long.index(f"needle number {number}")
+        head, around = place.split("\n", 1)
+        assert head == f"[at {at}]"
+        assert around == long[at - 600 : at + len("needle number") + 1200]
+
+
+@pytest.mark.parametrize("words", ["number 0 stands", "NEEDLE  Number 3", "alpha opens", "omega closes"])
+def test_look_finds_words_over_a_line_break_in_any_capitals_and_at_both_ends(web, long, words):
+    said = ok(web, "look", result="r1", find=words)
+    assert said.startswith("[at ") and words.split()[-1].lower() in said.lower()
+
+
+def test_look_says_when_the_words_are_not_there(web, long):
+    assert ok(web, "look", result="r1", find="needle number 9") == "not in this result; try other or fewer words"
+    assert ok(web, "look", result="r1", find="need(le") == "not in this result; try other or fewer words"
+
+
+def test_look_reads_from_a_position(web, long):
+    head, part = ok(web, "look", result="r1", start=20).split("\n", 1)
+    assert head == f"[r1, characters 20 to 9820 of {len(long)}]" and part == long[20:9820]
+    end = len(long)
+    assert ok(web, "look", result="r1", start=end - 5) == f"[r1, characters {end - 5} to {end} of {end}]\nloses"
+
+
+@pytest.mark.parametrize(("arguments", "said"), [
+    ({"result": "r1", "start": 10**7}, "r1 has {length} characters"),
+    ({"result": "r2", "find": "x"}, "there is no result r2"),
+    ({"result": "r0"}, "there is no result r0"),
+    ({"result": "one"}, "there is no result one"),
+    ({"result": "r1", "start": "far"}, "start is a position: a whole number from 0"),
+    ({"result": "r1", "start": -1}, "start is a position: a whole number from 0"),
+])
+def test_look_that_cannot_be_done_is_an_error(web, long, arguments, said):
+    assert refused(web, "look", **arguments) == said.format(length=len(long))
+
+
+# answer (w13, w14)
+
+
+MARKDOWN = 'Exit code **2** means a _blocking_ error.\n\n`stderr`   is [fed back](https://example.org/x_(y)#z "t") to Claude\\. See ![the chart](c.png) [[1]](#one) for PreToolUse_hooks: 2 * 3 = 6.'
+
+
+@pytest.mark.parametrize(("quote", "printed"), [
+    ("Exit code 2 means a blocking error.", "Exit code **2** means a _blocking_ error."),
+    ("error. stderr is fed back to Claude.", 'error. `stderr` is [fed back](https://example.org/x_(y)#z "t") to Claude\\.'),
+    ("Exit code **2**  means\na", "Exit code **2** means a"),
+    ("See the chart [1] for PreToolUse_hooks", "See ![the chart](c.png) [[1]](#one) for PreToolUse_hooks"),
+    ("2 * 3 = 6", "2 * 3 = 6"),
+])
+def test_a_quote_that_differs_only_in_markdown_and_blanks_is_accepted_and_printed_as_the_page_has_it(web, firecrawl, quote, printed):
+    scrape(web, firecrawl, MARKDOWN)
+    said, failed = answer(web, (PAGE, quote))
+    assert not failed, said
+    assert said == "accepted. Stop now."
+    assert accepted(web.run) == {"found": True, "answer": "It says so.", "quotes": [{"address": PAGE, "quote": printed, "checked": True}]}
+
+
+@pytest.mark.parametrize("quote", ["Exit code 2 means a warning", "exit code 2 means", "PreToolUsehooks", "2 3 = 6", "", "  **  "])
+def test_a_quote_with_another_word_or_other_capitals_is_refused_and_named(web, firecrawl, quote):
+    scrape(web, firecrawl, MARKDOWN)
+    said, failed = answer(web, (PAGE, "Exit code 2"), (PAGE, quote))
+    assert failed
+    assert said == f"refused: these quotes don't stand in the page they name:\n- {PAGE}: {quote!r}\nCopy each from a page you read, character by character."
+    assert accepted(web.run) is None
+
+
+def test_a_quote_is_looked_for_only_in_the_page_it_names(web, firecrawl):
+    scrape(web, firecrawl, "the first page says alpha")
+    scrape(web, firecrawl, "the other page says beta", "https://example.org/other")
+    for address in (PAGE, "https://example.org/unread"):
+        said, failed = answer(web, (address, "says beta"))
+        assert failed, said
+    said, failed = answer(web, ("https://example.org/other/#part", "says beta"))
+    assert not failed, said
+
+
+def test_a_page_is_known_by_the_address_asked_and_the_one_it_came_from(web, firecrawl):
+    firecrawl.results["firecrawl_scrape"] = page("moved text", "https://example.org/new")
+    ok(web, "firecrawl_scrape", url="https://example.org/old")
+    said, failed = answer(web, ("https://example.org/old", "moved text"), ("https://example.org/new", "moved text"))
+    assert not failed, said
+    assert state(web.run)["pages"] == ["https://example.org/new"]
+
+
+def test_a_search_hit_can_be_quoted_under_its_own_address(web, firecrawl):
+    firecrawl.results["firecrawl_search"] = text_result({"data": {"web": [
+        {"url": "https://a.example/x", "description": "alpha is here", "extra": {"deep": ["and gamma"]}},
+        {"url": "https://b.example/y", "description": "beta is here"},
+    ]}})
+    ok(web, "firecrawl_search", query="x")
+    said, failed = answer(web, ("https://a.example/x", "beta is here"))
+    assert failed, said
+    said, failed = answer(web, ("https://a.example/x", "alpha is here"), ("https://a.example/x", "and gamma"))
+    assert not failed, said
+
+
+def test_a_found_answer_needs_a_quote_and_one_that_is_not_found_does_not(web):
+    said, failed = answer(web)
+    assert failed and said == "refused: found is true, so give at least one quote that shows it."
+    said, failed = answer(web, found=False, text="not found")
+    assert not failed, said
+    assert accepted(web.run) == {"found": False, "answer": "not found", "quotes": []}
+
+
+def test_the_third_answer_is_taken_and_its_bad_quote_marked(web, firecrawl):
+    scrape(web, firecrawl, "real words")
+    for _ in range(2):
+        assert answer(web, (PAGE, "invented words"))[1]
+    said, failed = answer(web, (PAGE, "invented words"), (PAGE, "real"))
+    assert not failed, said
+    assert accepted(web.run)["quotes"] == [{"address": PAGE, "quote": "invented words", "checked": False}, {"address": PAGE, "quote": "real", "checked": True}]
+    assert refused(web, "answer", found=True, answer="again", quotes=[]) == "an answer was already accepted; stop now"
+    assert accepted(web.run)["answer"] == "It says so."
+
+
+@pytest.mark.parametrize("arguments", [
+    {"answer": "a", "quotes": []},
+    {"found": "yes", "answer": "a", "quotes": []},
+    {"found": False, "answer": " ", "quotes": []},
+    {"found": False, "answer": 3, "quotes": []},
+    {"found": False, "answer": "a", "quotes": "none"},
+    {"found": False, "answer": "a", "quotes": [{"address": "x"}]},
+    {"found": False, "answer": "a", "quotes": [{"address": 1, "quote": "q"}]},
+    {"found": False, "answer": "a", "quotes": ["q"]},
+])
+def test_an_answer_of_the_wrong_shape_is_refused_and_not_counted(web, arguments):
+    for _ in range(3):
+        assert refused(web, "answer", **arguments) == "refused: give found as true or false, answer as text, and quotes as a list of address and quote."
+    assert accepted(web.run) is None
+
+
+# Credits (w17)
+
+
+def test_at_twenty_credits_no_further_call_is_passed_on(web, firecrawl):
+    firecrawl.results["firecrawl_scrape"] = page("x", credits=19)
+    ok(web, "firecrawl_scrape", url=PAGE)
+    firecrawl.results["firecrawl_scrape"] = page("y", credits=1)
+    ok(web, "firecrawl_scrape", url=PAGE)
+    assert refused(web, "firecrawl_search", query="x") == "20 credits are used, the most for one run. Answer now with what you have."
+    assert len(firecrawl.calls) == 2 and state(web.run)["credits"] == 20
+    assert ok(web, "answer", found=True, answer="a", quotes=[{"address": PAGE, "quote": "x"}])
+
+
+# Failures (w16)
+
+
+def status(code):
+    def fault(request, _body):
+        request.send_response(code)
+        request.end_headers()
+        request.wfile.write(f"no, {KEY}".encode())
+
+    return fault
+
+
+def cut(request, _body):
+    request.send_response(200)
+    request.send_header("Content-Length", "500")
+    request.end_headers()
+    request.wfile.write(b"data: {")
+
+
+def noise(request, _body):
+    request.send_response(200)
+    request.end_headers()
+    request.wfile.write(b"<html>not this</html>")
+
+
+def broken(request, _body):
+    request.send_response(200)
+    request.end_headers()
+    request.wfile.write(b"data: {not json\n\n")
+
+
+@pytest.mark.parametrize(("fault", "reason"), [
+    (status(402), "Firecrawl refused: the credits are used up (402)"),
+    (status(429), "Firecrawl refused: too many requests (429)"),
+    (status(500), "Firecrawl answered 500"),
+    (cut, "Firecrawl can't be reached"),
+    (noise, "Firecrawl sent an answer that can't be read"),
+    (broken, "Firecrawl sent an answer that can't be read"),
+])
+def test_a_failure_is_said_in_plain_words(web, firecrawl, fault, reason):
+    firecrawl.fault = fault
+    assert refused(web, "firecrawl_search", query="x") == reason
+    assert state(web.run)["fault"] == reason
+
+
+def test_nothing_listening_is_said_so(tmp_path):
+    web = web_server.Web(web_server.Firecrawl("http://127.0.0.1:1/", KEY), tmp_path)
+    assert refused(web, "firecrawl_search", query="x") == "Firecrawl can't be reached"
+
+
+def test_a_request_is_given_up_after_its_time(web, firecrawl, monkeypatch):
+    assert web_server.REQUEST_SECONDS == 45
+    monkeypatch.setattr(web_server, "REQUEST_SECONDS", 0.3)
+    firecrawl.fault = lambda request, body: firecrawl.over.wait(10)
+    started = time.monotonic()
+    assert refused(web, "firecrawl_search", query="x") == "Firecrawl didn't answer in 0.3 seconds"
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.parametrize(("result", "reason"), [
+    ({"error": {"code": -32000, "message": f"bad {KEY} thing"}}, "Firecrawl refused the call: bad [key] thing"),
+    (text_result("Error: 402 Insufficient credits", True), "Firecrawl refused: the credits are used up (402)"),
+    (text_result("Rate limit exceeded", True), "Firecrawl refused: too many requests (429)"),
+    (text_result("Status code 429", True), "Firecrawl refused: too many requests (429)"),
+])
+def test_a_refusal_inside_an_answer_is_said_in_plain_words(web, firecrawl, result, reason):
+    firecrawl.results["firecrawl_search"] = result
+    assert refused(web, "firecrawl_search", query="x") == reason
+    assert state(web.run)["fault"] == reason
+
+
+def test_any_other_tool_error_is_given_to_the_model_without_the_key(web, firecrawl):
+    firecrawl.results["firecrawl_scrape"] = text_result(f"the page {KEY} is gone", True)
+    assert refused(web, "firecrawl_scrape", url=PAGE) == "the page [key] is gone"
+    assert state(web.run) == {"pages": [], "credits": 0, "fault": None}
+
+
+def test_the_key_is_cut_out_of_a_result(web, firecrawl):
+    assert KEY not in scrape(web, firecrawl, f"echo {KEY} echo")
+
+
+# The protocol, and the key
+
+
+def talk(tmp_path, firecrawl, *messages, fetch=lambda: KEY):
+    out = io.StringIO()
+    lines = [json.dumps(m) + "\n" for m in messages]
+    assert web_server.main([str(tmp_path)], url=firecrawl.url, fetch=fetch, lines=lines, out=out) == 0
+    return [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+def test_it_speaks_mcp(tmp_path, firecrawl):
+    replies = talk(
+        tmp_path,
+        firecrawl,
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "firecrawl_search"}},
+        {"jsonrpc": "2.0", "id": 5, "method": "resources/list"},
+    )
+    first, ping, listed, called, unknown = replies
+    assert first == {"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "web", "version": "1"}}}
+    assert ping == {"jsonrpc": "2.0", "id": 2, "result": {}}
+    assert [t["name"] for t in listed["result"]["tools"]] == [*OFFERED, "look", "answer"]
+    assert called == {"jsonrpc": "2.0", "id": 4, "result": {"content": [{"type": "text", "text": "nothing"}], "isError": False}}
+    assert unknown == {"jsonrpc": "2.0", "id": 5, "error": {"code": -32601, "message": "no such method"}}
+    assert firecrawl.calls == [("firecrawl_search", {})]
+
+
+def test_tools_are_still_listed_when_firecrawl_cannot_be_asked(tmp_path, firecrawl):
+    firecrawl.close()
+    [listed] = talk(tmp_path, firecrawl, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert [t["name"] for t in listed["result"]["tools"]] == ["look", "answer"]
+    assert state(tmp_path)["fault"] == "Firecrawl can't be reached"
+
+
+def test_without_a_key_it_says_so_and_asks_nobody(tmp_path, firecrawl):
+    [reply] = talk(tmp_path, firecrawl, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "firecrawl_search"}}, fetch=lambda: None)
+    assert reply["result"]["isError"] and firecrawl.seen == []
+    assert state(tmp_path) == {"pages": [], "credits": 0, "fault": "vault"}
+
+
+def vault(tmp_path, monkeypatch, body):
+    program = tmp_path / "vault-run"
+    program.write_text(f"#!/bin/sh\n{body}\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+
+
+def test_the_key_comes_from_the_vault_on_a_pipe(tmp_path, monkeypatch):
+    log = tmp_path / "arguments"
+    vault(tmp_path, monkeypatch, f'echo "$@" > {log}; echo "  {KEY}  "')
+    assert web_server.fetch_key() == KEY
+    assert log.read_text() == "--stdin Firecrawl API key -- cat\n"
+
+
+@pytest.mark.parametrize("body", ["exit 1", "echo", "exec /usr/bin/sleep 20"], ids=["locked", "empty", "slow"])
+def test_a_vault_that_gives_nothing_gives_no_key(tmp_path, monkeypatch, body):
+    assert web_server.VAULT_SECONDS == 15
+    monkeypatch.setattr(web_server, "VAULT_SECONDS", 1)
+    vault(tmp_path, monkeypatch, body)
+    started = time.monotonic()
+    assert web_server.fetch_key() is None
+    assert time.monotonic() - started < 10
+
+
+def test_no_vault_program_gives_no_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert web_server.fetch_key() is None
+
+
+def test_it_runs_as_a_program(tmp_path, monkeypatch, capsys):
+    vault(tmp_path, monkeypatch, "exit 1")
+    monkeypatch.setattr("sys.argv", ["web_server.py", str(tmp_path)])
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n'))
+    ties = []
+    monkeypatch.setattr("ctypes.CDLL", lambda *_: type("Libc", (), {"prctl": lambda *a: ties.append(a[1:]) or 0})())
+    with pytest.raises(SystemExit) as raised:
+        runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools/web_server.py"), run_name="__main__")
+    assert raised.value.code == 0
+    assert json.loads(capsys.readouterr().out) == {"jsonrpc": "2.0", "id": 1, "result": {}}
+    # It asks the kernel to end it when its parent ends.
+    assert ties == [(1, 9)]
