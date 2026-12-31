@@ -81,7 +81,7 @@ def test_words_that_are_nowhere_in_the_file_are_refused(world, server):
 
 def test_the_lines_shown_are_the_files_own_and_a_moved_citation_says_so(world, server):
     reader = server()
-    ok(reader, "answer", **reply(citations=[cite(world.alpha / "guide.md", 1, "proxy listens port 8080")]))
+    ok(reader, "answer", **reply(citations=[cite(world.alpha / "guide.md", 1, "proxy listens on port 8080")]))
     [block] = accepted(reader)["blocks"]
     assert block == f"{world.alpha / 'guide.md'}:2 (cited as line 1)\nThe proxy listens on port 8080 by default."
 
@@ -270,7 +270,7 @@ def test_search_shows_lines_context_and_names(world, server):
     ]
     named = ok(reader, "search", pattern="proxy", ignore_case=True, files_only=True)
     assert sorted(named.splitlines()) == [str(world.alpha / "guide.md"), str(world.alpha / "sub/other.md")]
-    assert "skip .git and node_modules" in reader_server.TOOLS[0]["description"]
+    assert "skips .git and node_modules" in reader_server.TOOLS[0]["description"]
 
 
 def test_a_search_covers_every_root_and_a_file_given_as_a_root(world, server, tmp_path):
@@ -311,8 +311,8 @@ def test_every_call_and_its_result_is_recorded(world, server):
     ok(reader, "search", pattern="proxy")
     refused(reader, "read", path="/etc/passwd")
     entries = [json.loads(line) for line in (reader.out / "record.jsonl").read_text().splitlines()]
-    assert [sorted(entry) for entry in entries] == [["call", "with"], ["error", "result"]] * 2
-    assert entries[0] == {"call": "search", "with": {"pattern": "proxy"}}
+    assert [sorted(entry) for entry in entries] == [["call"], ["error", "result", "with"]] * 2
+    assert entries[0] == {"call": "search"} and entries[1]["with"] == {"pattern": "proxy"}
     assert "8080" in entries[1]["result"] and entries[3]["error"] is True
 
 
@@ -360,18 +360,19 @@ def test_a_note_with_fake_secrets_shows_the_marker_and_no_value(world, server):
         ok(reader, "read", path="note.md"),
         ok(reader, "read", path="note.md", offset=key_line, limit=1),
         ok(reader, "search", pattern="server|loaded|in use|PASSWORD|Bearer|note"),
-        ok(reader, "search", pattern="PRIVATE KEY", context=2),
+        ok(reader, "search", pattern="of the note", context=40),
     ]
     for said in heard:
         assert MARK in said and "held back:" in said
-    for number, row in enumerate(rows, 1):
-        if any(value in row for value in values.values()):
-            words = next(w for w in ("PRIVATE KEY",) if w in row) if "KEY-----" in row else "held back: possible"
-            said = refused(reader, "answer", **reply(citations=[cite(path, number, row[-30:])]))
-            heard.append(said.replace(row[-30:], ""))
-    ok(reader, "answer", **reply(citations=[cite(path, key_line, "held back: possible secret")] if False else [cite(path, rows.index(lines["github"]) + 1, "from the server")]))
+    secret_lines = [
+        {"path": str(path), "line": number, "contains": "held back: possible secret"}
+        for number, row in enumerate(rows, 1)
+        if any(value in row for value in values.values())
+    ]
+    ok(reader, "answer", **reply(citations=secret_lines))
     shown = accepted(reader)
-    assert MARK in shown["blocks"][0] and shown["held"] == 1
+    assert all(MARK in block for block in shown["blocks"])
+    assert shown["held"] == len(secret_lines) == 6
     heard.append(json.dumps(shown))
     heard.append((reader.out / "record.jsonl").read_text())
     for kind, value in values.items():
@@ -414,7 +415,7 @@ def test_each_marker_is_in_its_own_file(world, server):
 
 def test_the_marker_written_in_a_file_is_not_counted(world, server):
     world.write("about.md", f"The marker is {MARK} in the output.\n")
-    assert "held back:" not in ok(server(), "read", path="about.md")
+    assert "possible secret(s)" not in ok(server(), "read", path="about.md")
 
 
 # Case 17: the check can't be done

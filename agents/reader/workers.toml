@@ -1,0 +1,31 @@
+# The workers that `ask` can send a question to. Changing the worker changes no code.
+# `default` answers; `fallback` answers when the default can't start.
+# A worker may set `seconds`, its time limit, when the usual 110 is wrong for it.
+default = "kimi"
+fallback = "haiku"
+
+# Kimi Code's own command line, itself in a sandbox.
+[workers.kimi]
+kind = "kimi"
+model = "kimi-code/k3.2-flash"
+
+[workers.haiku]
+kind = "claude"
+model = "claude-haiku-5-5"
+
+# Any OpenAI-compatible endpoint; `ask` runs the tool loop itself. `room` is how many
+# characters of tool results the model is given in all.
+[workers.bonsai]
+kind = "chat"
+url = "http://127.0.0.1:8499/v1"
+model = "bonsai"
+room = 80000
+
+[workers.bonsai.extra]
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+min_p = 0
+max_tokens = 10240
+reasoning_effort = "medium"
+thinking_budget_tokens = 8192

@@ -383,7 +383,7 @@ def test_count_gives_each_seats_asks_and_cost(world, cli, monkeypatch):
     assert code == 0
     assert out.splitlines() == [
         "one@rig: 2 asks, 1 answered, 1 not answered, $0.01",
-        "outside a rig: 1 asks, 1 answered, 0 not answered, $0.01",
+        "outside a rig: 1 ask, 1 answered, 0 not answered, $0.01",
     ]
 
 
