@@ -87,6 +87,7 @@ class Session:
             "SERENA_HOME": str(serena),
             "SERENA_USAGE_REPORTING": "false",
             "UV_OFFLINE": "1",
+            "TYPESCRIPT_MEMORY": "1024",
         }
         env |= {
             "XDG_CACHE_HOME": str(REAL / ".cache"),
@@ -307,10 +308,20 @@ def test_40_a_project_that_is_part_of_a_checkout(start):
     assert (s.root / "part/src/use.ts").read_text() == TS["src/use.ts"]
 
 
+FRONT = """import runpy, sys
+from pathlib import Path
+_, folder, places, front = sys.argv
+sys.path.insert(0, str(Path(front).parent))
+import serena_room
+serena_room.FOLDER, serena_room.PLACES, serena_room.KEEP = Path(folder), {"ordinary": int(places), "large": 1}, 0
+runpy.run_path(front, run_name="__main__")
+"""  # the real front, with a throwaway folder for the laptop's places, so that a test takes no agent's
+
+
 class Seat(Session):
     """An agent in a folder that is no checkout, with the front as its child; a main checkout and its worktree."""
 
-    def __init__(self, tmp, files, rules="{}"):
+    def __init__(self, tmp, files, rules="{}", places=4, room=None):
         self.root, self.wt, home, work = tmp / "co", tmp / "wt", tmp / "home", tmp / "work"
         for name, text in files.items():
             self.put(name, text)
@@ -321,7 +332,7 @@ class Seat(Session):
         work.mkdir()
         (home / ".claude").mkdir(parents=True)
         (home / ".claude/settings.json").write_text(rules)
-        env = {"PATH": os.environ["PATH"], "HOME": str(home), "COMMAND": shlex.join([sys.executable, "-I", serena_front.__file__])}
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "COMMAND": shlex.join([sys.executable, "-I", "-c", FRONT, str(room or tmp / "room"), str(places), serena_front.__file__])}
         self.p = subprocess.Popen(["claude", "-c", 'eval "$COMMAND"; exit $?'], executable="/bin/sh", cwd=work, env=env, stdin=-1, stdout=-1, text=True)
         self.n = 0
         self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}})
@@ -610,7 +621,7 @@ def test_171_typescript_stops_between_calls(seat):
     s = seat(WORKSPACE)
     ask = lambda: s.call("find_referencing_symbols", name_path="greet", relative_path=LIBRARY)
     first, servers = ask(), server_of(s)
-    assert len(servers) == 1 and b"--max-old-space-size=6144" in Path(f"/proc/{servers[0]}/cmdline").read_bytes()
+    assert len(servers) == 1 and b"--max-old-space-size=1024" in Path(f"/proc/{servers[0]}/cmdline").read_bytes()
     os.kill(servers[0], signal.SIGKILL)
     time.sleep(1)
     assert ask() == first and "packages/b/test/path.test.ts" in first
@@ -634,3 +645,19 @@ def test_172_typescript_stops_during_a_call(seat, tool):
     assert ("nothing changed" in answer["result"]["content"][0]["text"]) is (tool == "rename_symbol")
     assert s.changed(s.wt) == []
     assert s.rename("greet", LIBRARY, "hail").startswith("Renamed greet to hail: 11 places in 6 files.")
+
+
+def test_194_two_agents_and_one_place(seat, tmp_path):
+    """The second agent's Serena starts once the first one's, which is idle, has made room, and both stay right."""
+    (tmp_path / "two").mkdir()
+    one, two = seat(places=1), Seat(tmp_path / "two", BOTH, places=1, room=tmp_path / "room")
+    try:
+        assert "ts/lib.ts" in one.call("find_symbol", name_path_pattern="addTwo")
+        first = one.serenas()
+        assert first
+        assert "ts/lib.ts" in two.call("find_symbol", name_path_pattern="addTwo")
+        assert one.serenas() == [] and two.serenas()
+        assert "4 places in 2 files" in one.rename("addTwo", "ts/lib.ts")
+        assert two.serenas() == []
+    finally:
+        two.end()

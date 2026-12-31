@@ -29,7 +29,6 @@ from solidlsp.language_servers.typescript_language_server import TypeScriptLangu
 
 CALL = threading.local()
 SERVERS = []  # the TypeScript server that Serena started last
-MEMORY = 6144  # MB for it. Node's own limit is about 4,100 here, which a checkout of OpenRig passes in its first lookup.
 stock_find = Retriever.find
 stock_task = TaskExecutor.Task.__init__
 stock_apply = Tool.apply_ex
@@ -105,7 +104,7 @@ def options(self):
     """Without this, a half-loaded second server answers renames while the project loads."""
     SERVERS[:] = [self]
     stock = stock_options(self)
-    return {**stock, "maxTsServerMemory": MEMORY, "tsserver": {**stock.get("tsserver", {}), "useSyntaxServer": "never"}}
+    return {**stock, "maxTsServerMemory": int(os.environ["TYPESCRIPT_MEMORY"]), "tsserver": {**stock.get("tsserver", {}), "useSyntaxServer": "never"}}
 
 
 def request_implementation(self, relative_file_path, line, column):
