@@ -2692,7 +2692,7 @@ def test_global_p10_committed_policy_is_exactly_the_spec():
         'roots = ["~/Documents"]\n'
         'deny = ["lockbox", "school_stuff", "engine-verify"]\n'
         'extras = ["~/Documents/pong_project", "~/Documents/worktrees/gatherer-acceptance", "~/.openrig/workspace"]\n'
-        'secret_names = [".env", ".env.*", "*.pem", "*.key", "*.token", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.p12", "*.pfx", "*.kdbx", "*.age", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials*", "*.tfvars", "*.tfstate", "*.gpg", "*.pat", "*.jks"]\n'
+        'secret_names = [".env", ".env.*", "*.pem", "*.key", "*.token", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.p12", "*.pfx", "*.kdbx", "*.age", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials*", "*.tfvars", "*.tfstate", "*.gpg", "*.pat", "*.jks", ".credentials.json", "auth.json", "bw-session", "galaxy_token", "activity-hook-token", ".claude.json", "*.env", "secrets.json", "secrets.yml", "secrets.yaml"]\n'
         "\n"
         "[only]\n"
         'Second_Brain = ["05_Agents", "07_Issues", "10_Projects", "20_Buildlogs", "30_Posts", "40_Reference", "60_Operational_Manual", "70_Research", "INDEX.md"]\n'
@@ -2942,3 +2942,44 @@ def test_global_p6_secret_check_requires_a_path():
     assert result.returncode == 2
     assert "the following arguments are required: --path" in result.stderr
     assert result.stdout == ""
+
+
+# The secret-name check inside build_answer, on the path that is opened
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        ".env",
+        "@.env",
+        "./.ENV.local",
+        "link.md",
+        ".credentials.json",
+        "AUTH.json",
+        "bw-session",
+        "galaxy_token",
+        "activity-hook-token",
+        ".claude.json",
+        "prod.env",
+        "secrets.json",
+        "secrets.yml",
+        "secrets.yaml",
+    ],
+)
+def test_build_answer_shows_no_line_of_a_secret_named_file(tmp_path, monkeypatch, name):
+    from tools import gatherer
+
+    monkeypatch.chdir(tmp_path)
+    plain = name.removeprefix("@").removeprefix("./")
+    target = tmp_path / (".env" if plain == "link.md" else plain)
+    target.write_text("planted-value in here\n")
+    if plain == "link.md":
+        (tmp_path / plain).symlink_to(target.name)
+    for words in ("planted-value", "wrong words"):
+        raw = json.dumps(
+            {"citations": [{"path": name, "line": 1, "contains": words}], "answer": "a"}
+        )
+        with pytest.raises(gatherer.Refused) as refused:
+            gatherer.build_answer(raw)
+        assert "may hold a secret" in str(refused.value)
+        assert "in here" not in str(refused.value)

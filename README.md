@@ -20,7 +20,7 @@ Check a team file with `rig spec validate rigs/<team>.yaml`. How the pieces fit 
 
 ## OpenRig version
 
-OpenRig is pinned at 0.7.30 (Workflow engine decision 56, OpenRig team decision 23). Its database
+OpenRig is pinned at 0.8.6 (Workflow engine decision 56, OpenRig team decision 23). Its database
 changes between point releases, so an upgrade happens only on purpose: a weekly watch reports each
 new release, and the upgrade waits for a yes given after one run of the build workflow and every
 saved view have been checked on the new version.
@@ -804,6 +804,45 @@ later `@` before the next blank loses what stands between them.
 
 `tests/test_secret_text.py` runs the real scanner on fakes made at random during the run. It
 downloads the release once and keeps it in `~/.cache/workflow-engine/`.
+
+## Asking for an answer from files
+
+`ask "question"` answers a question from files without putting their text into the asking
+agent's context. A small model reads, and the agent gets at most 150 words, the cited lines
+copied from the files by the program, and the path of the full record.
+
+```bash
+ask "which port does the proxy listen on?"
+some-command 2>&1 | ask "why did it fail?" --stdin
+ask "what did the last run print?" --in /tmp/claude-1000/<session>/scratchpad/run.log
+ask count
+```
+
+It reads the folders `agents/gatherer/reads.toml` allows, and the git worktree you are in.
+`--in` adds a file or folder inside those, or a session's scratch files. It never reads a
+denied folder or a file with a secret's name, and it holds back keys and passwords it finds
+in text before any model sees them.
+
+`NOT FOUND` means three different searches of every folder ran to the end; the searches are
+printed so you can judge it. `NOT ANSWERED` means no checked answer, with the reason, and a
+non-zero exit. The quoted lines are real, but the words above them are the model's, so check
+that the lines support them.
+
+The search compares bytes. A `.` doesn't match an accented letter, and ignoring case works for
+plain letters only, so a `NOT FOUND` about a word such as "grün" deserves a second look.
+
+The workers are set in `agents/reader/workers.toml`. The default is Kimi K3.2 Flash, and
+Haiku answers when Kimi can't start. `--worker NAME` picks one. Each ask adds a line to
+`~/.openrig/state/reader/asks.jsonl`, and its record is kept for 14 days.
+
+Install it after the merge, from the main checkout, when the secret scanner is installed:
+
+```bash
+ln -sf "$PWD/tools/ask.py" ~/.local/bin/ask
+```
+
+To undo it: `rm ~/.local/bin/ask`, and remove `~/.openrig/state/reader` if the records
+aren't wanted.
 
 ## The checker helper seat
 
