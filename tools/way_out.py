@@ -248,22 +248,27 @@ class WayOut:
 
     def make_certificate(self):
         names = ",".join(f"DNS:{host}" for host in self.allowed)
-        command = [
-            "openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-            "-nodes", "-keyout", str(self.key), "-out", str(self.certificate), "-days", "1",
-            "-subj", "/CN=ask way out", "-addext", f"subjectAltName={names}",
+        # Settings of its own, so that none of the machine's add anything.
+        settings = self.key.with_suffix(".cnf")
+        settings.write_text(
+            "[req]\nprompt = no\ndistinguished_name = name\nx509_extensions = shown\n"
+            "[name]\nCN = ask way out\n"
             # It signs nothing: it is only what this one server shows.
-            "-addext", "basicConstraints=critical,CA:FALSE",
+            "[shown]\nbasicConstraints = critical,CA:FALSE\n"
+            f"subjectAltName = {names}\n"
+        )
+        command = [
+            "openssl", "req", "-x509", "-config", str(settings), "-newkey", "ec",
+            "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+            "-keyout", str(self.key), "-out", str(self.certificate),
         ]  # fmt: skip
         try:
             # The key is the owner's alone from the moment it exists.
-            subprocess.run(
-                command, check=True, capture_output=True, umask=0o077, timeout=30
-            )
+            subprocess.run(command, check=True, capture_output=True, umask=0o077, timeout=30)
         except (OSError, subprocess.SubprocessError) as error:
-            raise OSError(
-                f"its certificate can't be made: {type(error).__name__}"
-            ) from None
+            raise OSError(f"its certificate can't be made: {type(error).__name__}") from None
+        finally:
+            settings.unlink()
 
     def __enter__(self):
         self.make_certificate()
