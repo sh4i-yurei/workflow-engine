@@ -683,13 +683,12 @@ def parse_citations(citations):
     return checked
 
 
-def build_answer(raw, locate=None, lines_of=None):
+def build_answer(raw):
     """Build the resolution from the cited files' own lines."""
     citations, answer = parse_answer(raw)
-    if locate is None:
-        names = load_reads(*committed_head())["secret_names"]
-        locate = functools.partial(checked_path, patterns=names)
-    blocks = cited_blocks(citations, locate, lines_of or file_lines)
+    names = load_reads(*committed_head())["secret_names"]
+    locate = functools.partial(checked_path, patterns=names)
+    blocks = cited_blocks(citations, locate, file_lines)
     parts = [answer, *blocks] if answer.startswith("NOT FOUND:") else [*blocks, answer]
     return within_limit("\n\n".join(parts))
 

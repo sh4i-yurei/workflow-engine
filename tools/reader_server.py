@@ -137,9 +137,9 @@ class Reader:
             result = [row.replace("\0", "", 1) for row in result]
         notes = []
         if done.returncode > 1:
-            notes.append("[some files couldn't be read]")
-        # Reached only when the search ran to the end: a stopped one has raised.
-        if not path and not glob:
+            notes.append("[some files couldn't be read, so this search doesn't count]")
+        # A stopped search has raised by now, and one that met an error doesn't count.
+        elif not path and not glob:
             self.searches.setdefault("".join(pattern.lower().split()), pattern)
         text = cut("\n".join(result), "narrow the pattern or the path")
         note = "" if files_only else held_note(held)

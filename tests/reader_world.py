@@ -62,8 +62,10 @@ seen = {"argv": sys.argv[1:], "prompt": prompt, "env": sorted(os.environ), "cwd"
         "results": [], "pid": os.getpid()}
 
 def save():
-    with open(home / f"{kind}.json", "w") as out:
-        json.dump(seen, out)
+    # Written whole, then renamed: a case may read it while the worker still runs.
+    part = home / f"{kind}.part"
+    part.write_text(json.dumps(seen))
+    part.replace(home / f"{kind}.json")
 
 save()
 process = None

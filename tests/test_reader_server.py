@@ -476,12 +476,12 @@ def test_a_folder_is_not_read_as_a_file(world, server):
     assert "not a regular file" in refused(server(), "read", path="sub")
 
 
-def test_a_search_says_when_a_file_could_not_be_read_and_still_counts(world, server):
+def test_a_search_says_when_a_file_could_not_be_read_and_does_not_count(world, server):
     closed = world.write("closed.md", "needle\n")
     closed.chmod(0)
     reader = server()
     assert "some files couldn't be read" in ok(reader, "search", pattern="needle")
-    assert list(reader.searches) == ["needle"]
+    assert reader.searches == {}
 
 
 def test_a_search_that_runs_out_of_time_between_files_does_not_count(world, server, monkeypatch):
