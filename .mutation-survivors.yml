@@ -2037,6 +2037,12 @@
 - mutant: tools.way_out.xǁWayOutǁserve__mutmut_15
   reason: >-
     This thread is joined when the way out is left, so whether it is a daemon makes no difference.
-- mutant: tools.ask.x_attempt__mutmut_46
+- mutant: tools.ask.x_attempt__mutmut_47
   reason: >-
     The text is only tested for truth, and the empty text and None are both false.
+- mutant: tools.ask.x_end_children__mutmut_17
+  reason: >-
+    With WNOHANG a child that isn't gone yet is listed again, so the loop goes round until it is reaped. It ends the same.
+- mutant: tools.ask.x_remove_run__mutmut_14
+  reason: >-
+    It adds a right for others on a folder that is removed at once, inside a run folder only its owner can enter.

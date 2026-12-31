@@ -818,6 +818,59 @@ class Ended(BaseException):
     """What stands in for the process ending, in a case that runs ``stop`` in its own."""
 
 
+def finished_process():
+    process = subprocess.Popen(["true"], start_new_session=True)
+    process.wait()
+    return process.pid
+
+
+def test_a_child_that_is_reaped_meanwhile_is_passed_over(monkeypatch):
+    listed = [[finished_process()], []]
+    monkeypatch.setattr(ask, "children", lambda: listed.pop(0))
+    ask.end_children()
+    assert listed == []
+
+
+def test_a_thread_that_ends_while_its_children_are_read_is_passed_over(monkeypatch):
+    real = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path.name == "children":
+            raise ProcessLookupError
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    assert ask.children() == []
+
+
+def test_removing_a_run_folder_passes_over_what_cannot_be_done(tmp_path, monkeypatch):
+    ask.remove_run(tmp_path / "gone already")
+    (tmp_path / "run/inner").mkdir(parents=True)
+
+    def refuse(*_):
+        raise PermissionError
+
+    monkeypatch.setattr(ask.os, "chmod", refuse)
+    ask.remove_run(tmp_path / "run")
+    assert not (tmp_path / "run").exists()
+
+
+def test_the_workers_group_is_known_while_it_runs_and_not_after(world, cli, monkeypatch):
+    known = []
+    real = ask.finished
+
+    def finished(process, *args):
+        known.append((process.pid, set(ask.GROUPS), [run.is_dir() for run in ask.RUN_FOLDERS]))
+        return real(process, *args)
+
+    monkeypatch.setattr(ask, "finished", finished)
+    world.plans(claude=good(world))
+    assert cli("which port?", "--worker", "haiku")[0] == 0
+    [(pid, groups, folders)] = known
+    assert groups == {pid} and folders == [True]
+    assert ask.GROUPS == set() and ask.RUN_FOLDERS == set()
+
+
 def test_a_signal_ends_every_child_and_the_runs_folder(tmp_path, monkeypatch):
     outside = tmp_path / "outside"
     outside.mkdir(mode=0o500)
@@ -840,8 +893,29 @@ def test_a_signal_ends_every_child_and_the_runs_folder(tmp_path, monkeypatch):
         ["sh", "-c", "sleep 60 & echo $!; wait"], stdout=subprocess.PIPE, text=True, start_new_session=True
     )
     grandchild = int(leader.stdout.readline())
+    # A worker that ended and was reaped, leaving a program of its own in its group.
+    reaped = subprocess.Popen(
+        ["sh", "-c", "sleep 60 >/dev/null & echo $!"], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    orphan = int(reaped.stdout.readline())
+    reaped.wait()
+    monkeypatch.setattr(ask, "GROUPS", {reaped.pid})
+    # One started by another thread, as the reading server is.
+    threaded, started, over = [], threading.Event(), threading.Event()
+
+    def start():
+        threaded.append(subprocess.Popen(["sleep", "60"]))
+        started.set()
+        over.wait(30)
+
+    thread = threading.Thread(target=start)
+    thread.start()
+    assert started.wait(5)
+    # A group that has ended already is left alone.
+    ask.GROUPS.add(finished_process())
     before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
     try:
+        assert {alone.pid, leader.pid, threaded[0].pid} <= set(ask.children())
         with pytest.raises(Ended):
             ask.stop(signal.SIGTERM, None)
         # A second signal doesn't cut the ending short.
@@ -849,8 +923,11 @@ def test_a_signal_ends_every_child_and_the_runs_folder(tmp_path, monkeypatch):
     finally:
         for number, handler in before.items():
             signal.signal(number, handler)
+        over.set()
+        thread.join()
     assert codes == [128 + signal.SIGTERM]
-    assert not alive(alone.pid) and not alive(leader.pid) and gone(grandchild)
+    assert not alive(threaded[0].pid)
+    assert not alive(alone.pid) and not alive(leader.pid) and gone(grandchild) and gone(orphan)
     assert not run.exists()
     assert outside.stat().st_mode & 0o777 == 0o500
 
@@ -2074,3 +2151,12 @@ def test_an_interrupt_that_is_ignored_stays_ignored(world, cli, monkeypatch):
     finally:
         signal.signal(signal.SIGINT, before)
     assert heard == [signal.SIG_IGN]
+
+
+def test_a_run_folder_that_cannot_be_made_is_not_one_to_remove(tmp_path, monkeypatch):
+    monkeypatch.setattr(ask, "run_base", lambda: str(tmp_path / "absent"))
+    monkeypatch.setattr(ask, "RUN_FOLDERS", set())
+    with pytest.raises(FileNotFoundError):
+        with ask.run_folder():
+            pass
+    assert ask.RUN_FOLDERS == set()
