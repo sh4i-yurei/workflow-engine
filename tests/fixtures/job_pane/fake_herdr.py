@@ -52,7 +52,11 @@ def update(action):
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = json.loads((ROOT / "state.json").read_text())
         result = action(state)
-        (ROOT / "state.json").write_text(json.dumps(state))
+        # Tests read the state without the lock, while a pane's shell may be writing it.
+        # Replacing the file in one step means they never find it half written.
+        new = ROOT / "state.new"
+        new.write_text(json.dumps(state))
+        os.replace(new, ROOT / "state.json")
         return result
 
 

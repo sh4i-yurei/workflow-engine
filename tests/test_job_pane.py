@@ -104,7 +104,10 @@ def state(fake):
 
 
 def seed(fake, value):
-    (fake / "state.json").write_text(json.dumps(value))
+    # In one step, as the stand-in does: a pane's shell may be reading it.
+    new = fake / "state.seed"
+    new.write_text(json.dumps(value))
+    os.replace(new, fake / "state.json")
 
 
 def marked(script, body):
