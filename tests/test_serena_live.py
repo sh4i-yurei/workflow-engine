@@ -661,3 +661,25 @@ def test_194_two_agents_and_one_place(seat, tmp_path):
         assert two.serenas() == []
     finally:
         two.end()
+
+
+def test_203_a_slow_typescript_does_not_mean_no_errors(seat):
+    s = seat(WORKSPACE)
+    (s.wt / USES[1]).write_text(WORKSPACE[USES[1]].replace('greet("a")', "greet(1)"))
+    s.call("find_symbol", name_path_pattern="Shape")
+    (server,) = server_of(s)
+    os.kill(server, signal.SIGSTOP)
+    s.n += 1
+    s.send({"id": s.n, "method": "tools/call", "params": {"name": "get_diagnostics_for_file", "arguments": {"checkout": str(s.wt), "relative_path": USES[1]}}})
+    time.sleep(8)  # longer than Serena would wait for it
+    os.kill(server, signal.SIGCONT)
+    assert "not assignable to parameter of type 'string'" in s.p.stdout.readline()
+    (s.wt / USES[1]).write_text(WORKSPACE[USES[1]])
+    assert json.loads(s.call("get_diagnostics_for_file", relative_path=USES[1])) == {}
+
+
+@pytest.mark.parametrize("file, text, says", [("ts/new.ts", "const x = (;\n", "Expression expected"), ("py/new.py", "import lib\nlib.add_three()\n", "add_three")])
+def test_204_errors_in_the_first_call(seat, file, text, says):
+    s = seat()
+    (s.wt / file).write_text(text)
+    assert says in s.call("get_diagnostics_for_file", relative_path=file)
