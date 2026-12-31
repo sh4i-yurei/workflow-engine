@@ -145,7 +145,7 @@ class World:
         folder = self.tmp / f"helper-{os.getuid()}"
         return sorted(folder.glob("run-*")) if folder.exists() else []
 
-    def start_script(self, **changes):
+    def start_script(self, before="", **changes):
         """A file that runs ``helper`` as a program, as this world sets it up."""
         script = self.plan / "start.py"
         sets = "".join(f"helper.{name} = {value!r}\n" for name, value in changes.items())
@@ -156,6 +156,7 @@ class World:
             f"secret_text.PROGRAM = Path({str(self.scanner)!r})\n"
             f"helper.server_command = lambda run: [sys.executable, {str(self.server)!r}, str(run)]\n"
             f"{sets}"
+            f"{before}"
             "sys.exit(helper.main(sys.argv[1:]))\n"
         )
         return [sys.executable, str(script)]
@@ -399,6 +400,104 @@ def test_a_signal_leaves_no_process_and_the_next_call_removes_the_folder(world, 
     world.plays(answer("a", found=False))
     assert run("web-reader", "y")[0] == 0
     assert world.runs() == []
+
+
+# The signal arrives at the very moment Popen's wait has taken its own lock, the one place
+# where an exception out of the handler leaves the lock taken for good.
+AT_THE_LOCK = """
+import json, signal, subprocess, threading
+from pathlib import Path
+class Lock:
+    def __init__(self):
+        self.real, self.sent = threading.Lock(), False
+    def acquire(self, *args):
+        got = self.real.acquire(*args)
+        seen = Path({seen!r})
+        if got and not self.sent and seen.exists() and "child" in json.loads(seen.read_text()):
+            self.sent = True
+            signal.raise_signal({number})
+        return got
+    def release(self):
+        self.real.release()
+    def __enter__(self):
+        return self.acquire()
+    def __exit__(self, *error):
+        self.release()
+class Popen(subprocess.Popen):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if kwargs.get("pass_fds"):
+            self._waitpid_lock = Lock()
+subprocess.Popen = Popen
+"""
+
+
+def ran(world, before):
+    """Run helper as a program with ``before`` in it, and return how it ended and what it said."""
+    command = [*world.start_script(before=before), "web-reader", "x"]
+    return subprocess.run(command, capture_output=True, text=True, timeout=20)
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_a_signal_while_the_wait_holds_its_lock_still_ends_the_run(world, number):
+    world.plays(["start"], ["spawn"], ["sleep", 60])
+    done = ran(world, AT_THE_LOCK.format(seen=str(world.plan / "seen.json"), number=int(number)))
+    assert (done.returncode, done.stdout) == (128 + number, "")
+    seen = world.seen()
+    assert gone(seen["pid"], seen["child"], seen["server"])
+    assert world.runs() == [] and world.log()[0]["ended"] == "stopped"
+
+
+def test_a_signal_while_waiting_for_a_place_starts_no_session(world):
+    world.plays(["sleep", 60])
+    command = [*world.start_script(), "web-reader", "x"]
+    three = [subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(3)]
+    try:
+        assert len(waiting(world, 3)) == 3
+        done = ran(
+            world,
+            "import signal, time\n"
+            "real = time.sleep\n"
+            "time.sleep = lambda seconds: (signal.raise_signal(signal.SIGTERM), real(seconds))\n",
+        )
+        assert (done.returncode, done.stdout, done.stderr) == (143, "", "")
+        assert len(list(world.plan.glob("seen.*.json"))) == 3
+        assert world.log()[0]["ended"] == "stopped"
+    finally:
+        for each in three:
+            each.terminate()
+        for each in three:
+            each.wait(timeout=10)
+
+
+def test_a_signal_while_the_task_is_checked_starts_no_session(world):
+    world.plays(*good(world))
+    done = ran(
+        world,
+        "import signal\n"
+        "real = secret_text.mask\n"
+        "def mask(texts):\n"
+        "    signal.raise_signal(signal.SIGTERM)\n"
+        "    return real(texts)\n"
+        "secret_text.mask = mask\n",
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (143, "", "")
+    assert world.seen() is None and world.log()[0]["ended"] == "stopped"
+
+
+def test_a_signal_during_the_clean_up_still_removes_the_folder(world):
+    world.plays(*good(world))
+    done = ran(
+        world,
+        "import shutil, signal\n"
+        "real = shutil.rmtree\n"
+        "def rmtree(*args, **kwargs):\n"
+        "    signal.raise_signal(signal.SIGTERM)\n"
+        "    real(*args, **kwargs)\n"
+        "shutil.rmtree = rmtree\n",
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (143, "", "")
+    assert world.runs() == [] and world.log()[0]["ended"] == "stopped"
 
 
 @pytest.mark.parametrize("kill_one", [True, False], ids=["one is killed", "none is"])
