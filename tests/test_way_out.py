@@ -6,6 +6,7 @@ authority signed; only the TCP connection is replaced.
 """
 
 import contextlib
+import errno
 import http.client
 import os
 import shutil
@@ -487,10 +488,9 @@ def test_a_refused_caller_is_not_waited_for(way, monkeypatch, keeps_sending):
         deadline = time.monotonic() + 5
         while keeps_sending and time.monotonic() < deadline:
             try:
-                client.sendall(b"a")
+                client.sendall(b"a" * 1000)
             except OSError:
                 break
-            time.sleep(0.05)
         assert finished(way)
         assert time.monotonic() < deadline
 
@@ -1084,3 +1084,23 @@ def test_the_certificate_takes_nothing_from_the_machines_openssl_settings(leavin
     assert "added-by-the-machine" not in said
     assert said.count("X509v3 Basic Constraints") == 1 and "CA:FALSE" in said
     assert code(exchange(way, request(body=b"{}"))) == 200
+
+
+def test_a_connection_that_is_settled_at_once_is_taken_or_refused():
+    with socket.socket() as connection:
+        connection.setblocking(False)
+        way_out.connected(connection, 0)
+        assert connection.getblocking()
+        with pytest.raises(OSError) as raised:
+            way_out.connected(connection, errno.ENETUNREACH)
+        assert raised.value.errno == errno.ENETUNREACH
+
+
+def test_a_refused_caller_is_still_read_from_for_a_while(way, monkeypatch):
+    monkeypatch.setattr(way_out, "LINGER_SECONDS", 0.8)
+    with raw(way) as client:
+        client.sendall(b"CONNECT other.example:443 HTTP/1.1\r\n\r\n")
+        assert status(head(client)) == 403
+        for _ in range(2):
+            time.sleep(0.1)
+            client.sendall(b"more")
