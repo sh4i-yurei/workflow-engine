@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -136,6 +137,16 @@ def test_past_the_time_limit_it_is_not_answered_and_no_process_is_left(world, cl
         time.sleep(0.05)
     assert not alive(seen["pid"]) and not alive(seen["child"])
     assert world.log()[0]["outcome"] == "not answered"
+
+
+def test_a_worker_past_its_limit_is_killed_and_not_waited_out(world, cli, monkeypatch):
+    settings(monkeypatch, seconds=1)
+    world.plans(claude=[["sleep", 30]])
+    started = time.monotonic()
+    code, out, _ = cli("which port?", "--worker", "haiku")
+    assert code == 1 and out.startswith("NOT ANSWERED: haiku: no answer in 1 seconds")
+    assert time.monotonic() - started < 15
+    assert not alive(world.seen("claude")["pid"])
 
 
 @pytest.mark.parametrize(
@@ -544,13 +555,14 @@ class Endpoint(BaseHTTPRequestHandler):
     asked = []
     heard = []
     wait = 0
+    over = threading.Event()
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).asked.append(body)
         headers = {name.lower(): value for name, value in self.headers.items()}
         type(self).heard.append((self.path, headers, body))
-        time.sleep(type(self).wait)
+        type(self).over.wait(type(self).wait)
         status, reply = type(self).replies.pop(0)
         self.send_response(status)
         self.end_headers()
@@ -564,10 +576,16 @@ class Endpoint(BaseHTTPRequestHandler):
 def endpoint():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
     Endpoint.replies, Endpoint.asked, Endpoint.heard, Endpoint.wait = [], [], [], 0
+    Endpoint.over = threading.Event()
+    # Closing the server then waits for its handlers, so nothing one of them prints can
+    # land in a later case's standard error.
+    server.daemon_threads = False
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield f"http://127.0.0.1:{server.server_port}/v1"
+    Endpoint.over.set()
     server.shutdown()
+    server.server_close()
 
 
 def model(*calls, content=None):
@@ -1328,6 +1346,19 @@ def test_the_log_has_the_time_in_utc_and_how_long_it_took(world, cli, monkeypatc
     record = Path(line["record"])
     assert record.parent.parent == world.state() / "runs"
     assert record.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_the_log_has_the_seconds_to_one_place(world, cli, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(ask, "time", types.SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+
+    def takes_a_while(*_):
+        clock[0] += 1.26
+        return "haiku", [("haiku", "gave up")], None
+
+    monkeypatch.setattr(ask, "answered_by", takes_a_while)
+    cli("which port?", "--worker", "haiku")
+    assert world.log()[0]["seconds"] == 1.3
 
 
 def test_a_log_line_that_cannot_be_checked_keeps_no_file_names(world, cli, monkeypatch):

@@ -797,6 +797,23 @@ def test_a_search_stops_at_the_first_file_that_is_already_too_long(world, server
     assert "\n[not every matching file" in said
 
 
+def test_a_batch_is_full_only_when_its_files_reach_its_size(world, server, tmp_path, monkeypatch):
+    notes = [world.write(f"{n}.md", "needle\n", folder=tmp_path / str(n)) for n in (1, 2)]
+    reader = server(*(note.parent for note in notes))
+    # The first file is one byte short of a batch, so both are looked at together.
+    monkeypatch.setattr(reader_server, "SEARCH_BATCH", notes[0].stat().st_size + 1)
+    monkeypatch.setattr(reader_server, "CAP", len(str(notes[0])) - 1)
+    said = ok(reader, "search", pattern="needle", files_only=True)
+    assert "not every matching file was looked at" not in said
+
+
+def test_a_search_reads_bytes_as_they_are_whatever_the_callers_locale(world, server, monkeypatch):
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    note = world.write("latin.md", "")
+    note.write_bytes(b"caf\xe9 needle\n")
+    assert f"{note}:1:" in ok(server(), "search", pattern="caf.* needle")
+
+
 def test_a_cut_search_says_how_to_narrow_it(world, server, monkeypatch):
     world.write("many.txt", "needle\n" * 100)
     monkeypatch.setattr(reader_server, "CAP", 200)
