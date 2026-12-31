@@ -57,6 +57,10 @@ WINDOW = 9800
 REFUSALS = 2
 
 SHAPE = "refused: give found as true or false, answer as text, and quotes as a list of address and quote."
+NO_CREDITS = "Firecrawl refused: the credits are used up (402)"
+TOO_MANY = "Firecrawl refused: too many requests (429)"
+STATUSES = {402: NO_CREDITS, 429: TOO_MANY}
+UNKNOWN_ADDRESS = "(an address that no result has)"
 PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
 
@@ -101,11 +105,12 @@ def within(seconds, work):
 
 
 def refusal_in(text):
-    """The plain words for a refusal that Firecrawl put inside an answer, or None."""
-    if re.search(r"\b402\b|insufficient credits", text, re.IGNORECASE):
-        return "Firecrawl refused: the credits are used up (402)"
-    if re.search(r"\b429\b|rate limit", text, re.IGNORECASE):
-        return "Firecrawl refused: too many requests (429)"
+    """The plain words for a refusal of Firecrawl's own, told by its wording, or None. A
+    number alone says nothing: a page's own error can hold 402 or 429."""
+    if re.search(r"insufficient credits|payment required: insufficient|mcp_credits_exhausted", text, re.IGNORECASE):
+        return NO_CREDITS
+    if re.search(r"rate limit exceeded|concurrency limit reached", text, re.IGNORECASE):
+        return TOO_MANY
     return None
 
 
@@ -138,7 +143,7 @@ class Firecrawl:
         try:
             return within(REQUEST_SECONDS, lambda: self.post(message))
         except urllib.error.HTTPError as error:
-            raise Failed(refusal_in(str(error.code)) or f"Firecrawl answered {error.code}") from None
+            raise Failed(STATUSES.get(error.code, f"Firecrawl answered {error.code}")) from None
         except UnicodeError:
             raise Failed("Firecrawl sent an answer that can't be read") from None
         except (OSError, http.client.HTTPException):
@@ -204,12 +209,26 @@ def strings(value):
             yield from strings(each)
 
 
+def identity(value):
+    """(the address to print, every address to quote by) for a part of a result that says
+    what it is, or (None, []): a page by its URL, a paper by its ids."""
+    names = [value.get(key) for key in ("url", "sourceURL", "primaryId")]
+    ids = value.get("ids")
+    for kind, each in ids.items() if isinstance(ids, dict) else ():
+        names += [f"{kind}:{one}" for one in strings(each)]
+        if kind == "arxiv":
+            names += [f"https://arxiv.org/abs/{one}" for one in strings(each)]
+    names.append(value.get("paperId"))
+    names = [name for name in names if isinstance(name, str) and name]
+    return (names[0] if names else None), names
+
+
 def entries(value):
-    """(address, text) for each part of a result that has an address of its own."""
+    """(address, addresses, text) for each part of a result that says what it is."""
     if isinstance(value, dict):
-        address = value.get("url") or value.get("sourceURL")
-        if isinstance(address, str):
-            yield address, "\n".join(strings(value))
+        address, names = identity(value)
+        if address:
+            yield address, names, "\n".join(strings(value))
             return
         value = list(value.values())
     if isinstance(value, list):
@@ -218,8 +237,8 @@ def entries(value):
 
 
 def read_result(text, asked):
-    """What a result says: (the text to show, [(address, text) to quote from], the page read
-    or None, the credits)."""
+    """What a result says: (the text to show, [(address, addresses, text) to quote from],
+    the page read or None, the credits)."""
     try:
         value = json.loads(text)
     except ValueError:
@@ -234,8 +253,9 @@ def read_result(text, asked):
         address = about.get("sourceURL") or about.get("url") or asked
         title = about.get("title") or ""
         shown = f"PAGE {address} | {title}\n{value['markdown']}"
-        names = {name for name in (asked, address, about.get("url")) if isinstance(name, str)}
-        return shown, [(name, f"{title}\n{value['markdown']}") for name in names], address, credits
+        names = [name for name in (address, asked, about.get("url")) if isinstance(name, str)]
+        records = [(address, names, f"{title}\n{value['markdown']}")] if names else []
+        return shown, records, address, credits
     # The providers Firecrawl offers to sell along with a search.
     value.pop("tools", None)
     return json.dumps(value, indent=1, ensure_ascii=False), list(entries(value)), None, credits
@@ -347,7 +367,16 @@ OWN = [
             {
                 "found": {"type": "boolean"},
                 "answer": {"type": "string"},
-                "quotes": {"type": "array", "items": schema({"address": {"type": "string"}, "quote": {"type": "string"}}, ["address", "quote"])},
+                "quotes": {
+                    "type": "array",
+                    "items": schema(
+                        {
+                            "address": {"type": "string", "description": "a page's address, a paper's id such as arxiv:1706.03762, or a result's name such as r2"},
+                            "quote": {"type": "string"},
+                        },
+                        ["address", "quote"],
+                    ),
+                },
             },
             ["found", "answer", "quotes"],
         ),
@@ -419,23 +448,40 @@ class Web:
         result = self.firecrawl.request("tools/call", {"name": name, "arguments": arguments})
         text = self.firecrawl.hidden(flatten(result["content"]))
         if result.get("isError"):
-            refusal = refusal_in(text)
-            if refusal:
-                return self.failed(refusal)
+            # The model gets the error as it is; a refusal of Firecrawl's is also kept
+            # in plain words, for the seat when no answer comes.
+            self.fault = refusal_in(text)
             self.note()
             return text, True
         shown, records, page, credits = read_result(text, arguments.get("url"))
-        for address, words in records:
-            self.texts.setdefault(plain_address(address), []).append(words)
+        # A passage read names no paper: it is the one that was asked for.
+        paper = arguments.get("paperId")
+        if not records and isinstance(paper, str) and paper:
+            records = [(paper, [paper], "\n".join([shown, *strings(parsed(text))]))]
+        for address, names, words in records:
+            for named in names:
+                self.quotable(named, address, words)
+        self.fault = None
         if page and page not in self.pages:
             self.pages.append(page)
         self.credits += credits
         self.note()
+        if len(shown) <= SHOWN and records:
+            return shown, False
+        # A long result is kept for look, and one with no address of its own needs a name
+        # to be quoted by.
+        self.kept.append(shown)
+        number = len(self.kept)
+        source = records[0][0] if page and records else f"r{number} ({name})"
+        self.quotable(f"r{number}", source, "\n".join([shown, *strings(parsed(text))]))
         if len(shown) > SHOWN:
-            self.kept.append(shown)
-            number = len(self.kept)
-            shown = f"{shown[:PART]}\n[... this is r{number}, {len(shown)} characters in all. Use look with result r{number} to read more of it.]"
-        return shown, False
+            return f"{shown[:PART]}\n[... this is r{number}, {len(shown)} characters in all. Use look with result r{number} to read more of it.]", False
+        return f"{shown}\n[This result is r{number}. Quote it under that name.]", False
+
+    def quotable(self, name, address, words):
+        """Keep words to be quoted under this name; ``address`` is what gets printed."""
+        _, texts = self.texts.setdefault(plain_address(name), (" ".join(address.split()), []))
+        texts.append(words)
 
     def look(self, result, find, start):
         named = re.fullmatch(r"r([1-9][0-9]*)", str(result))
@@ -474,11 +520,13 @@ class Web:
             return SHAPE, True
         checked, wrong = [], []
         for each in quotes:
-            as_read = cut_out(each["quote"], self.texts.get(plain_address(each["address"]), []))
+            # The address printed is the one a result had, never the model's own text.
+            address, texts = self.texts.get(plain_address(each["address"]), (UNKNOWN_ADDRESS, []))
+            as_read = cut_out(each["quote"], texts)
             if as_read is None:
                 wrong.append(f"- {each['address']}: {each['quote']!r}")
             # None where the quote isn't on the page: only the page's own text is a quote.
-            checked.append({"address": each["address"], "quote": as_read})
+            checked.append({"address": address, "quote": as_read})
         if self.refusals < REFUSALS:
             if wrong:
                 self.refusals += 1
@@ -489,6 +537,14 @@ class Web:
                 return "refused: found is true, so give at least one quote that shows it.", True
         self.write("answer.json", {"found": found, "answer": answer.strip(), "quotes": checked})
         return "accepted. Stop now.", False
+
+
+def parsed(text):
+    """The JSON a text holds, or the text itself."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
 
 
 def scrape_arguments(arguments):
