@@ -1557,11 +1557,6 @@
     The empty answer used when no settings file is asked about spells its names key
     in capitals. Names are only read for each settings file in the answer, and it
     holds none.
-- mutant: tools.serena_front.xǁSerenaǁwork__mutmut_19
-  reason: >-
-    The thread stops taking jobs after one that the session's end cut short, in
-    place of skipping the rest. The end never clears, so every later job would be
-    skipped unanswered, and Serena is stopped after the loop either way.
 - mutant: tools.secret_text.xǁFinderǁ__init____mutmut_3
   reason: >-
     Before the first search the two places only have to describe an empty stretch, and from
@@ -1590,11 +1585,11 @@
   reason: >-
     The Serena that is asked again is started without the way to give up. It keeps
     its place, and only waiting for one asks whether to give up.
-- mutant: tools.serena_front.xǁSerenaǁnext__mutmut_8
+- mutant: tools.serena_front.xǁSerenaǁnext__mutmut_10
   reason: >-
     Stops an idle Serena at the idle time in place of just after it. The two differ
     only if the clock reads that exact number.
-- mutant: tools.serena_front.xǁSerenaǁnext__mutmut_10
+- mutant: tools.serena_front.xǁSerenaǁnext__mutmut_12
   reason: >-
     Makes room at the time a Serena is kept in place of just after it. The two
     differ only if the clock reads that exact number.
