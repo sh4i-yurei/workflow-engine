@@ -5,9 +5,11 @@ import datetime
 import io
 import json
 import os
+import re
 import runpy
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -19,8 +21,9 @@ from pathlib import Path
 
 import pytest
 
-from reader_world import MARK, ROOT, World, answer, call, fakes, script, some
+from reader_world import MARK, ROOT, World, answer, answered, call, fakes, script, some
 from test_secret_text import archive, real_scanner  # noqa: F401  (fixtures)
+from test_way_out import certificates, moonshot, refused_port, stand_in  # noqa: F401  (fixtures)
 from tools import ask, secret_text
 
 
@@ -542,12 +545,12 @@ def test_kimis_box_holds_its_program_its_state_and_one_folder(world):
     assert bound == [
         "/usr",
         "/etc",
-        "/run/systemd/resolve",
         str(world.home / ".npm-global"),
         str(world.home / ".kimi-code"),
         "/tmp/run/kimi",
     ]
-    assert "--clearenv" in box
+    assert "--clearenv" in box and "--unshare-net" in box
+    assert not [part for part in box if "resolve" in part]
 
 
 class Endpoint(BaseHTTPRequestHandler):
@@ -1114,7 +1117,7 @@ def test_kimis_sandbox_holds_no_more(world):
     home = world.home
     assert holds(ask.kimi_box(Path("/tmp/run/kimi"))) == {
         "ro": same("/usr", "/etc", home / ".npm-global"),
-        "ro_if_there": same("/run/systemd/resolve"),
+        "ro_if_there": [],
         "rw": same(home / ".kimi-code", "/tmp/run/kimi"),
         "tmpfs": ["/tmp", "/run", str(home)],
         "links": LINKS,
@@ -1128,7 +1131,7 @@ def test_kimis_sandbox_holds_no_more(world):
             "TERM": "dumb",
             "KIMI_CODE_TRUST_WORKSPACE": "1",
         },
-        "flags": ["--unshare-pid", "--unshare-ipc", "--die-with-parent", "--clearenv"],
+        "flags": ["--unshare-pid", "--unshare-ipc", "--unshare-net", "--die-with-parent", "--clearenv"],
         "command": [],
     }
 
@@ -1582,3 +1585,331 @@ def test_a_worktree_that_holds_the_home_folder_is_not_one(world, tmp_path):
     folders = ask.Folders(policy, home)
     assert folders.allowed == [repo]
     assert folders.worktree(above) is None
+
+
+# Kimi's own network
+
+API, CHAT = "api.kimi.ai", "/coding/v1/chat/completions"
+MODELS, TOKEN = "/coding/v1/models", "/api/oauth/token"
+
+
+def fetch(path=CHAT, method="POST", host=API, headers=None, body="{}", read=True):
+    return ["fetch", method, f"https://{host}{path}", headers or {}, body if method == "POST" else "", read]
+
+
+# What every good run of Kimi asks for and is refused.
+REFUSED_IN_A_GOOD_RUN = [fetch("/v1", host="telemetry-logs.kimi.ai"), fetch("/coding/v1/client_configs")]
+
+
+@pytest.fixture
+def outside(world, moonshot, monkeypatch):
+    """Moonshot's stand-in, behind the way out of the Kimi that ``ask`` starts."""
+    monkeypatch.setattr(ask, "KIMI_CONNECT", moonshot.connect)
+    return moonshot
+
+
+def test_kimi_reaches_moonshot_from_inside(world, cli, outside):
+    outside.replies[CHAT] = answered(body=b"a" * (1 << 20))
+    world.plans(kimi=[["proxy"], fetch(body=1 << 20), *good(world)])
+    code, out, err = cli("which port?", "--worker", "kimi")
+    assert code == 0, out + err
+    seen = world.seen("kimi")
+    assert seen.get("fetched") == [[200, 1 << 20]]
+    [got] = outside.requests
+    assert got["body"] == b"q" * (1 << 20)
+    proxy, use, extra = seen["proxy"]
+    assert re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]*", proxy)
+    assert use == "1" and extra == f"{seen['cwd']}/kimi/way.pem"
+
+
+def test_two_asks_at_once_each_reach_their_own_way_out(world, outside):
+    world.plans(kimi=[fetch(headers={"X-Msh-Way": "{proxy}"}), ["sleep", 1], *good(world)])
+    results = []
+
+    def one():
+        settings_ = {"default": "kimi", "fallback": "kimi", "workers": {"kimi": {"kind": "kimi", "model": "kimi-code/k3.2-flash"}}}
+        results.append(ask.ask("which port?", [(world.alpha, "")], settings=settings_, secret_names=[])[0])
+
+    threads = [threading.Thread(target=one) for _ in range(2)]
+    for each in threads:
+        each.start()
+    for each in threads:
+        each.join(60)
+    assert results == [0, 0]
+    ways = [dict(request["headers"]).get("X-Msh-Way") for request in outside.requests]
+    assert len(ways) == 2 and len(set(ways)) == 2
+
+
+def test_the_kimi_worker_uses_the_table(world, cli, outside, monkeypatch):
+    monkeypatch.setattr(ask, "KIMI_REACHES", {API: {("POST", "/only")}})
+    world.plans(kimi=[fetch(), fetch("/only"), *good(world)])
+    assert cli("which port?", "--worker", "kimi")[0] == 0
+    assert [status for status, _ in world.seen("kimi").get("fetched", [])] == [403, 200]
+    assert [r["path"] for r in outside.requests] == ["/only"]
+
+
+def gone(pid):
+    deadline = time.monotonic() + 5
+    while alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return not alive(pid)
+
+
+def hang(_request, connection):
+    """Never answers, and waits for the other side to close."""
+    with contextlib.suppress(OSError):
+        connection.recv(1)
+    return False
+
+
+@pytest.mark.parametrize(
+    ("steps", "replies", "reason"),
+    [
+        ([fetch()], "unreachable", f"couldn't reach {API} (ConnectionRefusedError)"),
+        ([fetch()], {CHAT: answered(401)}, f"{API} answered 401 to {CHAT}"),
+        (
+            [fetch(TOKEN, host="auth.kimi.ai"), fetch(MODELS, "GET"), *REFUSED_IN_A_GOOD_RUN, fetch()],
+            {CHAT: hang},
+            "the model didn't answer",
+        ),
+        ([fetch()], {}, "the model answered, but asked for nothing"),
+        ([fetch("/x", host="other.example")], {}, "refused other.example:443"),
+        ([], {}, "it never connected"),
+        ([["distrust", API]], {}, "it didn't accept the certificate"),
+        (
+            [fetch("/a%0ab" + "c" * 200 + "?key=1")],
+            {},
+            "refused api.kimi.ai" + ("/a%0ab" + "c" * 200)[: 80 - len(API)],
+        ),
+    ],
+    ids=["unreachable", "401", "model never answers", "answers and nothing more", "another host", "never connects", "refuses the certificate", "a long path"],
+)
+def test_a_kimi_that_gets_nowhere_makes_room_for_haiku(world, cli, outside, monkeypatch, steps, replies, reason):
+    monkeypatch.setattr(ask, "FIRST_CALL_SECONDS", 4)
+    if replies == "unreachable":
+        monkeypatch.setattr(ask, "KIMI_CONNECT", refused_port)
+    else:
+        outside.replies.update(replies)
+    after = REFUSED_IN_A_GOOD_RUN if steps and replies != {CHAT: hang} else []
+    world.plans(kimi=[["proxy"], *steps, *after, ["sleep", 60]], claude=good(world))
+    started = time.monotonic()
+    code, out, err = cli("which port?")
+    assert code == 0, out + err
+    assert time.monotonic() - started < 40
+    assert err == f"ask: kimi didn't start (no call to the reader in 4 seconds: {reason}); haiku answered\n"
+    assert gone(world.seen("kimi")["pid"])
+    assert world.log()[0]["worker"] == "haiku"
+
+
+def test_the_first_call_has_30_seconds():
+    assert ask.FIRST_CALL_SECONDS == 30
+
+
+def test_a_named_kimi_that_gets_nowhere_ends_with_the_reason(world, cli, monkeypatch):
+    monkeypatch.setattr(ask, "FIRST_CALL_SECONDS", 2)
+    world.plans(kimi=[["sleep", 60]], claude=good(world))
+    started = time.monotonic()
+    code, out, _ = cli("which port?", "--worker", "kimi")
+    assert code == 1
+    assert out.startswith("NOT ANSWERED: kimi: no call to the reader in 2 seconds: it never connected")
+    assert time.monotonic() - started < 40
+    assert world.seen("claude") is None
+
+
+def test_a_kimi_that_has_read_goes_on_to_the_time_limit(world, cli, monkeypatch):
+    monkeypatch.setattr(ask, "FIRST_CALL_SECONDS", 5)
+    world.plans(kimi=[call("read", path="guide.md"), ["sleep", 6], *good(world)])
+    assert cli("which port?", "--worker", "kimi")[0] == 0
+
+
+def test_haiku_may_make_its_first_call_later(world, cli, monkeypatch):
+    monkeypatch.setattr(ask, "FIRST_CALL_SECONDS", 1)
+    world.plans(claude=[["sleep", 2], *good(world)])
+    assert cli("which port?", "--worker", "haiku")[0] == 0
+
+
+def test_a_chat_worker_may_make_its_first_call_later(world, cli, monkeypatch, endpoint):
+    monkeypatch.setattr(ask, "FIRST_CALL_SECONDS", 1)
+    chat_settings(monkeypatch, endpoint)
+    cited = {"found": True, "answer": "8080.", "citations": [{"path": "guide.md", "line": 2, "contains": "port 8080"}]}
+    Endpoint.replies, Endpoint.wait = [model(("answer", json.dumps(cited)))], 2
+    assert cli("which port?", "--worker", "local")[0] == 0
+
+
+def test_a_limit_past_the_time_limit_changes_nothing(world, cli, monkeypatch):
+    settings(monkeypatch, seconds=2)
+    world.plans(kimi=[["sleep", 60]])
+    assert cli("which port?", "--worker", "kimi")[1].startswith("NOT ANSWERED: kimi: no answer in 2 seconds")
+
+
+def of_the_run(run):
+    """The processes whose command names something in this run's folder."""
+    found = []
+    for each in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            if str(run).encode() in each.read_bytes():
+                found.append(int(each.parent.name))
+        except OSError:
+            pass
+    return [pid for pid in found if alive(pid)]
+
+
+def none_left(run):
+    deadline = time.monotonic() + 5
+    while of_the_run(run) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return not of_the_run(run)
+
+
+def half_an_answer(_request, connection):
+    connection.sendall(b"HTTP/1.1 200 X\r\nContent-Length: 10\r\n\r\nhalf")
+
+
+@pytest.mark.parametrize("end", ["answer", "time limit", "crash"])
+def test_nothing_is_left_when_an_ask_ends_half_way_through_an_answer(world, cli, outside, monkeypatch, end):
+    if end == "time limit":
+        settings(monkeypatch, seconds=5)
+    outside.replies[CHAT] = half_an_answer
+    last = {"answer": good(world), "time limit": [["sleep", 60]], "crash": [["crash"]]}[end]
+    world.plans(kimi=[fetch(read=False), *last])
+    code = cli("which port?", "--worker", "kimi")[0]
+    seen = world.seen("kimi")
+    assert code == (0 if end == "answer" else 1)
+    assert seen.get("half") == [4]
+    assert outside.closed.acquire(timeout=5)
+    assert none_left(seen["cwd"])
+
+
+def test_nothing_is_left_after_a_signal_half_way_through_an_answer(world, outside, tmp_path):
+    outside.replies[CHAT] = half_an_answer
+    world.plans(kimi=[fetch(read=False), ["sleep", 60]])
+    start = tmp_path / "start.py"
+    start.write_text(
+        f"import socket, sys; sys.path.insert(0, {str(ROOT)!r})\n"
+        "from tools import ask, secret_text\nfrom pathlib import Path\n"
+        f"secret_text.PROGRAM = Path({str(world.scanner)!r})\n"
+        "def connect(host, register):\n"
+        "    connection = socket.socket()\n"
+        "    register(connection)\n"
+        f"    connection.connect(('127.0.0.1', {outside.port}))\n"
+        "    return connection\n"
+        "ask.KIMI_CONNECT = connect\n"
+        "sys.exit(ask.main(['which port?', '--worker', 'kimi']))\n"
+    )
+    process = subprocess.Popen([sys.executable, str(start)], stdout=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 30
+    while "half" not in (world.seen("kimi") or {}) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    seen = world.seen("kimi")
+    try:
+        assert seen.get("half") == [4] and of_the_run(seen["cwd"])
+    finally:
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=20)
+    assert outside.closed.acquire(timeout=5)
+    assert none_left(seen["cwd"]) and not Path(seen["cwd"]).exists()
+
+
+@pytest.mark.parametrize("fault", ["", "502"], ids=["answered", "502"])
+def test_what_the_way_out_sees_is_not_kept(world, cli, outside, monkeypatch, fault):
+    if fault:
+        monkeypatch.setattr(ask, "KIMI_CONNECT", refused_port)
+    secret = {"Authorization": "Bearer planted-sign-in"}
+    world.plans(kimi=[fetch(headers=secret, body="planted-question-text"), *good(world)])
+    code, out, err = cli("which port?", "--worker", "kimi")
+    assert code == 0, out + err
+    assert [status for status, _ in world.seen("kimi").get("fetched", [])] == [502 if fault else 200]
+    record = Path(world.log()[0]["record"]).read_text()
+    kept = out + err + record + json.dumps(world.log())
+    assert "planted" not in kept
+
+
+@pytest.mark.parametrize("fault", ["missing", "fails"])
+def test_haiku_answers_when_the_certificate_cannot_be_made(world, cli, monkeypatch, fault):
+    openssl = world.home / ".npm-global/bin/openssl"
+    if fault == "fails":
+        openssl.write_text("#!/bin/sh\nexit 1\n")
+        openssl.chmod(0o755)
+    else:
+        real = ask.way_out.subprocess.run
+
+        def absent(command, *more, **named):
+            if command[0] == "openssl":
+                raise FileNotFoundError(2, "No such file or directory", "openssl")
+            return real(command, *more, **named)
+
+        monkeypatch.setattr(ask.way_out.subprocess, "run", absent)
+    world.plans(kimi=good(world), claude=good(world))
+    code, out, err = cli("which port?")
+    assert code == 0, out + err
+    assert "its certificate can't be made" in err and "haiku answered" in err
+    assert world.seen("kimi") is None
+
+
+@pytest.mark.parametrize(
+    ("end", "reason"),
+    [
+        (["exit", 3], "ended without an answer (exit 3)"),
+        (["crash"], "was killed by signal 9"),
+    ],
+)
+def test_the_program_in_between_keeps_how_kimi_ended(world, cli, end, reason):
+    world.plans(kimi=[["complain", "said on the way"], end])
+    out = cli("which port?", "--worker", "kimi")[1]
+    assert out.startswith(f"NOT ANSWERED: kimi: {reason}: said on the way\n")
+
+
+# Cases 1 and 2 need the real sandbox.
+
+NETWORK_PROBE = """
+import json, os, socket
+from pathlib import Path
+state = Path.home() / ".kimi-code"
+plan = json.loads((state / "probe.json").read_text())
+seen = {"certificates": 0, "keys": 0}
+try:
+    socket.create_connection(("127.0.0.1", plan["port"]), 2).close()
+    seen["direct"] = "connected"
+except OSError as error:
+    seen["direct"] = type(error).__name__
+seen["abstract"] = plan["abstract"] in Path("/proc/net/unix").read_text()
+try:
+    socket.getaddrinfo("api.kimi.ai", 443)
+    seen["lookup"] = "found"
+except OSError:
+    seen["lookup"] = "failed"
+for each in Path(".").rglob("*"):
+    if each.is_file():
+        data = each.read_bytes()
+        seen["certificates"] += b"BEGIN CERTIFICATE" in data
+        seen["keys"] += b"PRIVATE KEY-----" in data
+(state / "seen.json").write_text(json.dumps(seen))
+"""
+
+
+@really
+@pytest.mark.parametrize("closed", [True, False], ids=["its own network", "without it, to show the probe works"])
+def test_a_program_in_kimis_place_has_a_network_of_its_own(world, cli, monkeypatch, closed):
+    (world.home / ".npm-global/bin/bwrap").unlink()
+    script(world.home / ".npm-global/bin/kimi", NETWORK_PROBE)
+    if not closed:
+        real = ask.kimi_box
+        monkeypatch.setattr(ask, "kimi_box", lambda folder: [p for p in real(folder) if p != "--unshare-net"])
+    name = f"ask-test-{os.getpid()}-{some(8)}"
+    with socket.create_server(("127.0.0.1", 0)) as server, socket.socket(socket.AF_UNIX) as abstract:
+        abstract.bind("\0" + name)
+        abstract.listen()
+        server.settimeout(0.2)
+        (world.home / ".kimi-code/probe.json").write_text(json.dumps({"port": server.getsockname()[1], "abstract": name}))
+        cli("which port?", "--worker", "kimi")
+        seen = json.loads((world.home / ".kimi-code/seen.json").read_text())
+        connected = 0
+        with contextlib.suppress(TimeoutError):
+            while True:
+                server.accept()[0].close()
+                connected += 1
+    if closed:
+        assert seen == {"direct": "ConnectionRefusedError", "abstract": False, "lookup": "failed", "certificates": 1, "keys": 0}
+        assert connected == 0
+    else:
+        assert seen["direct"] == "connected" and seen["abstract"] and connected == 1

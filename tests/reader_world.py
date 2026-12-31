@@ -1,4 +1,5 @@
-"""A throwaway home for the reader: allowed and denied folders, stand-in programs and workers.
+"""A throwaway home for the reader: allowed and denied folders, stand-in programs and workers,
+and a stand-in for Moonshot.
 
 The stand-in bwrap runs the command unconfined, so the checks that the server makes itself are
 what these cases test. The case with the real bwrap is in test_ask.py.
@@ -10,10 +11,13 @@ from pathlib import Path
 import secrets
 import shutil
 import site
+import socket
+import ssl
 import string
 import subprocess
 import sys
 import tarfile
+import threading
 
 from tools import secret_text
 
@@ -45,7 +49,7 @@ os.execvpe(command[0], command, env)
 
 WORKER = r'''
 """A stand-in for claude and kimi: it does the steps the case wrote for it."""
-import json, os, stat, subprocess, sys, time
+import http.client, json, os, socket, ssl, stat, subprocess, sys, time
 from pathlib import Path
 
 kind = Path(sys.argv[0]).name
@@ -62,9 +66,44 @@ seen = {"argv": sys.argv[1:], "prompt": prompt, "env": sorted(os.environ), "cwd"
         "mode": stat.S_IMODE(os.stat(os.getcwd()).st_mode), "server": [server["command"], *server["args"]],
         "above": stat.S_IMODE(os.stat("..").st_mode), "results": [], "pid": os.getpid()}
 
+held = []
+
+def proxy():
+    host, port = os.environ["HTTPS_PROXY"].removeprefix("http://").rsplit(":", 1)
+    return host, int(port)
+
+def fetch(method, url, headers=None, body="", read=True):
+    """One request as Kimi would make it: through the proxy, trusting the certificate named."""
+    name, _, path = url.removeprefix("https://").partition("/")
+    context = ssl.create_default_context(cafile=os.environ["NODE_EXTRA_CA_CERTS"])
+    client = http.client.HTTPSConnection(*proxy(), context=context, timeout=60)
+    client.set_tunnel(name, 443)
+    body = b"q" * body if isinstance(body, int) else body.encode()
+    headers = {k: v.replace("{proxy}", os.environ["HTTPS_PROXY"]) for k, v in (headers or {}).items()}
+    try:
+        client.request(method, "/" + path, body or None, headers)
+        got = client.getresponse()
+        if not read:
+            # Left half read, and open.
+            seen.setdefault("half", []).append(len(got.read(4)))
+            held.extend([client, got])
+            return [got.status, 4]
+        return [got.status, len(got.read())]
+    except (OSError, http.client.HTTPException) as error:
+        return [type(error).__name__, 0]
+
+def distrust(name):
+    client = socket.create_connection(proxy())
+    client.sendall(f"CONNECT {name}:443 HTTP/1.1\r\n\r\n".encode())
+    client.recv(100)
+    try:
+        ssl.create_default_context().wrap_socket(client, server_hostname=name)
+    except OSError:
+        pass
+
 def save():
     # Written whole, then renamed: a case may read it while the worker still runs.
-    part = home / f"{kind}.part"
+    part = home / f"{kind}.{os.getpid()}.part"
     part.write_text(json.dumps(seen))
     part.replace(home / f"{kind}.json")
 
@@ -103,6 +142,14 @@ for step in plan:
         # Puts a folder where the socket was, which a plain removal can't take away.
         os.unlink(server["args"][-1])
         os.mkdir(server["args"][-1])
+    elif step[0] == "fetch":
+        seen.setdefault("fetched", []).append(fetch(*step[1:]))
+        save()
+    elif step[0] == "distrust":
+        distrust(step[1])
+    elif step[0] == "proxy":
+        seen["proxy"] = [os.environ.get(k) for k in ("HTTPS_PROXY", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS")]
+        save()
     elif step[0] == "spawn":
         seen["child"] = subprocess.Popen(["sleep", "60"]).pid
         save()
@@ -156,6 +203,104 @@ def fakes():
     }
     values["private key"] = key.splitlines()[1]
     return values, lines
+
+
+def certificate(folder, *names, authority=None):
+    """A certificate and its key for these names, signed by itself or by the authority."""
+    key, shown = folder / f"{names[0]}.key", folder / f"{names[0]}.pem"
+    command = ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+               "-nodes", "-keyout", str(key), "-out", str(shown), "-days", "1", "-subj", f"/CN={names[0]}"]
+    if authority:
+        command += ["-CA", str(authority[1]), "-CAkey", str(authority[0]),
+                    "-addext", "basicConstraints=critical,CA:FALSE",
+                    "-addext", "subjectAltName=" + ",".join(f"DNS:{name}" for name in names)]
+    else:
+        command += ["-addext", "keyUsage=critical,keyCertSign"]
+    subprocess.run(command, check=True, capture_output=True)
+    return key, shown
+
+
+class Moonshot:
+    """A server with TLS on the loopback that writes down each request it gets.
+
+    ``replies`` maps a path to a function of (request, connection) that answers it; any other
+    path gets a 200 with the path as its body.
+    """
+
+    def __init__(self, key, shown):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(shown, key)
+        self.context = context
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        self.requests, self.replies, self.connections, self.asked = [], {}, [], []
+        self.closed = threading.Semaphore(0)
+        self.threads = [threading.Thread(target=self.serve, daemon=True)]
+        self.threads[0].start()
+
+    def connect(self, host, register):
+        """What stands in for the way out's TCP connection to a host."""
+        self.asked.append(host)
+        connection = socket.socket()
+        register(connection)
+        connection.connect(("127.0.0.1", self.port))
+        return connection
+
+    def serve(self):
+        while True:
+            try:
+                plain, _ = self.listener.accept()
+            except OSError:
+                return
+            thread = threading.Thread(target=self.handle, args=(plain,), daemon=True)
+            self.threads.append(thread)
+            thread.start()
+
+    def handle(self, plain):
+        try:
+            with self.context.wrap_socket(plain, server_side=True) as connection:
+                self.connections.append(connection)
+                with connection.makefile("rb") as reader:
+                    while line := reader.readline():
+                        method, path, _ = line.decode().split(" ")
+                        headers = []
+                        while (header := reader.readline().decode().rstrip("\r\n")):
+                            name, _, value = header.partition(":")
+                            headers.append((name, value.strip()))
+                        length = dict((n.lower(), v) for n, v in headers).get("content-length", 0)
+                        request = {"method": method, "path": path, "headers": headers,
+                                   "body": reader.read(int(length))}
+                        self.requests.append(request)
+                        reply = self.replies.get(path, plainly)
+                        if reply(request, connection) is False:
+                            break
+        except OSError:
+            pass
+        finally:
+            self.closed.release()
+
+    def close(self):
+        self.listener.shutdown(socket.SHUT_RDWR)
+        self.listener.close()
+        for connection in self.connections:
+            try:
+                socket.socket.shutdown(connection, socket.SHUT_RDWR)
+            except OSError:
+                pass
+        for thread in self.threads:
+            thread.join(5)
+
+
+def answered(status=200, body=b"", headers=()):
+    def reply(_request, connection):
+        lines = [f"HTTP/1.1 {status} X", f"Content-Length: {len(body)}", *(f"{n}: {v}" for n, v in headers)]
+        connection.sendall(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
+
+    return reply
+
+
+def plainly(request, connection):
+    answered(body=request["path"].encode())(request, connection)
 
 
 def repository(folder, name):
