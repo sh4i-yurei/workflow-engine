@@ -11,6 +11,7 @@ import os
 import shutil
 import socket
 import ssl
+import subprocess
 import threading
 import time
 
@@ -783,3 +784,15 @@ def test_the_connection_to_the_host_ends_with_its_request(way, moonshot):
             assert code(response(connection)) == 200
             # The caller's connection is still open, and Moonshot's side is already closed.
             assert moonshot.closed.acquire(timeout=5)
+
+
+def test_the_certificate_takes_nothing_from_the_machines_openssl_settings(leaving, moonshot, tmp_path, monkeypatch):
+    # A machine's settings may add extensions of their own to every certificate.
+    settings_ = tmp_path / "openssl.cnf"
+    settings_.write_text("[req]\ndistinguished_name = dn\nx509_extensions = ext\n[dn]\n[ext]\nnsComment = added-by-the-machine\n")
+    monkeypatch.setenv("OPENSSL_CONF", str(settings_))
+    way = leaving(moonshot.connect)
+    said = subprocess.run(["openssl", "x509", "-noout", "-text", "-in", str(way.certificate)], capture_output=True, text=True, check=True).stdout
+    assert "added-by-the-machine" not in said
+    assert said.count("X509v3 Basic Constraints") == 1 and "CA:FALSE" in said
+    assert code(exchange(way, request(body=b"{}"))) == 200

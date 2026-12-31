@@ -208,14 +208,22 @@ def fakes():
 def certificate(folder, *names, authority=None):
     """A certificate and its key for these names, signed by itself or by the authority."""
     key, shown = folder / f"{names[0]}.key", folder / f"{names[0]}.pem"
-    command = ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-               "-nodes", "-keyout", str(key), "-out", str(shown), "-days", "1", "-subj", f"/CN={names[0]}"]
+    # Settings of its own: what a machine's add by default differs from one to the next.
     if authority:
-        command += ["-CA", str(authority[1]), "-CAkey", str(authority[0]),
-                    "-addext", "basicConstraints=critical,CA:FALSE",
-                    "-addext", "subjectAltName=" + ",".join(f"DNS:{name}" for name in names)]
+        hosts = ",".join(f"DNS:{name}" for name in names)
+        extensions = (f"basicConstraints = critical,CA:FALSE\nsubjectAltName = {hosts}\n"
+                      "subjectKeyIdentifier = hash\nauthorityKeyIdentifier = keyid\n")
     else:
-        command += ["-addext", "keyUsage=critical,keyCertSign"]
+        extensions = ("basicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n"
+                      "subjectKeyIdentifier = hash\n")
+    settings = folder / f"{names[0]}.cnf"
+    settings.write_text(f"[req]\nprompt = no\ndistinguished_name = name\nx509_extensions = shown\n"
+                        f"[name]\nCN = {names[0]}\n[shown]\n{extensions}")
+    command = ["openssl", "req", "-x509", "-config", str(settings), "-newkey", "ec",
+               "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+               "-keyout", str(key), "-out", str(shown)]
+    if authority:
+        command += ["-CA", str(authority[1]), "-CAkey", str(authority[0])]
     subprocess.run(command, check=True, capture_output=True)
     return key, shown
 
