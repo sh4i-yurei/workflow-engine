@@ -543,13 +543,11 @@ def close_dead_job_panes(adapter, actual, idle, now):
     time of the first such look, and the watch keeps it between its passes."""
     jobs_tabs = {
         tab["tab_id"]
-        for tab in _field(actual, "tabs", "herdr", list)
+        for tab in actual["tabs"]
         if JOBS.fullmatch(_label(tab, "tab"))
     }
-    panes = [
-        *_field(actual, "panes", "herdr", list),
-        *_field(actual, "unrestored", "herdr", list),
-    ]
+    # read_herdr has already checked that the snapshot's lists are lists.
+    panes = [*actual["panes"], *actual["unrestored"]]
     left = defaultdict(int)
     dead, still_idle = [], {}
     for pane in panes:

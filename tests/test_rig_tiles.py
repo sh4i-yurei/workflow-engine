@@ -5340,6 +5340,7 @@ def test_j9_a_pane_that_has_gone_does_not_end_the_pass(monkeypatch, capsys, when
     passes = watch_passes(monkeypatch, capsys, fake, [0, 300], {300: vanish})
     assert closed_after(passes) == [[], ["second"]]
     assert [a["pane_id"] for a in passes[1]["line"]["actions"]] == ["second"]
+    assert passes[1]["line"]["issues"] == []
 
 
 def test_j10_the_last_pane_of_a_workspace_stays(monkeypatch, capsys):
@@ -5623,3 +5624,114 @@ def test_a_pane_that_failed_to_close_still_counts_as_left(monkeypatch, capsys):
     assert passes[0]["line"]["issues"] == [
         {"pane": "one", "reason": "dead job pane not closed: close refused"}
     ]
+
+
+def test_a_pane_that_stays_does_not_stop_the_ones_after_it(monkeypatch, capsys):
+    tabs = [dict(JOBS_TAB), {"tab_id": "solo", "workspace_id": "w9", "label": "Jobs"}]
+    fake = JobsAdapter(
+        [keeper()],
+        [not_restored("alone", tab="solo", workspace="w9"), not_restored("gone")],
+        tabs=tabs,
+    )
+    watch_passes(monkeypatch, capsys, fake, [0])
+    assert fake.closed() == ["gone"]
+
+
+def test_a_busy_second_look_does_not_stop_the_ones_after_it(monkeypatch, capsys):
+    def change(fake):
+        fake.second_look["first"] = job("first", busy=True)
+
+    fake = JobsAdapter([job("first"), job("second"), keeper()])
+    watch_passes(monkeypatch, capsys, fake, [0, 300], {300: change})
+    assert fake.closed() == ["second"]
+
+
+def test_a_close_is_listed_beside_the_layout_actions():
+    fake = JobsAdapter([keeper()], [not_restored("gone")], rows=[seat("owner")])
+    result = run(fake, idle={})
+    assert [a["kind"] for a in result["actions"]] == [
+        "create_tab",
+        "report",
+        "close_pane",
+    ]
+
+
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        (("tabs", "label", 5), "tab: missing or invalid label"),
+        (("panes", "label", 5), "pane: missing or invalid label"),
+        (("panes", "workspace_id", 5), "pane: missing or invalid workspace_id"),
+    ],
+)
+def test_a_malformed_tab_or_job_pane_fails_the_pass_by_name(change, expected):
+    key, field, value = change
+
+    class ChangedSinceTheFirstRead(JobsAdapter):
+        reads = 0
+
+        def read_herdr(self):
+            self.reads += 1
+            if self.reads == 2:
+                self.state[key][0][field] = value
+            return super().read_herdr()
+
+    fake = ChangedSinceTheFirstRead([job("j1"), keeper()])
+    with pytest.raises(ValueError) as error:
+        run(fake, idle={})
+    assert str(error.value) == expected
+
+
+def test_a_malformed_second_look_is_reported_by_name():
+    fake = JobsAdapter([job("j1"), keeper()])
+    idle = {}
+    run(fake, idle=idle, now=0)
+    fake.second_look["j1"] = {**job("j1"), "label": 5}
+    assert run(fake, idle=idle, now=300)["issues"] == [
+        {
+            "pane": "j1",
+            "reason": "dead job pane not closed: pane: missing or invalid label",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "detail, expected",
+    [
+        ({"label": "p-owner: item job"}, "pane get: missing or invalid tab_id"),
+        ({"tab_id": "jobs", "label": 5}, "pane get: missing or invalid label"),
+    ],
+)
+def test_a_malformed_unrestored_pane_is_reported_by_name(
+    monkeypatch, detail, expected
+):
+    herdr_fake(monkeypatch, {"p1": ({**detail, "restore_error": NOT_RESTORED}, None)})
+    with pytest.raises(ValueError) as error:
+        rig_tiles.CLIAdapter().read_herdr()
+    assert str(error.value) == expected
+
+
+def test_the_second_look_asks_herdr_for_that_pane(monkeypatch):
+    calls = herdr_fake(monkeypatch, {"p1": ({"label": "x"}, idle_info())})
+    rig_tiles.CLIAdapter().read_pane("p1")
+    assert calls == [["pane", "get", "p1"], ["pane", "process-info", "--pane", "p1"]]
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({}, "pane get: missing or invalid result"),
+        ({"result": {}}, "pane get: missing or invalid pane"),
+    ],
+)
+def test_a_malformed_second_look_reply_is_reported_by_name(
+    monkeypatch, reply, expected
+):
+    def fake_run(command, **_):
+        payload = reply if command[2] == "get" else {"result": {}}
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(payload))
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", fake_run)
+    with pytest.raises(ValueError) as error:
+        rig_tiles.CLIAdapter().read_pane("p1")
+    assert str(error.value) == expected

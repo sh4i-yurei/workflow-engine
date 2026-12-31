@@ -346,41 +346,41 @@
   reason: >-
     Omitting the get default yields None for a process without args. None is
     not a list, so the same process is ignored.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁread_herdr__mutmut_218
+- mutant: tools.rig_tiles.xǁCLIAdapterǁ_add_processes__mutmut_21
   reason: >-
     _processes validates process_info before this second lookup. A missing or
     invalid process_info raises there with the original source label.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁread_herdr__mutmut_226
+- mutant: tools.rig_tiles.xǁCLIAdapterǁ_add_processes__mutmut_29
   reason: >-
     _processes validates process_info before this second lookup. Changing the
     second lookup's error label cannot change any reachable result.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁread_herdr__mutmut_227
+- mutant: tools.rig_tiles.xǁCLIAdapterǁ_add_processes__mutmut_30
   reason: >-
     _processes validates process_info before this second lookup. Changing the
     second lookup's error label cannot change any reachable result.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_521
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_540
   reason: >-
     _processes validates process_info before this second lookup. A missing or
     invalid process_info raises there with the original source label.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_529
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_548
   reason: >-
     _processes validates process_info before this second lookup. Changing the
     second lookup's error label cannot change any reachable result.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_530
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_549
   reason: >-
     _processes validates process_info before this second lookup. Changing the
     second lookup's error label cannot change any reachable result.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_596
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_615
   reason: >-
     When ending an attach, _processes validates process_info before this second
     lookup. A missing or invalid process_info raises there with the original
     source label.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_604
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_623
   reason: >-
     When ending an attach, _processes validates process_info before this second
     lookup. Changing the second lookup's error label cannot change any
     reachable result.
-- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_605
+- mutant: tools.rig_tiles.xǁCLIAdapterǁapply__mutmut_624
   reason: >-
     When ending an attach, _processes validates process_info before this second
     lookup. Changing the second lookup's error label cannot change any
