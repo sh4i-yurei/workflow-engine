@@ -1933,3 +1933,11 @@
 - mutant: tools.reader_server.xǁReaderǁserve__mutmut_22
   reason: >-
     Only methods that carry params read them.
+- mutant: tools.ask.x_chat_worker__mutmut_124
+  reason: >-
+    urllib.request.Request writes every header name as "Content-type", whatever the case it
+    was given, so the same bytes are sent.
+- mutant: tools.ask.x_chat_worker__mutmut_125
+  reason: >-
+    urllib.request.Request writes every header name as "Content-type", whatever the case it
+    was given, so the same bytes are sent.
