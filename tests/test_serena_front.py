@@ -67,6 +67,8 @@ class Seat:
         monkeypatch.setenv("HOME", str(tmp / "other-home"))
         monkeypatch.setattr(module, "PYTHON", Path(sys.executable))
         monkeypatch.setattr(module.support, "MANAGED", tmp / "managed")
+        monkeypatch.setattr(module.room, "FOLDER", tmp / "room")
+        monkeypatch.setattr(module.room, "KEEP", 0)
         self.agents, self.n = [], 0
         self.agent = self.start_agent()
         read, write = os.pipe()
@@ -377,7 +379,7 @@ def test_76_the_view(seat, monkeypatch, which):
             "LANG": "C.UTF-8",
             "SERENA_HOME": "/tmp/serena",
         },
-        **{"SERENA_USAGE_REPORTING": "false", "UV_OFFLINE": "1", "UV_TOOL_DIR": "/tmp/serena/uv"},
+        **{"SERENA_USAGE_REPORTING": "false", "UV_OFFLINE": "1", "UV_TOOL_DIR": "/tmp/serena/uv", "TYPESCRIPT_MEMORY": "1024"},
     }
     given = start["given"]
     assert given["/tmp/serena/project/project.yml"] == {
@@ -714,8 +716,8 @@ def test_93_the_end_while_serena_starts(seat, monkeypatch):
 def test_94_the_end_just_before_a_rename_is_sent(seat, monkeypatch):
     real = module.Serena.start
 
-    def start(self, found):
-        real(self, found)
+    def start(self, *given):
+        real(self, *given)
         self.front.ending = True
 
     monkeypatch.setattr(module.Serena, "start", start)
@@ -1080,12 +1082,12 @@ def test_126_a_nested_package_with_linked_settings_keeps_its_files(package):
 def test_169_a_rename_asked_again_is_waited_for_when_the_session_ends(seat, monkeypatch):
     real, starts, reached, go = module.Serena.start, [], threading.Event(), threading.Event()
 
-    def held(self, languages):
-        starts.append(languages)
+    def held(self, *given):
+        starts.append(given)
         if len(starts) == 2:
             reached.set()
             go.wait(10)
-        return real(self, languages)
+        return real(self, *given)
 
     monkeypatch.setattr(module.Serena, "start", held)
     (seat.bin / "again").touch()
@@ -1097,3 +1099,218 @@ def test_169_a_rename_asked_again_is_waited_for_when_the_session_ends(seat, monk
     assert not ends.is_alive()
     got = seat.reply()
     assert (got["id"], got["result"]["content"][0]["text"]) == (asked, "did again é")
+
+
+def memory(start):
+    return start["env"].get("TYPESCRIPT_MEMORY")
+
+
+def test_186_an_idle_serena_is_stopped_and_started_again(seat, monkeypatch):
+    monkeypatch.setattr(module, "IDLE", 1)
+    for _ in range(3):  # each call counts as use
+        seat.call(checkout=seat.wt)
+        time.sleep(0.6)
+    assert len(seat.starts()) == 1
+    until(lambda: gone(seat.starts()[0]["pid"]))
+    assert seat.call(checkout=seat.wt) == "did None é"
+    assert len(seat.starts()) == 2
+
+
+def test_187_the_size_decides_the_place_and_the_memory(seat, monkeypatch):
+    monkeypatch.setattr(module.room, "LARGE", 3)
+    put(seat.wt, {"a.py": "x\n", "b.py": "x\n"})  # only TypeScript and JavaScript count
+    seat.call(checkout=seat.wt)
+    put(seat.main, {"b.ts": "x\n", "c.js": "x\n", "d.py": "x\n"})
+    held = [module.room.lock(f"ordinary-{n}") for n in range(4)]
+    seat.call(checkout=seat.main)  # it needs none of those
+    assert [memory(s) for s in seat.starts()] == ["1024", "6144"]
+    for fd in held:
+        if fd is not None:
+            os.close(fd)
+
+
+def test_188_an_idle_serena_makes_room_for_another(seat, monkeypatch):
+    monkeypatch.setattr(module.room, "PLACES", {"ordinary": 1, "large": 1})
+    seat.call(checkout=seat.wt)
+    assert seat.call(checkout=seat.main) == "did None é"
+    assert gone(seat.starts()[0]["pid"]) and not gone(seat.starts()[1]["pid"])
+
+
+def test_189_a_serena_that_is_answering_is_left_alone(seat, monkeypatch):
+    monkeypatch.setattr(module.room, "PLACES", {"ordinary": 1, "large": 1})
+    monkeypatch.setattr(module.room, "WAIT", 1)
+    first = seat.request(checkout=seat.wt, do="wait")
+    until(lambda: (seat.bin / "waiting").exists())
+    refused_id = seat.request(checkout=seat.main)
+    got = seat.reply()
+    assert (got["id"], got["result"]["isError"]) == (refused_id, True)
+    assert got["result"]["content"][0]["text"] == "the one of the laptop's places for a Serena on a checkout of this size stayed in use for 1 seconds. Try again later, or search the text instead"
+    (seat.bin / "go").touch()
+    assert seat.reply()["id"] == first
+    assert len(seat.starts()) == 1
+
+
+@pytest.mark.parametrize("how", ["cancelled", "ended"])
+def test_190_a_call_that_is_given_up_while_it_waits(seat, monkeypatch, how):
+    monkeypatch.setattr(module.room, "PLACES", {"ordinary": 1, "large": 1})
+    place = module.room.lock("ordinary-0")
+    asked = seat.request(checkout=seat.wt)
+    until(lambda: module.room.wanted("ordinary"))
+    if how == "cancelled":
+        seat.raw({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": asked}})
+        until(lambda: not module.room.wanted("ordinary"))
+        os.close(place)
+        assert seat.call(checkout=seat.wt) == "did None é"  # the first answer there is
+    else:
+        ends = end_in_the_background(seat)
+        ends.join(5)
+        assert not ends.is_alive()
+        os.close(place)
+        assert (seat.starts(), select.select([seat.replies], [], [], 0)[0]) == ([], [])
+
+
+def test_191_a_serena_that_ended_gives_its_place_back(seat):
+    seat.call(checkout=seat.wt)
+    os.kill(seat.starts()[0]["pid"], signal.SIGKILL)
+    until(lambda: (fd := module.room.lock("ordinary-0")) is not None and os.close(fd) is None)
+
+
+def test_192_a_start_that_fails_gives_its_place_back(seat, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "PYTHON", Path("/none"))
+        refused(seat, "Serena isn't installed", checkout=seat.wt)
+        until(lambda: (fd := module.room.lock("ordinary-0")) is not None and os.close(fd) is None)
+    assert seat.call(checkout=seat.wt) == "did None é"
+
+
+def test_193_the_list_of_tools_takes_no_place(seat):
+    held = [module.room.lock(f"{size}-{n}") for size, many in module.room.PLACES.items() for n in range(many)]
+    assert "result" in seat.ask("tools/list")
+    assert memory(seat.starts()[0]) is None
+    for fd in held:
+        os.close(fd)
+
+
+def test_195_only_one_idle_serena_makes_room(seat, monkeypatch):
+    monkeypatch.setattr(module.room, "PLACES", {"ordinary": 2, "large": 1})
+    git(seat.tmp, "clone", "-q", str(seat.main), "third")
+    for checkout in (seat.wt, seat.main):
+        seat.call(checkout=checkout)
+    leaves = module.room.lock("ordinary-leaving")  # as if another Serena were making room already
+    seat.request(checkout=seat.tmp / "third")
+    until(lambda: module.room.wanted("ordinary"))
+    time.sleep(1)
+    assert not any(gone(s["pid"]) for s in seat.starts())
+    os.close(leaves)
+    assert seat.reply()["result"]["isError"] is False
+    time.sleep(1)
+    assert [gone(s["pid"]) for s in seat.starts()].count(True) == 1
+
+
+def test_196_an_agent_keeps_its_serena_while_it_thinks(seat, monkeypatch):
+    monkeypatch.setattr(module.room, "PLACES", {"ordinary": 1, "large": 1})
+    monkeypatch.setattr(module.room, "KEEP", 2)
+    seat.call(checkout=seat.wt)
+    began = time.monotonic()
+    assert seat.call(checkout=seat.main) == "did None é"
+    assert 1.5 < time.monotonic() - began < 6
+
+
+def test_197_a_folder_that_cannot_be_read_any_more(seat):
+    """The place is given back, and calls are answered, though refused, until it can be read again."""
+    seat.call(checkout=seat.wt)
+    module.room.FOLDER.chmod(0)
+    try:
+        until(lambda: gone(seat.starts()[0]["pid"]))
+        asked = seat.request(checkout=seat.wt)
+        got = seat.reply()
+    finally:
+        module.room.FOLDER.chmod(0o700)  # also so that pytest can remove it
+    assert (got["id"], got["result"]["isError"]) == (asked, True)
+    assert "Permission denied" in got["result"]["content"][0]["text"]
+    assert seat.call(checkout=seat.wt) == "did None é"
+
+
+def test_198_a_serena_that_is_asked_again_keeps_its_place(seat, monkeypatch):
+    real, starts, reached, go = module.Serena.start, [], threading.Event(), threading.Event()
+
+    def held(self, *given):
+        starts.append(given)
+        if len(starts) == 2:
+            reached.set()
+            go.wait(10)
+        return real(self, *given)
+
+    monkeypatch.setattr(module.Serena, "start", held)
+    monkeypatch.setattr(module.room, "PLACES", {"ordinary": 1, "large": 1})
+    (seat.bin / "again").touch()
+    asked = seat.request("rename_symbol", checkout=seat.wt, do="again")
+    assert reached.wait(10)
+    free = module.room.lock("ordinary-0")
+    go.set()
+    if free is not None:
+        os.close(free)
+    assert free is None
+    got = seat.reply()
+    assert (got["id"], got["result"]["content"][0]["text"]) == (asked, "did again é")
+
+
+def test_199_a_serena_that_ended_gives_its_place_back_before_the_next_call_reads_the_settings(seat, monkeypatch):
+    real, reads, reached, go = module.Serena.settings, [], threading.Event(), threading.Event()
+
+    def held(self, *given):
+        reads.append(given)
+        if len(reads) == 2:
+            reached.set()
+            go.wait(10)
+        return real(self, *given)
+
+    monkeypatch.setattr(module.Serena, "settings", held)
+    monkeypatch.setattr(module.room, "PLACES", {"ordinary": 1, "large": 1})
+    seat.request(checkout=seat.wt, do="stop")
+    asked = seat.request(checkout=seat.wt)
+    assert reached.wait(10)
+    free = module.room.lock("ordinary-0")
+    if free is not None:
+        os.close(free)
+    go.set()
+    assert free is not None
+    assert "exit code 3" in seat.reply()["result"]["content"][0]["text"]
+    got = seat.reply()
+    assert (got["id"], got["result"]["content"][0]["text"]) == (asked, "did None é")
+
+
+def test_200_a_serena_that_could_not_be_started_holds_no_place(seat, monkeypatch):
+    """Also when the next call is queued already, and reading its settings takes long."""
+    reading, views = module.Serena.settings, module.view
+    reads, failing, reached, go, on = [], threading.Event(), threading.Event(), threading.Event(), []
+
+    def settings(self, *given):
+        reads.append(given)
+        if len(reads) == 2:
+            reached.set()
+            go.wait(10)
+        return reading(self, *given)
+
+    def view(*given):
+        if not on:
+            on.append(failing.wait(10))
+            raise module.Refused("no view")
+        return views(*given)
+
+    monkeypatch.setattr(module.Serena, "settings", settings)
+    monkeypatch.setattr(module, "view", view)
+    monkeypatch.setattr(module.room, "PLACES", {"ordinary": 1, "large": 1})
+    first = seat.request(checkout=seat.wt)
+    second = seat.request(checkout=seat.wt)
+    failing.set()
+    assert reached.wait(10)
+    free = module.room.lock("ordinary-0")
+    if free is not None:
+        os.close(free)
+    go.set()
+    assert free is not None
+    got = seat.reply()
+    assert (got["id"], got["result"]["content"][0]["text"]) == (first, "no view")
+    got = seat.reply()
+    assert (got["id"], got["result"]["content"][0]["text"]) == (second, "did None é")

@@ -103,6 +103,7 @@ def serena(monkeypatch):
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(importlib.metadata, "version", lambda name: seen.version if name == "serena-agent" else None)
     monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setenv("TYPESCRIPT_MEMORY", "1234")
     monkeypatch.delitem(sys.modules, "tools.serena_adapter", raising=False)
     seen.load = lambda: importlib.import_module("tools.serena_adapter")
     yield seen
@@ -208,8 +209,8 @@ def test_24_a_rename(editor, root):
 @pytest.mark.parametrize(
     "stock, want",
     [
-        ({"a": 1}, {"a": 1, "maxTsServerMemory": 6144, "tsserver": {"useSyntaxServer": "never"}}),
-        ({"tsserver": {"path": "/x", "useSyntaxServer": "auto"}}, {"maxTsServerMemory": 6144, "tsserver": {"path": "/x", "useSyntaxServer": "never"}}),
+        ({"a": 1}, {"a": 1, "maxTsServerMemory": 1234, "tsserver": {"useSyntaxServer": "never"}}),
+        ({"tsserver": {"path": "/x", "useSyntaxServer": "auto"}}, {"maxTsServerMemory": 1234, "tsserver": {"path": "/x", "useSyntaxServer": "never"}}),
     ],
 )
 def test_25_one_typescript_server(serena, stock, want):

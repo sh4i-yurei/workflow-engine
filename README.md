@@ -116,8 +116,23 @@ needs the container starts it again through `dev-container.service`.
 `rig-converge apply` adds missing seats only in pods that already have a running seat.
 It applies the declared auto permission posture to a new Claude seat and checks its
 launched process. A seat added by the command has a pending marker until that check
-passes. Existing seats, stopped pods, and undeployed pods are reported without
-changing them. A report-only difference does not make the command fail.
+passes, and a later run repairs a Claude seat that still has its marker and runs on its
+declared runtime. All other existing seats, stopped pods, and undeployed pods are
+reported without changing them. A report-only difference does not make the command fail.
+
+It also reports a running seat whose permissions differ from its team file. It checks each seat on
+the runtime it is on now, and prints one line for each difference with the commands that repair it:
+
+- **Mode.** A Claude seat must be in auto mode when its member's `permission_policy` is
+  `builtin:auto`, or when it has none and the rig's is. A member with another policy isn't checked.
+- **Deny rules.** A Claude seat must have every rule in its member's `claude_permissions.deny`. A
+  member declared as Codex has no such list, so while it runs on Claude it must have every rule in
+  `rigs/claude-rules/builder.json`, read from `origin/main`. Extra rules aren't reported.
+
+These lines are only a report. The tool never changes the mode or the rules of a seat it didn't
+add. Changing `rigs/claude-rules/builder.json` is a permission change, because it is the one list
+for every builder on Claude, so its pull request says so. A merge doesn't record the list on any
+seat; that is done for each seat with `rig seat set-permissions`, as the printed line shows.
 
 After this change is merged, install copies from the merged checkout on the host:
 
@@ -559,6 +574,8 @@ Every call, lookups included, is refused when:
 - The program that started the front isn't Claude Code or Codex, its process can't be read, it has no
   home folder, or its rules can't be read.
 - `bwrap` or Serena isn't installed, or Serena stops during the call. The next call starts it again.
+- Every place for a Serena stays in use for 180 seconds, or the folder of the places can't be read
+  or written. See "Limits" below.
 - Reading the checkout's TypeScript settings takes over 60 seconds, or fails. The answer says why,
   and the next call tries again.
 - TypeScript stops during the call, most likely because it ran out of memory. Its answer isn't given,
@@ -591,10 +608,23 @@ Time:
   but one that Serena is already making goes on.
 - A Serena that says nothing for 300 seconds is stopped.
 
-Memory: each checkout a session visits keeps its Serena until the session ends. The TypeScript server
-may use 6,144 MB. A checkout the size of OpenRig, with its packages installed, takes about 5.5 GB, and
-a first lookup there takes about a minute. In a checkout too large for the limit, every lookup of a
-name fails with `TypeScript stopped during this call`.
+Memory, and how many Serenas run at once:
+
+- A checkout is large when git lists 500 or more TypeScript and JavaScript files in it, and ordinary
+  otherwise. Over all agents on the laptop, there is one place for a Serena on a large checkout and
+  four for Serenas on ordinary ones. Neither size takes the other's places.
+- The TypeScript server may use 6,144 MB in a large checkout and 1,024 MB in an ordinary one. A
+  checkout the size of OpenRig, with its packages installed, takes about 5.5 GB, and a first lookup
+  there takes about a minute. In a checkout that needs more than its limit, every lookup of a name
+  fails with `TypeScript stopped during this call`.
+- A Serena that has had no call for 10 minutes is stopped. When another call waits for a place, one
+  that has had no call for 30 seconds is stopped to make room. The next call starts it again. A
+  Serena that is answering is never stopped.
+- A call waits up to 180 seconds for a place and is then refused with `all 4 of the laptop's places
+  for a Serena on a checkout of this size stayed in use for 180 seconds. Try again later, or search
+  the text instead`. For a large checkout it starts with `the one of the laptop's places`.
+- The places are locked files in `/run/user/<uid>/serena-front`, which only their owner can open. A
+  lock goes with the process that holds it, so a front that is killed leaves nothing to clear up.
 
 Stopping it:
 
