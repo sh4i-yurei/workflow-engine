@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from reader_world import UNDER_MUTATION
 from test_secret_text import archive, real_scanner  # noqa: F401  (fixtures)
 from test_web_server import KEY, PAGE, firecrawl, page, status  # noqa: F401  (fixtures)
 from tools import helper, secret_text
@@ -78,7 +79,9 @@ for step in steps:
 save()
 '''
 
-SERVER = """
+# Both programs below import tools from a script, so under mutation testing they start as
+# reader_world's do. A real mutant stays active in them.
+SERVER = UNDER_MUTATION + """
 import sys
 sys.path.insert(0, {root!r})
 from tools import web_server
@@ -150,7 +153,7 @@ class World:
         script = self.plan / "start.py"
         sets = "".join(f"helper.{name} = {value!r}\n" for name, value in changes.items())
         script.write_text(
-            f"import sys, tempfile\nsys.path.insert(0, {str(ROOT)!r})\n"
+            f"{UNDER_MUTATION}import sys, tempfile\nsys.path.insert(0, {str(ROOT)!r})\n"
             "from pathlib import Path\nfrom tools import helper, secret_text\n"
             f"tempfile.tempdir = {str(self.tmp)!r}\n"
             f"secret_text.PROGRAM = Path({str(self.scanner)!r})\n"
