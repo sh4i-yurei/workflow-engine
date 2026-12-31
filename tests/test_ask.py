@@ -717,8 +717,11 @@ def test_bad_worker_settings_are_refused(tmp_path, toml):
         (tmp_path / "agents/reader/workers.toml").write_text(toml)
         git("add", ".")
     git("commit", "-q", "--allow-empty", "-m", "x")
-    with pytest.raises(ask.gatherer.GathererError, match="workers.toml"):
+    with pytest.raises(ask.gatherer.GathererError, match="workers.toml") as raised:
         ask.load_workers(tmp_path, "HEAD")
+    if toml and "[workers.a]" in toml:
+        # The reason names what is wrong.
+        assert ("'b'" if 'fallback = "b"' in toml else "'a'") in str(raised.value)
 
 
 def test_kimi_without_its_list_cannot_start(world, cli):
@@ -1445,3 +1448,16 @@ def test_kimi_can_start_however_long_the_temporary_folders_path_is(world, cli, m
     assert code == 0, out
     # A temporary folder that leaves room for the socket is still the one used.
     assert Path(world.seen("kimi")["cwd"]).is_relative_to(base) == (len(str(base)) <= 77)
+
+
+def test_the_seats_project_comes_before_one_named_after_the_repository(world, cli, monkeypatch):
+    from reader_world import repository
+
+    long = repository(world.home / "Documents/a-repository-with-a-long-name", "a-repository-with-a-long-name")
+    projects = world.home / ".openrig/workspace/projects"
+    for name in ("openrig-team", long.name):
+        (projects / name / "missions").mkdir(parents=True)
+    monkeypatch.chdir(long)
+    world.plans(kimi=good(world))
+    cli("which port?")
+    assert lines_of_map(world)[1].startswith(f"- {projects / 'openrig-team/missions'} (")

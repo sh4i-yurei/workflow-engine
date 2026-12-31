@@ -208,14 +208,16 @@ class Folders:
         """The mission folder of the caller's OpenRig project: the project whose name
         starts the seat's name, or else the repository's."""
         projects = self.home / ".openrig/workspace/projects"
-        names = [
+        seats = [
             each.name
             for each in (projects.iterdir() if projects.is_dir() else ())
             if session.startswith(f"{each.name}-")
         ]
+        # The longest name that starts the seat's is its project.
+        names = sorted(seats, key=len, reverse=True)
         if repository:
             names.append(repository.name)
-        for name in sorted(names, key=len, reverse=True):
+        for name in names:
             folder = projects / name / "missions"
             if folder.is_dir() and inside(folder, self.allowed):
                 return folder
