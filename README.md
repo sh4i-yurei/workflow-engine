@@ -116,8 +116,23 @@ needs the container starts it again through `dev-container.service`.
 `rig-converge apply` adds missing seats only in pods that already have a running seat.
 It applies the declared auto permission posture to a new Claude seat and checks its
 launched process. A seat added by the command has a pending marker until that check
-passes. Existing seats, stopped pods, and undeployed pods are reported without
-changing them. A report-only difference does not make the command fail.
+passes, and a later run repairs a Claude seat that still has its marker and runs on its
+declared runtime. All other existing seats, stopped pods, and undeployed pods are
+reported without changing them. A report-only difference does not make the command fail.
+
+It also reports a running seat whose permissions differ from its team file. It checks each seat on
+the runtime it is on now, and prints one line for each difference with the commands that repair it:
+
+- **Mode.** A Claude seat must be in auto mode when its member's `permission_policy` is
+  `builtin:auto`, or when it has none and the rig's is. A member with another policy isn't checked.
+- **Deny rules.** A Claude seat must have every rule in its member's `claude_permissions.deny`. A
+  member declared as Codex has no such list, so while it runs on Claude it must have every rule in
+  `rigs/claude-rules/builder.json`, read from `origin/main`. Extra rules aren't reported.
+
+These lines are only a report. The tool never changes the mode or the rules of a seat it didn't
+add. Changing `rigs/claude-rules/builder.json` is a permission change, because it is the one list
+for every builder on Claude, so its pull request says so. A merge doesn't record the list on any
+seat; that is done for each seat with `rig seat set-permissions`, as the printed line shows.
 
 After this change is merged, install copies from the merged checkout on the host:
 
