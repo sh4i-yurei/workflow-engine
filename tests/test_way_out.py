@@ -111,13 +111,20 @@ def status(said):
     return int(said.split()[1]) if said else None
 
 
+def trusting(**named):
+    context = ssl.create_default_context(**named)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def tunnel(way, host=API):
     """A connection with TLS to the way out, as if it were the host."""
     client = raw(way)
     client.sendall(f"CONNECT {host}:443 HTTP/1.1\r\nHost: {host}:443\r\n\r\n".encode())
     said = head(client)
     assert status(said) == 200, said
-    context = ssl.create_default_context(cafile=str(way.certificate))
+    context = trusting(cafile=str(way.certificate))
+    context.set_alpn_protocols(["h2", "http/1.1"])
     return context.wrap_socket(client, server_hostname=host)
 
 
@@ -216,8 +223,9 @@ def test_an_answer_cut_off_never_ends_properly(way, moonshot, answer):
         got = http.client.HTTPResponse(connection)
         got.begin()
         assert got.status == 200
-        with pytest.raises((http.client.IncompleteRead, OSError)):
+        with pytest.raises((http.client.IncompleteRead, OSError)) as raised:
             got.read()
+        assert not isinstance(raised.value, TimeoutError)
     assert way.trouble == f"{API} cut its answer off"
 
 
@@ -272,56 +280,325 @@ def test_a_connect_to_anything_else_is_forbidden_and_nothing_is_connected(
 
 length = f"POST {CHAT} HTTP/1.1\r\nHost: {API}\r\n"
 
+UNREAD = f"refused a request to {API} that can't be read"
+
+
+def off_the_table(path=CHAT, status_=403):
+    return status_, f"refused {API}{path}"
+
+
+def unread(sent):
+    return sent, (400, UNREAD)
+
+
 REFUSED = {
-    "another host": request(host="other.example"),
-    "two hosts": request(headers=["Host: other.example"]),
-    "no host": f"POST {CHAT} HTTP/1.1\r\n\r\n".encode(),
-    "a host with a port": request(host=f"{API}:443"),
-    "a full address": request(path=f"https://{API}{CHAT}"),
-    "another path": request(path="/coding/v1/fetch"),
-    "a query": request(path=f"{CHAT}?x=1"),
-    "dots": request(path="/coding/v1/chat/../chat/completions"),
-    "capitals": request(path=CHAT.upper()),
-    "get where post": request("GET"),
-    "the other host's path": request(path=TOKEN),
-    "chunked": request(headers=["Transfer-Encoding: chunked"]) + b"0\r\n\r\n",
-    "two equal lengths": (
-        length + "Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}"
-    ).encode(),
-    "two lengths": (
-        length + "Content-Length: 2\r\nContent-Length: 3\r\n\r\n{} "
-    ).encode(),
-    "a negative length": (length + "Content-Length: -1\r\n\r\n").encode(),
-    "a signed length": (length + "Content-Length: +3\r\n\r\nabc").encode(),
-    "a grouped length": (length + "Content-Length: 0_3\r\n\r\nabc").encode(),
-    "an empty length": (length + "Content-Length:\r\n\r\n").encode(),
-    "a superscript length": (length + "Content-Length: ²\r\n\r\n").encode("latin-1"),
-    "too long a body": (
-        length + f"Content-Length: {32 * 1024 * 1024 + 1}\r\n\r\n"
-    ).encode(),
-    "a folded header": (length + "X-Msh-A: one\r\n two\r\n\r\n").encode(),
-    "a tab folded header": (length + "X-Msh-A: one\r\n\ttwo\r\n\r\n").encode(),
-    "a bare line feed": (
-        length + "X-Msh-A: one\nHost: other.example\r\n\r\n"
-    ).encode(),
-    "a space before the colon": (
-        length + "Transfer-Encoding : chunked\r\n\r\n"
-    ).encode(),
-    "a header without a colon": (length + "nonsense\r\n\r\n").encode(),
-    "a NUL in a value": (length + "X-Msh-A: a\0b\r\n\r\n").encode(),
-    "two spaces": f"POST  {CHAT} HTTP/1.1\r\nHost: {API}\r\n\r\n".encode(),
-    "another version": f"POST {CHAT} HTTP/1.0\r\nHost: {API}\r\n\r\n".encode(),
-    "an endless line": (length + "X-Msh-A: " + "a" * 70_000 + "\r\n\r\n").encode(),
-    "too many headers": (length + "X-Msh-A: 1\r\n" * 101 + "\r\n").encode(),
-    "a connect inside": f"CONNECT {API}:443 HTTP/1.1\r\nHost: {API}\r\n\r\n".encode(),
+    "another host": (request(host="other.example"), off_the_table()),
+    "two hosts": (request(headers=["Host: other.example"]), off_the_table()),
+    "no host": (f"POST {CHAT} HTTP/1.1\r\n\r\n".encode(), off_the_table()),
+    "a host with a port": (request(host=f"{API}:443"), off_the_table()),
+    "a full address": (request(path=f"https://{API}{CHAT}"), (403, f"refused https://{API}{CHAT}")),
+    "another path": (request(path="/coding/v1/fetch"), off_the_table("/coding/v1/fetch")),
+    "a query": (request(path=f"{CHAT}?x=1"), off_the_table()),
+    "dots": (
+        request(path="/coding/v1/chat/../chat/completions"),
+        off_the_table("/coding/v1/chat/../chat/completions"),
+    ),
+    "capitals": (request(path=CHAT.upper()), off_the_table(CHAT.upper())),
+    "get where post": (request("GET"), off_the_table()),
+    "the other host's path": (request(path=TOKEN), off_the_table(TOKEN)),
+    "a connect inside": (
+        f"CONNECT {API}:443 HTTP/1.1\r\nHost: {API}\r\n\r\n".encode(),
+        (403, f"refused {API}:443"),
+    ),
+    "chunked": (
+        request(headers=["Transfer-Encoding: chunked"]) + b"0\r\n\r\n",
+        off_the_table(status_=411),
+    ),
+    **{
+        name: ((length + lines).encode("latin-1"), off_the_table(status_=400))
+        for name, lines in {
+            "two equal lengths": "Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}",
+            "two lengths": "Content-Length: 2\r\nContent-Length: 3\r\n\r\n{} ",
+            "a negative length": "Content-Length: -1\r\n\r\n",
+            "a signed length": "Content-Length: +3\r\n\r\nabc",
+            "a grouped length": "Content-Length: 0_3\r\n\r\nabc",
+            "an empty length": "Content-Length:\r\n\r\n",
+            "a superscript length": "Content-Length: \xb2\r\n\r\n",
+        }.items()
+    },
+    **{
+        name: ((length + f"Content-Length: {size}\r\n\r\n").encode(), off_the_table(status_=413))
+        for name, size in {
+            "too long a body": 32 * 1024 * 1024 + 1,
+            "a length of eleven digits": "00000000002",
+        }.items()
+    },
+    **{
+        name: unread((length + lines + "\r\n\r\n").encode("latin-1"))
+        for name, lines in {
+            "a folded header": "X-Msh-A: one\r\n two",
+            "a tab folded header": "X-Msh-A: one\r\n\ttwo",
+            "a bare line feed": "X-Msh-A: one\nHost: other.example",
+            "a bare carriage return": "X-Msh-A: one\rtwo",
+            "a space before the colon": "Transfer-Encoding : chunked",
+            "a header without a colon": "nonsense",
+            "a NUL in a value": "X-Msh-A: a\0b",
+            "a form feed before a value": "X-Msh-A: \x0cb",
+        }.items()
+    },
+    "two spaces": unread(f"POST  {CHAT} HTTP/1.1\r\nHost: {API}\r\n\r\n".encode()),
+    "another version": unread(f"POST {CHAT} HTTP/1.0\r\nHost: {API}\r\n\r\n".encode()),
+    "a method that is no word": unread(f'P"ST {CHAT} HTTP/1.1\r\nHost: {API}\r\n\r\n'.encode()),
+    "no target": unread(f"POST  HTTP/1.1\r\nHost: {API}\r\n\r\n".encode()),
+    "a carriage return in the target": unread(f"POST /a\rb HTTP/1.1\r\nHost: {API}\r\n\r\n".encode()),
+    "an endless line": unread((length + "X-Msh-A: " + "a" * 70_000 + "\r\n\r\n").encode()),
+    "too many headers": unread((length + "X-Msh-A: 1\r\n" * 100 + "\r\n").encode()),
 }
 
 
-@pytest.mark.parametrize("sent", REFUSED.values(), ids=REFUSED)
-def test_a_request_that_is_not_in_the_table_is_refused(way, moonshot, sent):
+@pytest.mark.parametrize(("sent", "said"), REFUSED.values(), ids=REFUSED)
+def test_a_request_that_is_not_in_the_table_is_refused(way, moonshot, sent, said):
     got = exchange(way, sent)
-    assert code(got) in (400, 403, 411, 413), got
+    assert (code(got), way.trouble) == said
     assert moonshot.requests == [] and moonshot.asked == []
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        # With Host and Content-Length, a hundred headers.
+        request(headers=["X-Msh-A: 1"] * 98, body=b"{}"),
+        (length + "Content-Length: 0000000002\r\n\r\n{}").encode(),
+    ],
+    ids=["a hundred headers", "a length of ten digits"],
+)
+def test_what_is_just_within_a_limit_is_let_through(way, moonshot, sent):
+    assert code(exchange(way, sent)) == 200
+    assert moonshot.requests[0]["body"] == b"{}"
+
+
+class Pieces:
+    """A connection that gives what it is told to, a piece for each read."""
+
+    def __init__(self, *pieces):
+        self.pieces = list(pieces)
+
+    def recv(self, _size):
+        return self.pieces.pop(0) if self.pieces else b""
+
+
+def test_a_line_may_be_as_long_as_the_limit_and_no_longer():
+    longest = b"a" * (way_out.LINE_BYTES - 1) + b"\r"
+    assert way_out.Incoming(Pieces(longest, b"\n")).line() == longest[:-1]
+    with pytest.raises(way_out.Refused):
+        way_out.Incoming(Pieces(b"a" + longest, b"\n")).line()
+
+
+def test_a_value_loses_only_the_blanks_around_it(way, moonshot):
+    assert code(exchange(way, request(headers=["X-Msh-A: \t XvalueX \t"], body=b"{}"))) == 200
+    assert ("X-Msh-A", "XvalueX") in moonshot.requests[0]["headers"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "sent", "named"),
+    [
+        ("POST", CHAT, None, ["0"]),
+        ("POST", CHAT, "007", ["7"]),
+        ("GET", MODELS, None, []),
+        ("GET", MODELS, "0", ["0"]),
+    ],
+    ids=["a post without one", "written anew", "a get without one", "a get with one"],
+)
+def test_moonshot_is_told_the_length_by_the_way_out(way, moonshot, method, path, sent, named):
+    lines = [f"Content-Length: {sent}"] if sent else []
+    body = b"a" * int(sent or 0)
+    assert code(exchange(way, request(method, path, headers=lines) + body)) == 200
+    [seen] = moonshot.requests
+    ours = [("Host", API), *(("Content-Length", each) for each in named)]
+    assert seen["headers"] == ours
+
+
+def test_a_name_is_cut_at_its_first_question_mark_and_shows_only_printable_ascii():
+    assert way_out.shown("a b~?c?d") == "a b~"
+    assert way_out.shown("\x1f a~\x7f\xe9") == "? a~??"
+
+
+# What the caller is sent, to the byte
+
+
+def test_a_refusal_is_this(way):
+    with raw(way) as client:
+        client.sendall(b"CONNECT other.example:443 HTTP/1.1\r\n\r\n")
+        said = b""
+        while data := client.recv(100):
+            said += data
+    assert said == b"HTTP/1.1 403 Refused\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+
+
+def test_an_accepted_connect_is_answered_so_and_speaks_http_1_1(way):
+    with raw(way) as client:
+        client.sendall(f"CONNECT {API}:443 HTTP/1.1\r\n\r\n".encode())
+        assert head(client) == b"HTTP/1.1 200 Connection established\r\n\r\n"
+        context = trusting(cafile=str(way.certificate))
+        context.set_alpn_protocols(["h2", "http/1.1"])
+        with context.wrap_socket(client, server_hostname=API) as inside:
+            assert inside.selected_alpn_protocol() == "http/1.1"
+
+
+@pytest.mark.parametrize(
+    ("answer", "sent_on"),
+    [
+        (
+            b"HTTP/1.1 201 Made\r\nX-A: caf\xe9\r\nConnection: close\r\nX-B: one\r\n two\r\n"
+            b"Content-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 201 Made\r\nX-A: caf\xe9\r\nX-B: one  two\r\nContent-Length: 2\r\n\r\nok",
+        ),
+        (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n",
+        ),
+        (b"HTTP/1.1 204 Empty\r\n\r\n", b"HTTP/1.1 204 Empty\r\n\r\n"),
+        (b"HTTP/1.1 304 Same\r\n\r\n", b"HTTP/1.1 304 Same\r\n\r\n"),
+    ],
+    ids=["with a length", "chunked", "204", "304"],
+)
+def test_an_answer_is_sent_on_as_this(way, moonshot, answer, sent_on):
+    moonshot.replies[CHAT] = lambda _request, connection: connection.sendall(answer)
+    with tunnel(way) as connection:
+        connection.sendall(request(body=b"{}"))
+        said = b""
+        while len(said) < len(sent_on) and (data := connection.recv(1000)):
+            said += data
+        assert said == sent_on
+        # Nothing follows it, and the connection takes the next request.
+        connection.sendall(request(body=b"{}"))
+        assert status(head(connection)) == status(sent_on)
+
+
+# A caller that stays after it was refused
+
+
+@pytest.mark.parametrize("keeps_sending", [False, True], ids=["silent", "keeps sending"])
+def test_a_refused_caller_is_not_waited_for(way, monkeypatch, keeps_sending):
+    monkeypatch.setattr(way_out, "LINGER_SECONDS", 0.3)
+    with raw(way) as client:
+        client.sendall(b"CONNECT other.example:443 HTTP/1.1\r\n\r\n")
+        assert status(head(client)) == 403
+        deadline = time.monotonic() + 5
+        while keeps_sending and time.monotonic() < deadline:
+            try:
+                client.sendall(b"a")
+            except OSError:
+                break
+            time.sleep(0.05)
+        assert finished(way)
+        assert time.monotonic() < deadline
+
+
+def test_nothing_is_printed_about_a_connection_that_fails(way, monkeypatch):
+    printed = []
+    monkeypatch.setattr(threading, "excepthook", printed.append)
+    with tunnel(way) as connection:
+        connection.sendall((length + "Content-Length: 10\r\n\r\nhalf").encode())
+        socket.socket.shutdown(connection, socket.SHUT_WR)
+        assert finished(way)
+    assert printed == []
+
+
+# Making the certificate
+
+
+def test_making_the_certificate_says_nothing(leaving, moonshot, capfd):
+    leaving(moonshot.connect)
+    assert capfd.readouterr() == ("", "")
+
+
+def test_an_openssl_that_hangs_is_given_up(leaving, tmp_path, monkeypatch):
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "openssl").write_text("#!/bin/sh\nexec /usr/bin/sleep 20\n")
+    (folder / "openssl").chmod(0o755)
+    monkeypatch.setenv("PATH", str(folder))
+    monkeypatch.setattr(way_out, "CERTIFICATE_SECONDS", 1)
+    started = time.monotonic()
+    with pytest.raises(OSError, match="can't be made: TimeoutExpired"):
+        leaving(None)
+    assert time.monotonic() - started < 10
+
+
+def test_neither_side_speaks_a_tls_below_1_2(way):
+    assert way.inward.minimum_version == way.outward.minimum_version == ssl.TLSVersion.TLSv1_2
+
+
+# The usual TCP connection
+
+
+def only(*addresses):
+    return lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 0, "", each) for each in addresses]
+
+
+def test_a_name_with_no_address_is_an_error(monkeypatch):
+    monkeypatch.setattr(way_out.socket, "getaddrinfo", only())
+    with pytest.raises(OSError):
+        way_out.connect_tcp(API, way_out.Sockets().add)
+
+
+@contextlib.contextmanager
+def full_listener():
+    """A port whose queue is full, so that a connection to it stays half made."""
+    with socket.create_server(("127.0.0.1", 0), backlog=0) as server:
+        queued = []
+        for _ in range(3):
+            each = socket.socket()
+            each.setblocking(False)
+            each.connect_ex(server.getsockname())
+            queued.append(each)
+        try:
+            yield server.getsockname()
+        finally:
+            for each in queued:
+                each.close()
+
+
+def test_a_shut_stops_a_connection_that_is_still_being_made(monkeypatch):
+    group = way_out.Sockets()
+    with full_listener() as address:
+        monkeypatch.setattr(way_out.socket, "getaddrinfo", only(address))
+        later = threading.Timer(0.3, group.shut)
+        later.start()
+        started = time.monotonic()
+        with pytest.raises(OSError):
+            way_out.connect_tcp(API, group.add)
+        assert time.monotonic() - started < 3
+        later.join()
+
+
+def test_no_connection_is_started_after_a_shut(monkeypatch):
+    group = way_out.Sockets()
+    after_the_shut = []
+
+    class Watched(socket.socket):
+        def connect(self, address):
+            after_the_shut.append(group.shut_down)
+            return super().connect(address)
+
+        def connect_ex(self, address):
+            after_the_shut.append(group.shut_down)
+            return super().connect_ex(address)
+
+    def shut_as_it_registers(connection, *start):
+        group.add(connection, *start)
+        group.shut()
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setattr(way_out.socket, "getaddrinfo", only(server.getsockname()))
+        monkeypatch.setattr(way_out.socket, "socket", Watched)
+        with contextlib.suppress(OSError):
+            way_out.connect_tcp(API, shut_as_it_registers).close()
+        assert True not in after_the_shut
+        with pytest.raises(ConnectionAbortedError):
+            way_out.connect_tcp(API, group.add)
+        assert True not in after_the_shut
 
 
 def test_a_body_of_32_mib_is_let_through(way, moonshot):
@@ -449,7 +726,7 @@ def no_such_name(_host, _register):
     ],
 )
 def test_what_cannot_be_reached_is_a_502_and_the_next_request_works(
-    leaving, stand_in, fault, named
+    leaving, stand_in, monkeypatch, fault, named
 ):
     good = stand_in()
     bad = stand_in(fault if fault.startswith("another") else "good")
@@ -474,7 +751,8 @@ def test_what_cannot_be_reached_is_a_502_and_the_next_request_works(
             return connection
         return bad.connect(host, register)
 
-    way = leaving(connect, open_seconds=1)
+    monkeypatch.setattr(way_out, "OPEN_SECONDS", 1)
+    way = leaving(connect)
     try:
         assert code(exchange(way, request(body=b"{}"))) == 502
         assert way.trouble == f"couldn't reach {API} ({named})"
@@ -485,13 +763,14 @@ def test_what_cannot_be_reached_is_a_502_and_the_next_request_works(
         silent.close()
 
 
-def test_a_first_line_later_than_the_time_to_get_ready_is_passed_on(leaving, moonshot):
+def test_a_first_line_later_than_the_time_to_get_ready_is_passed_on(leaving, moonshot, monkeypatch):
     def slow(request_, connection):
         time.sleep(1)
         answered(body=b"late")(request_, connection)
 
     moonshot.replies[CHAT] = slow
-    got = exchange(leaving(moonshot.connect, open_seconds=0.3), request(body=b"{}"))
+    monkeypatch.setattr(way_out, "OPEN_SECONDS", 0.3)
+    got = exchange(leaving(moonshot.connect), request(body=b"{}"))
     assert got and got[2] == b"late"
 
 
@@ -499,6 +778,14 @@ def test_the_callers_proxy_is_not_used(way, moonshot, monkeypatch):
     for name in ("HTTPS_PROXY", "https_proxy"):
         monkeypatch.setenv(name, "http://127.0.0.1:1")
     assert code(exchange(way, request(body=b"{}"))) == 200
+
+
+def registering(kept):
+    def register(connection, start):
+        kept.append(connection)
+        start()
+
+    return register
 
 
 def test_the_usual_tcp_connection_tries_each_address_and_registers_it(monkeypatch):
@@ -514,14 +801,14 @@ def test_the_usual_tcp_connection_tries_each_address_and_registers_it(monkeypatc
             way_out.socket, "getaddrinfo", lambda *a, **k: asked.append((a, k)) or found
         )
         registered = []
-        with way_out.connect_tcp(API, registered.append) as connection:
+        with way_out.connect_tcp(API, registering(registered)) as connection:
             assert connection.getpeername() == server.getsockname()
         assert [c is connection for c in registered] == [False, True]
         assert registered[0].fileno() == -1
         assert asked == [((API, 443), {"type": socket.SOCK_STREAM})]
         found.pop()
         with pytest.raises(ConnectionRefusedError):
-            way_out.connect_tcp(API, registered.append)
+            way_out.connect_tcp(API, registering(registered))
 
 
 # What it writes down about itself
@@ -564,7 +851,7 @@ def test_a_caller_that_refuses_the_certificate_is_noted(way):
     client.sendall(f"CONNECT {API}:443 HTTP/1.1\r\n\r\n".encode())
     assert status(head(client)) == 200
     with pytest.raises(ssl.SSLCertVerificationError):
-        ssl.create_default_context().wrap_socket(client, server_hostname=API)
+        trusting().wrap_socket(client, server_hostname=API)
     client.close()
     deadline = time.monotonic() + 5
     while not way.refused_certificate and time.monotonic() < deadline:
@@ -674,6 +961,7 @@ def test_leaving_closes_everything_at_once(tmp_path, moonshot, under_way):
         if under_way == "a connection":
             assert done.wait(2)
         if under_way == "a lookup":
+            assert all(each.daemon for each in set(threading.enumerate()) - before)
             over.set()
             assert done.wait(5)
             assert late == [True] and moonshot.requests == []
