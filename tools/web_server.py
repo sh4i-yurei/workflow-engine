@@ -477,7 +477,8 @@ class Web:
             as_read = cut_out(each["quote"], self.texts.get(plain_address(each["address"]), []))
             if as_read is None:
                 wrong.append(f"- {each['address']}: {each['quote']!r}")
-            checked.append({"address": each["address"], "quote": each["quote"] if as_read is None else as_read, "checked": as_read is not None})
+            # None where the quote isn't on the page: only the page's own text is a quote.
+            checked.append({"address": each["address"], "quote": as_read})
         if self.refusals < REFUSALS:
             if wrong:
                 self.refusals += 1

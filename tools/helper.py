@@ -241,8 +241,8 @@ def printed(helper, answer, seconds, credits, cost):
     counted = f"{credits} credit{'' if credits == 1 else 's'}"
     sources = []
     for each in answer["quotes"]:
-        quote = f'"{each["quote"]}"'
-        sources += [each["address"], f"  {quote}" if each["checked"] else f"  not checked: {quote}"]
+        quote = each["quote"]
+        sources += [each["address"], "  not checked" if quote is None else f'  "{quote}"']
     parts = [f"helper {helper.name}: answered in {seconds:.0f} s, {counted}, {spent}\n{answer['answer']}"]
     if sources:
         parts.append("\n".join(sources))
