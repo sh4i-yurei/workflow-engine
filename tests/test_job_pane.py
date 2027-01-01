@@ -138,7 +138,8 @@ def calls(fake):
     )
 
 
-def start(extra=(), command=("true",)):
+def start(extra=(), command=("sleep", "30")):
+    """Start a job. It stays until the test ends, because its pane closes with it."""
     from tools import job_pane
 
     return job_pane.main(["start", *extra, "oq8", "checks", "job.log", "--", *command])
@@ -1279,7 +1280,7 @@ def test_r1_s4_seat_flag(fake, capsys):
     seed(fake, value)
     from tools import job_pane
 
-    assert job_pane.main(["start", "--seat", "backups-owner@platform", "oq8", "restore", "job.log", "--", "true"]) == 0
+    assert job_pane.main(["start", "--seat", "backups-owner@platform", "oq8", "restore", "job.log", "--", "sleep", "30"]) == 0
     result = handle(capsys)
     assert result["label"] == "backups-owner: oq8 restore"
     new = next(p for p in state(fake)["panes"] if p["pane_id"] == result["pane_id"])
@@ -1303,7 +1304,7 @@ def test_r1_t5_full_tabs(fake, capsys, monkeypatch):
         for n in range(4):
             value["panes"].append({**value["panes"][0], "pane_id": f"wK:pJ{index}{n}", "tab_id": tab_id})
     seed(fake, value)
-    assert job_pane.main(["start", "--cwd", d, "oq8", "checks", "job.log", "--", "true"]) == 0
+    assert job_pane.main(["start", "--cwd", d, "oq8", "checks", "job.log", "--", "sleep", "30"]) == 0
     result = handle(capsys)
     got = calls(fake)
     assert ["pane", "split"] not in [c["args"][:2] for c in got]
@@ -2044,7 +2045,7 @@ def test_a_checked_script_leaves_neither_pane_nor_copy(fake, capsys):
 
 def test_only_its_own_pane_closes(fake, capsys):
     before = [pane["pane_id"] for pane in state(fake)["panes"]]
-    assert start() == 0
+    assert start(command=("true",)) == 0
     assert closes(fake, handle(capsys))
     assert [pane["pane_id"] for pane in state(fake)["panes"]] == before
 
