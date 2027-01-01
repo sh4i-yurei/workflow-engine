@@ -7,6 +7,7 @@
 ~/.openrig/state/reader
 ~/.openrig/state/helpers
 ~/.cache
+/var/tmp
 ~/.claude
 !~/.claude/settings.json
 !~/.claude/settings.local.json
