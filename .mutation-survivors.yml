@@ -889,10 +889,6 @@
     exists, and the re-check before a stop never sees a protected seat, because
     the plan already left it out with the same options. Any non-empty reason
     leaves the seat alone in the same way.
-- mutant: tools.idle_stop.x_act__mutmut_40
-  reason: >-
-    The break that ends the stop loop at the cap is the last statement of act,
-    so returning there instead leaves the same calls and output.
 - mutant: tools.idle_stop.x_parse__mutmut_2
   reason: >-
     ArgumentParser treats add_help only for truth, and None is false like False,
@@ -922,37 +918,37 @@
     empty list. The code reads --rig only as no names meaning every rig, and
     --protect-rig only through "or" with the default protected rigs, and None
     and [] are both false there, so the same rigs are read and protected.
-- mutant: tools.idle_stop.x_raise_row__mutmut_28
+- mutant: tools.idle_stop.x_raise_row__mutmut_45
   reason: >-
     The prefix only changes the name of the temporary folder that holds the
     row's body for the moment rig queue create reads it. The folder is removed
     straight after, and the row, its body and the output are the same; only a
     test that pinned the temporary path could tell.
-- mutant: tools.idle_stop.x_raise_row__mutmut_29
+- mutant: tools.idle_stop.x_raise_row__mutmut_46
   reason: >-
     The prefix only changes the name of the temporary folder that holds the
     row's body for the moment rig queue create reads it. The folder is removed
     straight after, and the row, its body and the output are the same; only a
     test that pinned the temporary path could tell.
-- mutant: tools.idle_stop.x_raise_row__mutmut_30
+- mutant: tools.idle_stop.x_raise_row__mutmut_47
   reason: >-
     The prefix only changes the name of the temporary folder that holds the
     row's body for the moment rig queue create reads it. The folder is removed
     straight after, and the row, its body and the output are the same; only a
     test that pinned the temporary path could tell.
-- mutant: tools.idle_stop.x_raise_row__mutmut_34
+- mutant: tools.idle_stop.x_raise_row__mutmut_51
   reason: >-
     The file name only changes the temporary path passed to --body-file, which
     rig queue create reads and the folder's removal then deletes. The row, its
     body and the output are the same; only a test that pinned the temporary path
     could tell.
-- mutant: tools.idle_stop.x_raise_row__mutmut_35
+- mutant: tools.idle_stop.x_raise_row__mutmut_52
   reason: >-
     The file name only changes the temporary path passed to --body-file, which
     rig queue create reads and the folder's removal then deletes. The row, its
     body and the output are the same; only a test that pinned the temporary path
     could tell.
-- mutant: tools.idle_stop.x_raise_row__mutmut_41
+- mutant: tools.idle_stop.x_raise_row__mutmut_58
   reason: >-
     Python looks codec names up without regard to case, so "UTF-8" and "utf-8"
     name the same codec and write the same bytes.

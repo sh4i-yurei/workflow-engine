@@ -235,9 +235,12 @@ It follows two rules.
   anyone else, or for any other reason, is never woken. A seat this tool stopped is still
   woken after a reboot. `rigs-up` stops such a seat again when it restores the rigs, so
   the tool looks past the stops `rigs-up` records there to the stop before them. A seat
-  stopped by hand stays down. When a wake fails, the tool raises one row for Operator
-  naming the seat, the failed command and the cause of the wake, and tries again next
-  pass.
+  stopped by hand stays down. A wake that fails is tried once more at the end of the
+  pass, 20 seconds after the failure at the earliest. The tool reads the seat first: one
+  that runs by now isn't launched again and only gets the message. When the second try
+  fails too, the tool raises one row for Operator naming the seat, both failed commands
+  with their errors and the cause of the wake. When the seat can't be read, the pass
+  ends with exit 1 and writes no row. The next pass tries again.
 
 A Pi seat with parked rows is never stopped. Pi can take its reminders on the queue
 instead of in its pane, so a timer that fires at a stopped Pi seat might never show up as
