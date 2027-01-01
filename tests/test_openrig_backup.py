@@ -475,6 +475,5 @@ def test_no_file_stays_open(tmp_path, disk, failing, result):
     _, fail = disk
     if failing:
         fail[failing] = errno.EIO
-    dest = tmp_path.resolve() / "copies"
-    assert run(large_database(tmp_path), dest) == result
-    assert open_in(dest) == []
+    assert run(large_database(tmp_path), tmp_path / "copies") == result
+    assert open_in(tmp_path.resolve()) == []  # the source database too
