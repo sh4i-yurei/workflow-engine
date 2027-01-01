@@ -401,6 +401,34 @@ the pane stays, and `run` or `job-pane close` closes it.
 acts as the seat that started it, so tools such as `rig whoami` work in it, and a job run with
 `--agent` doesn't.
 
+### Heavy jobs wait for room
+
+A heavy job is one that can fill the laptop, such as a whole test suite or a mutation run. It
+opens its pane at once and waits in it until all of these hold: no heavy job that asked earlier,
+of any seat, is still waiting; no heavy job that still runs was started in the last two minutes;
+the load of the last minute is at most the number of processors; and at least 6 GB of memory are
+available. A job that has been first in line for 20 minutes while no other heavy job ran, or for
+an hour while one did, starts all the same, if 3 GB are available. The pane and the log say why a
+job waits, and when it starts. `job-pane wait --timeout-seconds` counts from the start of the
+job. `job-pane queue` lists the heavy jobs, the running ones first.
+
+A job is heavy with `--heavy`, or when its own words, or those of the shell script or `bash -c`
+text that it runs, say so: `mutmut run`, `stryker run`, `ci-workflows/scripts/rehearse`, and
+`pytest` or `vitest` without a file. Of a script only the first megabyte is read, line by line. A
+script that starts another script, a Python script, and `npm test`, `npm run build` or
+`make test` aren't seen, so give those `--heavy`. `--light "reason"` starts a job at once that
+would count as heavy. A heavy job started inside a running one doesn't wait either.
+
+Every heavy job runs on two thirds of the processors, so one that starts a worker for each still
+leaves some for OpenRig and everything else. That limit doesn't reach a job inside a heavy one
+that isn't heavy itself, because herdr starts its pane, nor anything that a service starts, such
+as a container. A server that a heavy job leaves running keeps the limit, so a heavy job must
+never start OpenRig's daemon, herdr or a tmux server. mutmut counts all processors, and so starts
+more workers than the job may use.
+
+Each waiting or running job has a file in `job-pane/` in the user's runtime folder, and
+`~/.openrig/state/heavy-jobs/` logs how long each one waited and each use of `--light`.
+
 ### Where a job may write
 
 A job runs inside `bwrap`. It can read everything, and it can write only in the folders listed in

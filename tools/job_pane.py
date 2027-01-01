@@ -13,9 +13,11 @@ import re
 import secrets
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 
 
@@ -23,6 +25,69 @@ import unicodedata
 LIST = "~/.config/openrig-seats/write-folders"
 OFF = "limits: off"
 LIMITS_LOG = "~/.openrig/state/job-limits"
+
+# A heavy job can fill the laptop, so it waits in its pane until there is room (_turn). Each has a
+# ticket in one folder for all seats, and the log tells what the waiting costs.
+HEAVY_LOG = "~/.openrig/state/heavy-jobs"
+MEMORY = "/proc/meminfo"
+ROOM = 6 * 1024**3  # the available memory a heavy job needs
+FLOOR = 3 * 1024**3  # and what it still needs when it starts without that
+GAP = 120  # seconds after a start, until the load shows what that job takes
+PATIENCE = 20 * 60  # seconds the first in line waits for room while no heavy job runs
+CEILING = 60 * 60  # and while one does, which may be one that hangs
+LOOK = 5  # seconds between two looks
+SAY = 10 * 60  # seconds until a waiting job says the same again
+
+# How a command says that it is heavy (_why_heavy).
+SHELLS = {"sh", "bash"}
+TESTS = {"pytest", "vitest"}  # heavy without a file to test
+MUTATION = {"mutmut", "stryker"}  # heavy when they run
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
+# The programs that only start another: their options that take a value, and how many words
+# stand between those and the command.
+WRAPPERS = {
+    "command": (set(), 0),
+    "env": ({"-u", "--unset", "-C", "--chdir"}, 0),
+    "exec": ({"-a"}, 0),
+    "flock": ({"-w", "--wait", "--timeout", "-E", "--conflict-exit-code"}, 1),
+    "nice": ({"-n", "--adjustment"}, 0),
+    "npx": ({"-p", "--package"}, 0),
+    "time": ({"-f", "--format", "-o", "--output"}, 0),
+    "timeout": ({"-s", "--signal", "-k", "--kill-after"}, 1),
+    "vault-run": ({"--env", "--stdin"}, 0),
+}
+UV_VALUES = {
+    "--cache-dir",
+    "--config-file",
+    "--directory",
+    "--env-file",
+    "--extra",
+    "--from",
+    "--group",
+    "--index",
+    "--index-url",
+    "--only-group",
+    "--package",
+    "--project",
+    "--python",
+    "-p",
+    "--with",
+    "--with-editable",
+    "--with-requirements",
+}
+CONFIGURES = {
+    "--ignore",
+    "--deselect",
+    "-c",
+    "--config",
+}  # a file after these isn't one to test
+TEST_FILE = re.compile(r"\.(py|[cm]?[jt]sx?)$")
+# One line of shell. A word is a row of quoted, escaped and plain parts.
+TOKEN = re.compile(
+    r"""(?P<blank>\s+)|(?P<comment>\#.*)|(?P<redirect>&?[<>]+[&|]?)|(?P<split>[;&|()`]+)"""
+    r"""|(?P<word>(?:'[^']*+'|"(?:\\.|[^"\\])*+"|\\.|[^\s'"\\;&|()<>`])++)"""
+)
+QUOTED = re.compile(r"""'([^']*+)'|"((?:\\.|[^"\\])*+)"|\\(.)""")
 
 
 class JobPaneError(Exception):
@@ -412,6 +477,382 @@ def _record(seat, item, job, told):
         )
 
 
+def _unquoted(word):
+    def plain(found):
+        single, double, escaped = found.groups()
+        if double is not None:
+            return re.sub(r'\\([$`"\\])', r"\1", double)
+        return escaped if single is None else single
+
+    return QUOTED.sub(plain, word)
+
+
+def _commands(line):
+    """The commands of one line of shell, each as its words. None of them when the line can't be
+    read alone, as with a quote that ends on a later line."""
+    commands, words, target, at = [], [], False, 0
+    while at < len(line):
+        token = TOKEN.match(line, at)
+        if token is None:
+            return []
+        at = token.end()
+        if token.lastgroup == "word":
+            if not target:
+                words.append(_unquoted(token[0]))
+            target = False
+        elif token.lastgroup == "redirect":
+            target = True  # the next word names a file or ends a here-document
+        elif token.lastgroup == "split":
+            commands.append(words)
+            words, target = [], False
+    return [*commands, words]
+
+
+def _past_options(words, values):
+    """The words after a program's options. ``values`` are the options that take the next word."""
+    while words and words[0].startswith("-"):
+        if words[0] == "--":
+            return words[1:]
+        words = words[2 if words[0] in values else 1 :]
+    return words
+
+
+def _shell_args(words):
+    """A shell's words after its options, and whether the first of them is a text to run."""
+    text = False
+    while words and words[0][:1] in ("-", "+") and words[0] != "--":
+        option = words[0]
+        short = not option.startswith("--")
+        text = text or (short and "c" in option)
+        takes = option in ("--rcfile", "--init-file") or (short and option[-1] in "oO")
+        words = words[2 if takes else 1 :]
+    return text, words[1:] if words[:1] == ["--"] else words
+
+
+def _program(words):
+    """The words from the program on that a command really runs: past assignments, the shell's
+    own words and the programs that only start another."""
+    while words and (words[0] in KEYWORDS or re.match(r"[A-Za-z_]\w*=", words[0])):
+        words = words[1:]
+    if not words:
+        return []
+    name = os.path.basename(words[0])
+    if re.fullmatch(r"python[0-9.]*", name):
+        rest = words[1:]
+        while rest and rest[0].startswith("-") and rest[0] not in ("-m", "-c"):
+            rest = rest[2 if rest[0] in ("-W", "-X") else 1 :]
+        if rest[:1] == ["-m"]:
+            return rest[1:]
+        # A tool that is run by its file, as a virtual environment's scripts are.
+        return rest if rest and os.path.basename(rest[0]) in TESTS | MUTATION else words
+    if name == "uv":
+        rest = _past_options(words[1:], UV_VALUES)
+        return (
+            _program(_past_options(rest[1:], UV_VALUES))
+            if rest[:1] == ["run"]
+            else words
+        )
+    if name not in WRAPPERS or (name == "command" and words[1:2] in (["-v"], ["-V"])):
+        return words  # ``command -v`` only looks a program up
+    values, before = WRAPPERS[name]
+    rest = _past_options(words[1:], values)[before:]
+    if name == "flock" and rest[:1] in (["-c"], ["--command"]):
+        return ["sh", "-c", *rest[1:]]
+    return _program(rest)
+
+
+def _words_why(words):
+    """What makes a command heavy by its own words, or None."""
+    words = _program(words)
+    if not words:
+        return None
+    name, rest = os.path.basename(words[0]), words[1:]
+    if name in SHELLS:
+        text, rest = _shell_args(rest)
+        if text:
+            return _text_why(rest[0]) if rest else None
+        return _words_why(rest)  # a script may be heavy by its name
+    if name in MUTATION and _past_options(rest, set())[:1] == ["run"]:
+        return f"{name} run"
+    if name == "rehearse":
+        return "the CI rehearsal"
+    if name in TESTS and not any(
+        TEST_FILE.search(word.partition("::")[0])
+        for before, word in zip(words, rest)
+        if not word.startswith("-") and before not in CONFIGURES
+    ):
+        return f"{name} without a file"
+    return None
+
+
+def _text_why(text):
+    """What makes a shell text heavy, or None. Each line is read once and by itself."""
+    for line in dict.fromkeys(text.replace("\\\n", "").split("\n")):
+        for words in _commands(line):
+            why = _words_why(words)
+            if why:
+                return why
+    return None
+
+
+def _why_heavy(command, cwd):
+    """What makes a job heavy, or None: its own words, or those of the shell script it runs."""
+    why = _words_why(command)
+    words = _program(command)
+    if why or not words:
+        return why
+    if os.path.basename(words[0]) in SHELLS:
+        text, rest = _shell_args(words[1:])
+        if text or not rest:
+            return None
+        script, first_line = rest[0], ""
+    elif "/" in words[0]:
+        script, first_line = (
+            words[0],
+            r"#!.*\b(ba)?sh\b",
+        )  # only a shell's script is read as one
+    else:
+        return None
+    script = os.path.join(cwd, script)
+    if not os.path.isfile(
+        script
+    ):  # opening a pipe would wait, or take what the job is to read
+        return None
+    try:
+        with open(script, encoding="utf-8", errors="replace") as file:
+            text = file.read(1024**2)
+    except OSError:
+        return None
+    return _text_why(text) if re.match(first_line, text) else None
+
+
+def _tickets_folder():
+    """In the user's runtime folder: a job with limits may write there, and a reboot empties it."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.join(runtime, "job-pane")
+
+
+def _process(pid):
+    """A process's state, parent and start time, or None when it has ended. A process number is
+    used again; the number with its start time isn't."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as file:
+            fields = (
+                file.read().rpartition(")")[2].split()
+            )  # the name before may hold anything
+    except OSError:
+        return None
+    state, parent, born = fields[0], int(fields[1]), int(fields[19])
+    return None if state == "Z" else (state, parent, born)
+
+
+def _ticket(path):
+    """The ticket in a file, or None for anything else, such as one of a later job-pane."""
+    if not os.path.isfile(path):  # opening a pipe would hold up everyone
+        return None
+    try:
+        with open(path, encoding="utf-8") as file:
+            ticket = json.load(file)
+        whole = (
+            isinstance(ticket["label"], str)
+            and isinstance(ticket["pid"], int)
+            and isinstance(ticket["born"], int)
+            and isinstance(ticket["asked"], (int, float))
+            and isinstance(ticket["started"], (int, float, type(None)))
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return ticket if whole else None
+
+
+@contextmanager
+def _tickets():
+    """The tickets of the jobs that still live, by file name and so in the order they asked,
+    while no other job-pane changes them."""
+    folder = _tickets_folder()
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        lock = open(os.path.join(folder, "lock"), "ab")  # noqa: SIM115
+    except OSError as error:
+        _fail(f"can't keep the turns of heavy jobs: {error}")
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        found = {}
+        for name in sorted(os.listdir(folder)):
+            path = os.path.join(folder, name)
+            ticket = _ticket(path) if name.endswith(".json") else None
+            if ticket is None:
+                continue
+            process = _process(ticket["pid"])
+            if process and process[2] == ticket["born"]:
+                found[name] = ticket
+            else:
+                os.unlink(path)
+        yield found
+
+
+def _save(name, ticket):
+    """Write a ticket in one step, so that a job-pane that is killed leaves no half of one."""
+    path = os.path.join(_tickets_folder(), name)
+    with open(f"{path}.new", "w", encoding="utf-8") as file:
+        json.dump(ticket, file)
+    os.replace(f"{path}.new", path)
+
+
+def _inside_heavy():
+    """Whether a heavy job that runs started this job-pane."""
+    with _tickets() as tickets:
+        heavy = {ticket["pid"] for ticket in tickets.values()}
+    pid = os.getpid()
+    while pid > 1:
+        if pid in heavy:
+            return True
+        process = _process(pid)
+        pid = process[1] if process else 0
+    return False
+
+
+def _stopped(ticket):
+    """Whether a job is halted, as by Ctrl-Z."""
+    process = _process(ticket["pid"])
+    return process is not None and process[0] in ("T", "t")
+
+
+def _available():
+    """The memory a new job could take, in bytes."""
+    with open(MEMORY, encoding="ascii") as file:
+        return next(
+            int(line.split()[1]) * 1024
+            for line in file
+            if line.startswith("MemAvailable:")
+        )
+
+
+def _hold(running, first_for, now):
+    """Why the first job in line can't start yet, or None, and whether it starts without room."""
+    fresh = [ticket for ticket in running if now - ticket["started"] < GAP]
+    if fresh:
+        return (
+            f"{max(fresh, key=lambda ticket: ticket['started'])['label']} has just started",
+            False,
+        )
+    load, processors, free = os.getloadavg()[0], os.cpu_count(), _available()
+    if load <= processors and free >= ROOM:
+        return None, False
+    late = first_for >= (CEILING if running else PATIENCE)
+    if late and free >= FLOOR:
+        return None, True
+    if load > processors and not late:
+        return f"the load is over {processors}", False
+    return (
+        f"less than {(FLOOR if late else ROOM) // 1024**3} GB of memory is free",
+        False,
+    )
+
+
+def _turn(label, token, why, command):
+    """Wait in the pane until the laptop has room, then become the job."""
+    asked = time.time()
+    pid = os.getpid()
+    name = f"{time.time_ns():020d}-{pid}.json"
+    ticket = {
+        "label": label,
+        "pid": pid,
+        "born": _process(pid)[2],
+        "asked": asked,
+        "started": None,
+    }
+    with _tickets():
+        _save(name, ticket)
+    first_since, said, said_at = None, None, 0
+    while True:
+        with _tickets() as tickets:
+            now = time.time()
+            # A halted job holds up nobody behind it.
+            ahead = sum(
+                other < name and earlier["started"] is None and not _stopped(earlier)
+                for other, earlier in tickets.items()
+            )
+            if ahead:
+                first_since, reason, forced = None, f"{ahead} before it", False
+            else:
+                first_since = first_since or now
+                running = [
+                    job for job in tickets.values() if job["started"] is not None
+                ]
+                reason, forced = _hold(running, now - first_since, now)
+            if reason is None:
+                ticket["started"] = now
+                _save(name, ticket)
+                break
+        if reason != said or now - said_at >= SAY:
+            print(f"job-pane: waits: {reason}", flush=True)
+            said, said_at = reason, now
+        time.sleep(LOOK)
+    waited = round(now - asked)
+    without = ", without room" if forced else ""
+    print(f"job-pane: starts after {waited} seconds{without} ({token})", flush=True)
+    _note_heavy({"label": label, "waited": waited, "forced": forced, "why": why})
+    _become(command)
+
+
+def _become(command):
+    """Run the heavy job in place of this process, so that the ticket is its own, on two thirds
+    of the processors, so that the rest of the laptop keeps some whatever the job starts."""
+    processors = sorted(os.sched_getaffinity(0))
+    os.sched_setaffinity(0, processors[: max(1, len(processors) * 2 // 3)])
+    # Python ignores these signals, and the program would inherit that.
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+    try:
+        os.execvp(command[0], command)
+    except OSError as error:
+        # The exit codes a shell gives for these.
+        raise JobPaneError(
+            f"can't run {command[0]}: {error.strerror}",
+            127 if isinstance(error, FileNotFoundError) else 126,
+        ) from None
+
+
+def _note_heavy(line):
+    """Add to the log of heavy jobs."""
+    now = datetime.now(timezone.utc)
+    folder = os.path.expanduser(HEAVY_LOG)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        # One write at the end of the file: lines of two jobs can't mix.
+        with open(
+            os.path.join(folder, f"{now:%Y-%m}.jsonl"), "ab", buffering=0
+        ) as file:
+            file.write(
+                (
+                    json.dumps({"time": now.isoformat(timespec="seconds"), **line})
+                    + "\n"
+                ).encode()
+            )
+    except OSError as error:
+        print(
+            f"job-pane: warning: couldn't write the log of heavy jobs: {error}",
+            file=sys.stderr,
+        )
+
+
+def _queue():
+    """Print the heavy jobs, the running ones first, each with its minutes so far."""
+    with _tickets() as tickets:
+        jobs = sorted(tickets.values(), key=lambda ticket: ticket["started"] is None)
+    now = time.time()
+    for ticket in jobs:
+        state, since = (
+            ("waits", ticket["asked"])
+            if ticket["started"] is None
+            else ("runs", ticket["started"])
+        )
+        print(f"{state} {int((now - since) // 60)} min  {ticket['label']}")
+    if not jobs:
+        print("no heavy jobs")
+
+
 def _start(args, command):
     name, rig = _seat(args.seat)
     cwd = os.path.abspath(args.cwd or os.getcwd())
@@ -435,12 +876,34 @@ def _start(args, command):
         script = os.path.abspath(command[0])
         if not os.path.isfile(script):
             _fail(f"no script {script}", 2)
+    if args.light is not None and not args.light.strip():
+        _fail("--light needs a reason", 2)
+    # A script with a hash is run by bash.
+    known = _why_heavy(command if script is None else ["bash", script], cwd)
+    heavy = "the flag" if args.heavy else known if args.light is None else None
+    inside = heavy is not None and _inside_heavy()
     # Before the private copy is made, so that a refusal leaves nothing in /tmp.
     box, told = _limits(args, cwd)
     if script is not None:
         folder, copy = _copy_script(script, expected)
         command = ["/bin/bash", copy]
-    body = shlex.join([*box, *command])
+    label = f"{name}: {args.item} {args.job}{_mark(told)}"
+    turn = []
+    if heavy:
+        # Before the limits, and so outside them and the job's own time.
+        turn = [
+            sys.executable,
+            os.path.abspath(__file__),
+            "turn",
+            "--label",
+            label,
+            "--token",
+            token,
+            "--why",
+            heavy,
+        ]
+        turn += ["--now", "--"] if inside else ["--"]
+    body = shlex.join([*turn, *box, *command])
     body = "".join(f"{name}={shlex.quote(value)} " for name, value in identity) + body
     quoted_log = shlex.quote(log)
     if folder:
@@ -461,7 +924,6 @@ def _start(args, command):
     pane = None
     try:
         workspace = _workspace(rig)
-        label = f"{name}: {args.item} {args.job}{_mark(told)}"
         with _placement_lock():
             pane = _place(workspace, cwd, label)
         try:
@@ -495,6 +957,8 @@ def _start(args, command):
         _herdr("pane", "run", pane, typed)
         if told is not None:
             _record(f"{name}@{rig}", args.item, args.job, told)
+        if known and args.light is not None:
+            _note_heavy({"label": label, "light": args.light, "why": known})
         handle = dict(
             pane_id=pane,
             token=token,
@@ -503,6 +967,8 @@ def _start(args, command):
             started_at=started_at,
             agent=args.agent,
         )
+        if heavy and not inside:
+            handle["heavy"] = True  # wait's time limit counts from the start of the job
         print(json.dumps(handle))
         return handle
     except JobPaneError:
@@ -552,7 +1018,41 @@ def _log_rc(handle):
     return None
 
 
+def _started(handle):
+    """Whether a heavy job has had its turn, by the line in its log."""
+    end = f" ({handle['token']})\n"
+    try:
+        with open(handle["log"], encoding="utf-8", errors="replace") as file:
+            return any(
+                line.startswith("job-pane: starts after ") and line.endswith(end)
+                for line in file
+            )
+    except OSError:
+        return False
+
+
+def _wait_for_turn(handle):
+    """Wait until a heavy job starts or ends, with no time limit."""
+    token = handle["token"]
+    try:
+        _herdr(
+            "pane",
+            "wait-output",
+            handle["pane_id"],
+            "--regex",
+            rf"job-pane: starts after .*\({token}\)|AGENT-EXIT-{token} rc=[0-9]+",
+            "--source",
+            "recent-unwrapped",
+            answer=True,
+        )
+    except JobPaneError as error:
+        if error.herdr_code != "pane_not_found":
+            raise  # a pane that is gone is the caller's to report
+
+
 def _wait(handle, timeout):
+    if timeout is not None and handle.get("heavy") and not _started(handle):
+        _wait_for_turn(handle)
     args = [
         "pane",
         "wait-output",
@@ -658,9 +1158,18 @@ def _parser():
         p.add_argument("--expect-sha256")
         p.add_argument("--write", action="append", default=[], metavar="FOLDER")
         p.add_argument("--no-limits", metavar="REASON")
+        weight = p.add_mutually_exclusive_group()
+        weight.add_argument("--heavy", action="store_true")
+        weight.add_argument("--light", metavar="REASON")
         p.add_argument("item")
         p.add_argument("job")
         p.add_argument("log")
+    p = sub.add_parser("turn")  # start types it into a heavy job's pane
+    p.add_argument("--label", required=True)
+    p.add_argument("--token", required=True)
+    p.add_argument("--why", required=True)
+    p.add_argument("--now", action="store_true")  # inside another heavy job
+    sub.add_parser("queue")
     p = sub.add_parser("wait")
     p.add_argument("--timeout-seconds", type=_positive)
     p.add_argument("handle")
@@ -675,7 +1184,7 @@ def main(argv=None):
     command = []
     if "--" in argv:
         before, command = argv[: argv.index("--")], argv[argv.index("--") + 1 :]
-        if before and before[0] in ("wait", "close"):
+        if before and before[0] in ("wait", "close", "queue"):
             print(f"job-pane: {before[0]} takes no command", file=sys.stderr)
             return 2
         argv = before
@@ -692,6 +1201,13 @@ def main(argv=None):
                 )
             _close(handle, args.seat)
             return outcome["rc"]
+        if args.verb == "turn":
+            if args.now:
+                _become(command)
+            _turn(args.label, args.token, args.why, command)
+        if args.verb == "queue":
+            _queue()
+            return 0
         handle = _handle(args.handle)
         if args.verb == "wait":
             _wait(handle, args.timeout_seconds)
