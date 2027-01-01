@@ -11,9 +11,11 @@ import codecs
 import io
 import json
 import locale
+import os
 import shlex
 import sqlite3
 import sys
+import time
 import urllib.error
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -130,6 +132,22 @@ def iso(minutes):
     return moment.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+REAL_RUN = idle_stop.subprocess.run
+
+
+def hanging_rig(tmp_path, monkeypatch):
+    """A real ``rig`` on the path that sleeps. Returns the file that gets its process id.
+
+    The sleep is bounded, so that a call without a limit ends and fails the case.
+    """
+    pid = tmp_path / "pid"
+    program = tmp_path / "rig"
+    program.write_text(f"#!/bin/sh\necho $$ > {shlex.quote(str(pid))}\nexec sleep 5\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    return pid
+
+
 class World:
     """A fake daemon: its API, its database and the rig command."""
 
@@ -140,6 +158,8 @@ class World:
         self.calls = []
         self.bodies = []
         self.failures = {}
+        self.hangs = []
+        self.limits = []
         self.queue_rows = []
         self.queue_list_rc = 0
         self.queue_list_stdout = None
@@ -381,6 +401,10 @@ class World:
         return io.BytesIO(json.dumps(self.rigs[rig]).encode())
 
     def run(self, command, **kwargs):
+        if any(command[1 : 1 + len(prefix)] == prefix for prefix in self.hangs):
+            self.calls.append(command[1:])
+            return REAL_RUN(["sleep", "3"], **kwargs)
+        self.limits.append(kwargs.pop("timeout", None))
         assert kwargs == {
             "stdin": idle_stop.subprocess.DEVNULL,
             "capture_output": True,
@@ -2391,3 +2415,83 @@ def test_p16_recheck_finds_the_parked_row_now_owed(world, capsys):
     assert world.main("pass") == 0
     assert world.stops() == []
     assert capsys.readouterr().out == "left x@a: owes a wake timer for q1\n"
+
+
+# The time limit on each call of rig (slice 08, cases l1-l4 and l8)
+
+
+def hang(world, monkeypatch, *prefix):
+    """The calls that start with ``prefix`` give no answer, with the limit lowered."""
+    monkeypatch.setattr(idle_stop, "RIG_TIMEOUT_SECONDS", 0.3, raising=False)
+    world.hangs.append(list(prefix))
+
+
+def no_answer(word):
+    return f"rig {word} gave no answer in 0.3 seconds; it may have worked all the same"
+
+
+def test_l1_a_rig_that_hangs_is_ended_at_the_limit(tmp_path, monkeypatch):
+    pid = hanging_rig(tmp_path, monkeypatch)
+    monkeypatch.setattr(idle_stop, "RIG_TIMEOUT_SECONDS", 0.5, raising=False)
+    started = time.monotonic()
+
+    result = idle_stop.rig("ps", "--nodes")
+
+    assert time.monotonic() - started < 4
+    assert (result.returncode, result.stdout, result.stderr) == (
+        124,
+        "",
+        "rig ps gave no answer in 0.5 seconds; it may have worked all the same",
+    )
+    assert not Path(f"/proc/{pid.read_text().strip()}").exists()
+
+
+def test_l2_a_launch_at_the_limit_raises_a_row_and_the_next_seat_is_woken(
+    world, capsys, monkeypatch
+):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.add_stopped("a", "y", "idle-stop: idle 31 min")
+    hang(world, monkeypatch, "launch", "a", "pod.x")
+
+    assert world.main("pass") == 0
+
+    out = capsys.readouterr().out
+    assert f"wake failed x@a: {no_answer('launch')}\n" in out
+    assert "woke y@a\n" in out
+    [body] = world.bodies
+    assert "It failed with exit code 124." in body
+    assert no_answer("launch") in body
+
+
+def test_l3_a_stop_at_the_limit_is_reported_and_the_pass_goes_on(world, capsys, monkeypatch):
+    for name in ("x", "y"):
+        world.add("a", name)
+    hang(world, monkeypatch, "seat", "stop", "x@a")
+
+    assert world.main("pass") == 0
+
+    out = capsys.readouterr().out
+    assert f"stop failed x@a: {no_answer('seat')}\n" in out
+    assert "stopped y@a" in out
+
+
+def test_l4_a_config_read_at_the_limit_ends_the_pass(world, capsys, monkeypatch):
+    world.add("a", "x")
+    hang(world, monkeypatch, "config", "get", "daemon.host")
+
+    assert world.main("pass") == 1
+
+    assert capsys.readouterr().err == (
+        f"daemon API unreadable: cannot read daemon.host: {no_answer('config')}\n"
+    )
+    assert world.actions() == []
+
+
+def test_l8_every_call_of_rig_has_a_limit_of_180_seconds(world):
+    world.add("a", "x")
+    world.add_stopped("a", "y", "idle-stop: idle 31 min")
+
+    assert world.main("pass") == 0
+
+    assert world.stops() and world.launches() and world.sends()
+    assert world.limits == [180] * len(world.calls)
