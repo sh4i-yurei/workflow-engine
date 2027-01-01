@@ -276,7 +276,7 @@
   reason: >-
     The folder is only tested for truth, and None and an empty string are
     both false, so a start without a hash never removes anything.
-- mutant: tools.job_pane.x__start__mutmut_98
+- mutant: tools.job_pane.x__start__mutmut_106
   reason: >-
     The pane is only tested for truth, and None and an empty string are both
     false, so a failure before a pane exists closes nothing either way.
