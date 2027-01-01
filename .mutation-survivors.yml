@@ -229,7 +229,28 @@
   reason: >-
     False and None are both false in the only test of waiting_announced, and it
     is set to True right after the waiting line prints.
-- mutant: tools.rigs_up.x_main__mutmut_367
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_37
+  reason: >-
+    The text of the ValueError is never read: unreviewed_hooks catches the error and drops it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_38
+  reason: >-
+    The text of the ValueError is never read: unreviewed_hooks catches the error and drops it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_39
+  reason: >-
+    The text of the ValueError is never read: unreviewed_hooks catches the error and drops it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_43
+  reason: >-
+    Only the client's name changes. codex-cli 0.178.0 takes any text there, and nothing rigs-up does depends on it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_44
+  reason: >-
+    Only the client's name changes. codex-cli 0.178.0 takes any text there, and nothing rigs-up does depends on it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_47
+  reason: >-
+    Only the client's version changes. codex-cli 0.178.0 takes any text there, and nothing rigs-up does depends on it.
+- mutant: tools.rigs_up.x_main__mutmut_319
+  reason: >-
+    False and None are both false, and codex_asked is only tested for truth.
+- mutant: tools.rigs_up.x_main__mutmut_399
   reason: >-
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
     nanosecond. The run reads the real clock, so no input through the command
@@ -276,10 +297,56 @@
   reason: >-
     The folder is only tested for truth, and None and an empty string are
     both false, so a start without a hash never removes anything.
-- mutant: tools.job_pane.x__start__mutmut_98
+- mutant: tools.job_pane.x__start__mutmut_106
   reason: >-
     The pane is only tested for truth, and None and an empty string are both
     false, so a failure before a pane exists closes nothing either way.
+- mutant: tools.job_pane.x__listed__mutmut_4
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tests and CI run (Python's UTF-8 mode and locale
+    coercion), so the list is read the same way.
+- mutant: tools.job_pane.x__listed__mutmut_6
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is
+    UTF-8 wherever the tests and CI run (Python's UTF-8 mode and locale
+    coercion), so the list is read the same way.
+- mutant: tools.job_pane.x__listed__mutmut_8
+  reason: >-
+    "UTF-8" names the same codec as "utf-8", so the list is read the same way.
+- mutant: tools.job_pane.x__record__mutmut_27
+  reason: >-
+    The file gets one write and is then closed. With a buffer, that write reaches
+    the end of the file in one piece when the file is closed, so the log holds the
+    same line.
+- mutant: tools.job_pane.x__try__mutmut_4
+  reason: >-
+    The trial runs `true`, and neither it nor bwrap reads its standard input, so
+    it makes no difference which one they are given.
+- mutant: tools.job_pane.x__try__mutmut_11
+  reason: >-
+    The trial runs `true`, and neither it nor bwrap reads its standard input, so
+    it makes no difference which one they are given.
+- mutant: tools.job_pane.x__try__mutmut_6
+  reason: >-
+    subprocess.run reads and decodes as text as soon as errors is given, whatever
+    text says, so the result is the same string.
+- mutant: tools.job_pane.x__try__mutmut_13
+  reason: >-
+    subprocess.run reads and decodes as text as soon as errors is given, whatever
+    text says, so the result is the same string.
+- mutant: tools.job_pane.x__try__mutmut_19
+  reason: >-
+    subprocess.run reads and decodes as text as soon as errors is given, whatever
+    text says, so the result is the same string.
+- mutant: tools.job_pane.x__try__mutmut_8
+  reason: >-
+    subprocess.run only tests check for truth, so check=None behaves as
+    check=False, and a bwrap that fails still returns its result.
+- mutant: tools.job_pane.x__try__mutmut_15
+  reason: >-
+    subprocess.run already uses check=False by default, so dropping the argument
+    leaves the call unchanged.
 - mutant: tools.job_pane.x_main__mutmut_7
   reason: >-
     The command is only read by start and run, which refuse it when it is
@@ -1885,19 +1952,19 @@
 - mutant: tools.reader_server.xǁReaderǁheld_in__mutmut_9
   reason: >-
     Only the first part of the split is used, however many splits are made.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_63
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_81
   reason: >-
     With names only, the lines of context are never shown.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_65
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_83
   reason: >-
     With names only, the lines of context are never shown.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_94
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_112
   reason: >-
     The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_99
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_117
   reason: >-
     The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_100
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_118
   reason: >-
     The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
 - mutant: tools.reader_server.xǁReaderǁmatches__mutmut_17
@@ -2049,7 +2116,7 @@
 - mutant: tools.way_out.xǁWayOutǁrelay__mutmut_36
   reason: >-
     It only bounds one read, and one read over TLS gives far less than either number.
-- mutant: tools.helper.x_run_session__mutmut_49
+- mutant: tools.helper.x_run_session__mutmut_54
   reason: >-
     The two differ only when the monotonic clock reads exactly the deadline, a value no case or
     caller can set the real clock to; one more turn of the loop then ends within its 0.1

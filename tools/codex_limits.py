@@ -14,6 +14,8 @@ from pathlib import Path
 
 import yaml
 
+RIG_TIMEOUT_SECONDS = 180
+
 
 def utc(value):
     return (
@@ -156,13 +158,24 @@ def declared_codex(rigs_dir):
 
 
 def rig(*args):
-    return subprocess.run(
-        ["rig", *args],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    """Run ``rig``. A call with no answer in time is ended and comes back as failed."""
+    try:
+        return subprocess.run(
+            ["rig", *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=RIG_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as expired:
+        return subprocess.CompletedProcess(
+            expired.cmd,
+            124,
+            "",
+            f"rig {args[0]} gave no answer in {RIG_TIMEOUT_SECONDS} seconds; "
+            "it may have worked all the same",
+        )
 
 
 def seats():

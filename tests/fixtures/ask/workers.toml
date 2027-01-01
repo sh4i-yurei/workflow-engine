@@ -1,0 +1,30 @@
+# The workers of the cases in test_ask.py: Kimi by default and Haiku when Kimi can't start, so that
+# those cases say how a default and a fallback work whatever the repository's own file chooses.
+default = "kimi"
+fallback = "haiku"
+
+# Kimi Code's own command line, itself in a sandbox.
+[workers.kimi]
+kind = "kimi"
+model = "kimi-code/k3.2-flash"
+
+[workers.haiku]
+kind = "claude"
+model = "claude-haiku-5-5"
+
+# Any OpenAI-compatible endpoint; `ask` runs the tool loop itself. `room` is how many
+# characters of tool results the model is given in all.
+[workers.bonsai]
+kind = "chat"
+url = "http://127.0.0.1:8499/v1"
+model = "bonsai"
+room = 80000
+
+[workers.bonsai.extra]
+temperature = 1.0
+top_p = 0.95
+top_k = 20
+min_p = 0
+max_tokens = 10240
+reasoning_effort = "medium"
+thinking_budget_tokens = 8192

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import sqlite3
 import time
 from contextlib import closing
@@ -14,6 +15,7 @@ import pytest
 from tools import codex_limits
 
 
+REAL_RUN = codex_limits.subprocess.run
 T = datetime(2026, 12, 11, 12, tzinfo=timezone.utc)
 STAMP = "2026-12-11T12:00:00Z"
 RESET = "2026-12-11T13:00:00Z"
@@ -190,6 +192,9 @@ class Rig:
         self, monkeypatch, seats=(), row=None, fail_ps=False, fail_switch=False
     ):
         self.calls = []
+        self.hangs = []
+        self.late_output = ""
+        self.limits = []
         self.seats = list(seats)
         self.row = row
         self.fail_ps = fail_ps
@@ -206,6 +211,11 @@ class Rig:
         monkeypatch.setattr(codex_limits.subprocess, "run", self.run)
 
     def run(self, command, **kwargs):
+        if any(command[1 : 1 + len(prefix)] == prefix for prefix in self.hangs):
+            self.calls.append(command)
+            # A call with no limit gets this answer, late.
+            return REAL_RUN(["sh", "-c", 'sleep 3; printf %s "$1"', "sh", self.late_output], **kwargs)
+        self.limits.append(kwargs.pop("timeout", None))
         assert kwargs == {
             "stdin": codex_limits.subprocess.DEVNULL,
             "capture_output": True,
@@ -1884,3 +1894,77 @@ def test_large_rollout_is_read_in_bounded_chunks(setup, monkeypatch, capsys):
         capsys.readouterr().out
         == f"limited until {RESET}\nclaude tier: default, default\nmodel nudge hidden\n"
     )
+
+
+# The time limit on each call of rig (slice 08, cases l5-l8)
+
+
+def hang(rig, monkeypatch, *prefix):
+    """The calls that start with ``prefix`` give no answer, with the limit lowered."""
+    monkeypatch.setattr(codex_limits, "RIG_TIMEOUT_SECONDS", 0.3, raising=False)
+    rig.hangs.append(list(prefix))
+
+
+def test_l5_a_rig_that_hangs_is_ended_at_the_limit(tmp_path, monkeypatch):
+    pid = tmp_path / "pid"
+    program = tmp_path / "rig"
+    # The sleep is bounded, so that a call without a limit ends and fails the case.
+    program.write_text(f"#!/bin/sh\necho $$ > {shlex.quote(str(pid))}\nexec sleep 5\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(codex_limits, "RIG_TIMEOUT_SECONDS", 0.5, raising=False)
+    started = time.monotonic()
+
+    result = codex_limits.rig("queue", "list")
+
+    assert time.monotonic() - started < 4
+    assert result.args == ["rig", "queue", "list"]
+    assert (result.returncode, result.stdout, result.stderr) == (
+        124,
+        "",
+        "rig queue gave no answer in 0.5 seconds; it may have worked all the same",
+    )
+    assert not Path(f"/proc/{pid.read_text().strip()}").exists()
+
+
+def test_l6_a_seat_list_at_the_limit_ends_the_pass(setup, capsys, monkeypatch):
+    _, _, rig, _, call = setup
+    rig.seats = [seat()]
+    rig.late_output = json.dumps({"entries": rig.seats})
+    hang(rig, monkeypatch, "ps")
+
+    assert call("pass") == 1
+
+    assert capsys.readouterr().err == "could not read rig seat list\n"
+    assert not any(c[1] == "seat" for c in rig.calls)
+
+
+def test_l7_a_move_at_the_limit_is_noted_and_the_next_seat_is_moved(setup, capsys, monkeypatch):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat(), seat(logicalId="p.other", canonicalSessionName="p-other@r")]
+    rig.row = ROW
+    hang(rig, monkeypatch, "seat", "set-runtime", SEAT)
+
+    assert call("pass") == 0
+
+    text = "rig seat gave no answer in 0.3 seconds; it may have worked all the same"
+    [update] = [c for c in rig.calls if c[1:3] == ["queue", "update"]]
+    assert update[-1] == f"Failed to move to claude-code: Codex limited until {RESET} UTC; {text}"
+    out, err = capsys.readouterr()
+    assert err == f"Refused {SEAT} to claude-code: {text}\n"
+    assert "Moved p-other@r to claude-code" in out
+    # Nothing is tried again: the first call may have worked.
+    assert [call[1:4] for call in rig.calls].count(["seat", "set-runtime", SEAT]) == 1
+
+
+def test_l8_every_call_of_rig_has_a_limit_of_180_seconds(setup):
+    _, _, rig, write, call = setup
+    write(1, [record(T, "token_count", primary=window(100, T + timedelta(hours=1)))])
+    rig.seats = [seat()]
+    rig.row = ROW
+
+    assert call("pass") == 0
+
+    assert switches(rig)
+    assert rig.limits == [180] * len(rig.calls)

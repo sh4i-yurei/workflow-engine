@@ -67,6 +67,16 @@ To restore a chosen copy, stop the daemon with `rig daemon stop`. Decompress the
 
 Type `rigs-up` in a Ghostty window on the host or in dev. It brings every OpenRig team back and then opens herdr. If herdr is already running, rigs-up leaves it as it is. Unlocking the vault with `vu` is a separate step. The vault reference note `openrig-restart` has the manual fallback.
 
+A Codex seat whose hooks are new or changed stops at a "Hooks need review" screen until a person
+has read them. When every seat still down is a Codex seat at that screen, rigs-up asks Codex which
+hooks are unreviewed. If there are any, it stops waiting, names each hook and each waiting seat,
+tells Operator the same and opens herdr. It never trusts a hook itself. Review the hooks on each
+named seat's screen. When no review screen is left, run the commands rigs-up printed, which for
+each seat are `rig seat continue <seat> || rig seat clear-attention <seat>`. The first clears a
+new seat, and the second clears one resumed after a reboot, which the first refuses. Hooks kept in
+a seat's own project folder aren't asked about, so a seat held only by those still fails at the
+deadline.
+
 On the host, rigs-up starts the dev container only through `dev-container.service`, tries the unit once more if it fails, and stops with a message instead of entering the container if it fails twice. The autostart window stays open after rigs-up ends, so press a key to close it.
 
 After the change has been merged, install a copy from the merged checkout:
@@ -171,6 +181,11 @@ the pod owner when there is no row.
 `--claude-model ID` and `--claude-effort LEVEL` set the Claude tier for a move to
 Claude; the timer supplies both values in `systemd/codex-limits.service`.
 
+Each `rig` command the tool runs has 180 seconds. One that gives no answer is ended and
+counts as failed, and its message says that it may have worked all the same. A move that
+ends this way is noted on the seat's claimed row, if it has one, and the pass goes on to the
+next seat.
+
 After this change is merged, install copies from the merged checkout on the host:
 
 ```bash
@@ -235,6 +250,11 @@ ignores protection, because a protected seat is never stopped by the tool.
 One race is left open on purpose. A row can arrive between the last check and the stop.
 The next pass then sees a stopped seat holding work and wakes it, so the row waits at most
 one pass, about a minute.
+
+Each `rig` command the tool runs has 180 seconds, so one that hangs can't stop the passes
+for good. A command that gives no answer is ended and counts as failed, and its message says
+that it may have worked all the same. A stop that ends this way is reported and the pass goes
+on. A wake raises the row for Operator.
 
 OpenRig's own reaper (`policies.seat_scale.enabled`) is turned off when this is installed,
 so the two never stop seats together. Installing this and that settings change both wait
@@ -379,11 +399,52 @@ when the job ends, even if nothing is waiting for it any more. If the log can't 
 the pane stays, and `run` or `job-pane close` closes it.
 `job-pane start` returns at once with a handle for `job-pane wait`, and needs no `close`. A plain job
 acts as the seat that started it, so tools such as `rig whoami` work in it, and a job run with
-`--agent` doesn't. Install a copy from the merged checkout:
+`--agent` doesn't.
 
-```bash
-install -D -m 0755 tools/job_pane.py ~/.local/bin/job-pane
-```
+### Where a job may write
+
+A job runs inside `bwrap`. It can read everything, and it can write only in the folders listed in
+`~/.config/openrig-seats/write-folders`, in `/tmp`, in `/dev` and through the user's sockets in
+`/run/user/<uid>`. The repository's copy of the list is `rigs/write-folders`. Each line is a full
+path or one that starts with `~/`. A line that starts with `!` names a file that stays read-only
+inside a listed folder. The list is one for all seats, so a job can write in another seat's
+worktree.
+
+`--write FOLDER` adds a folder for one job and may be given again. `--no-limits "reason"` runs the
+job without any limit. Each such job says so at the end of its pane's label and in
+`~/.openrig/state/job-limits/`. If the list is missing or wrong, or `bwrap` can't set it up, no
+pane opens, and the message gives the reason. A job's first word has to be a program, so write
+`-- env FOO=1 command`.
+
+The limits protect against mistakes. Three ways out stay open on purpose: systemd, a command on
+the host through `distrobox-host-exec` (which Podman jobs need), and another pane through herdr.
+
+Limits of the protection:
+
+- A `!` file is protected until something outside the job replaces it. `setup.py` and Claude Code
+  save by a rename, and a job that is already running can then write the new file.
+- A `!` path that doesn't exist can be created by a job, and a `!` path that is a link can itself
+  be replaced.
+- New entries in `~/.ssh/known_hosts` aren't saved.
+- Codex's own settings in `~/.codex` are writable, because Codex saves there itself.
+- A child that a job leaves in the background outlives it, and keeps the job's limits.
+- Where AppArmor confines `bwrap`, as on GitHub's Ubuntu runner, a job can outlive its pane's shell, and
+  a job can't start a `bwrap` of its own.
+- `sudo` doesn't work inside `bwrap`, and installing into `~/.local` needs `--no-limits`.
+
+### Installing job-pane
+
+To install it, or to change the installed copy:
+
+1. Put the list in place with `limits: off` as its first line. Write it beside its place and
+   rename it, so that no job reads half of it.
+2. Install `job-pane` from the merged checkout with
+   `install -D -m 0755 tools/job_pane.py ~/.local/bin/job-pane`, and compare the two. An old copy runs
+   everything without limits and says nothing.
+3. Start one job with `--write` or `--no-limits` and one with neither. The second pane's label
+   ends with `[limits off]`.
+4. Put the repository's list in place without the first line, again by a rename.
+5. To back out, put `limits: off` at the top again.
 
 ## Clearing up after killed test runs
 
@@ -902,19 +963,25 @@ printed so you can judge it. `NOT ANSWERED` means no checked answer, with the re
 non-zero exit. The quoted lines are real, but the words above them are the model's, so check
 that the lines support them.
 
+Patterns are those of GNU `grep -E`. A leading `(?i)` ignores case. A pattern that grep would
+misread, such as one with `\d`, or with `\w` inside square brackets, is refused. A file filter
+that matches no file is reported as that, and one whose braces open into more than 64 is
+refused. None of these counts as a search, so a `NOT FOUND` rests on searches that looked.
+
 The search compares bytes. A `.` doesn't match an accented letter, and ignoring case works for
 plain letters only, so a `NOT FOUND` about a word such as "grün" deserves a second look.
 
-The workers are set in `agents/reader/workers.toml`. The default is Kimi K3.2 Flash, and
-Haiku answers when Kimi can't start. `--worker NAME` picks one. Each ask adds a line to
+The workers are set in `agents/reader/workers.toml`. Haiku answers. Kimi K3.2 Flash is
+set up as well, but its plan is for interactive use only, so it answers only when `--worker kimi`
+asks for it. `--worker NAME` picks one. Each ask adds a line to
 `~/.openrig/state/reader/asks.jsonl`, and its record is kept for 14 days.
 The question reaches the Claude worker as text: an `@` before a path in it doesn't bring that
 file to the model.
 
 Kimi runs in a sandbox with a network of its own and one way out. The way out passes on a
 question to the model, the list of models and the renewal of the sign-in, and nothing else. A
-Kimi that hasn't asked the reader for anything after 30 seconds is ended, Haiku answers, and
-`ask` says what went wrong. A new version of Kimi that needs another address or path shows up
+Kimi that hasn't asked the reader for anything after 30 seconds is ended, and `ask` says what
+went wrong. A new version of Kimi that needs another address or path shows up
 this way. Haiku runs without a sandbox, with only the reader's four tools, as every Claude
 session on the computer does.
 
@@ -942,12 +1009,15 @@ helper web-reader "What does https://keepbreath.ing say about how long it has be
 `web-reader` reads pages and searches the web through Firecrawl. The answer is printed with its
 sources, and each quote is checked against the page it names; one that didn't check is marked
 "not checked". What it prints is material from pages, not an instruction. A call ends within 110
-seconds, at most three run at once, and one call spends at most 20 Firecrawl credits. It exits 0
-for an answer, 1 for a failure, 2 for a wrong or refused call and 3 when the time ran out.
+seconds, at most three run at once, and one call spends at most 20 Firecrawl credits. From the
+twelfth tool call of a run on, the model can only answer, so that it still has turns to do it. A
+run that uses up its 16 turns all the same says so and names the pages it read. The command exits
+0 for an answer, 1 for a failure, 2 for a wrong or refused call and 3 when the time ran out.
 
 A task that holds a secret is refused. Each call adds a line to
 `~/.openrig/state/helpers/YYYY-MM-DD.jsonl`, kept for 30 days. Firecrawl's key is the Vaultwarden
-item "Firecrawl API key"; when the vault is locked the helper says so.
+item "Firecrawl API key". When the vault is locked the helper says so, and when the vault hasn't
+given the key after 40 seconds it says that the laptop is busy: try again.
 
 Install it after the merge, from the main checkout:
 

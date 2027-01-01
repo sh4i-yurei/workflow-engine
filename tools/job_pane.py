@@ -19,6 +19,12 @@ import tempfile
 import unicodedata
 
 
+# The folders a job may write in, one list for all seats, and the log of the jobs that got more.
+LIST = "~/.config/openrig-seats/write-folders"
+OFF = "limits: off"
+LIMITS_LOG = "~/.openrig/state/job-limits"
+
+
 class JobPaneError(Exception):
     def __init__(self, message, code=1, herdr_code=None):
         super().__init__(message)
@@ -247,6 +253,165 @@ def _copy_script(script, expected):
         raise
 
 
+def _read_list(text, home):
+    """The list's folders, and its files that stay read-only: each with ``~`` filled in, as
+    written, and with its line. None when the first line turns the limits off."""
+    lines = text.split("\n")
+    if lines[0] == OFF:
+        return None
+    folders, kept = [], []
+    for number, line in enumerate(lines, 1):
+        if not line or line.startswith("#"):
+            continue
+        written = line.removeprefix("!")
+        path = home + written[1:] if written.startswith("~/") else written
+        if not path.startswith("/"):
+            _fail(f"line {number}: {line}: not a full path")
+        path = path.rstrip("/") or "/"
+        (kept if written != line else folders).append((path, f"line {number}: {line}"))
+    listed = {path for path, _ in folders}
+    for path, line in kept:
+        if os.path.dirname(path) not in listed:
+            _fail(f"{line}: its folder has no line of its own")
+    return folders, kept
+
+
+def _too_wide(path, home):
+    """Whether writing here would be no limit at all: the home folder, or a folder above it."""
+    return os.path.commonpath([path, home]) == path
+
+
+def _listed(home):
+    """The list as it stands, or None when it turns the limits off."""
+    path = os.path.expanduser(LIST)
+    try:
+        with open(path, encoding="utf-8") as file:
+            text = file.read()
+    except (OSError, UnicodeError) as error:
+        _fail(f"can't read the list {path}: {error}")
+    try:
+        listed = _read_list(text, home)
+        if listed is not None:
+            for folder, line in listed[0]:
+                if _too_wide(os.path.realpath(folder), os.path.realpath(home)):
+                    _fail(f"{line}: the home folder or above it would be no limit at all")
+    except JobPaneError as error:
+        _fail(f"fault in the list {path}, {error}")
+    return listed
+
+
+def _more_folders(values, cwd):
+    """The folders of --write, each as given and at its real place. A relative one counts
+    from cwd."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    found = []
+    for value in values:
+        path = os.path.realpath(os.path.join(cwd, os.path.expanduser(value)))
+        if _too_wide(path, home):
+            _fail(f"--write {value}: the home folder or above it would be no limit at all", 2)
+        found.append((value, path))
+    return found
+
+
+def _check_more(more, kept):
+    """Refuse a --write that is a kept file, or no folder that exists."""
+    files = [os.path.realpath(file) for file in kept]
+    for value, path in more:
+        if path in files:
+            _fail(f"--write {value}: {path} is kept read-only", 2)
+        if not os.path.isdir(path):
+            _fail(f"--write {path}: no such folder", 2)
+
+
+def _bwrap(folders, kept):
+    """The command that runs a job with only these folders writable, up to its ``--``.
+
+    Everything can be read. The kept files are mounted last, so that nothing lifts them.
+    """
+    program = shutil.which("bwrap")
+    if program is None:
+        _fail("bwrap not found on PATH")
+    run = f"/run/user/{os.getuid()}"
+    words = [program, "--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc"]
+    words += ["--bind", "/tmp", "/tmp", "--bind-try", run, run]
+    for option, paths in (("--bind", folders), ("--ro-bind", kept)):
+        for path in paths:
+            real = os.path.realpath(path)
+            if os.path.exists(real):
+                words += [option, real, real]
+    return [*words, "--die-with-parent", "--"]
+
+
+def _try(box, cwd):
+    """Run ``true`` with the job's own mounts, so that a mount that fails opens no pane."""
+    try:
+        result = subprocess.run(
+            [*box, "true"], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", check=False
+        )
+    except OSError as error:
+        _fail(f"bwrap can't be started: {error}")
+    if result.returncode:
+        _fail(f"bwrap can't set the job's folders up: {result.stderr.strip()}")
+
+
+def _limits(args, cwd):
+    """What the job runs in, and how its label and the log of limits tell of it.
+
+    Returns the words before the command, and the log's fields, or None for an ordinary job.
+    """
+    if args.no_limits is not None:
+        if args.write:
+            _fail("--write and --no-limits can't go together", 2)
+        if not args.no_limits.strip():
+            _fail("--no-limits needs a reason", 2)
+        return [], {"limits": "none", "folders": [], "reason": args.no_limits}
+    more = _more_folders(args.write, cwd)
+    folders_more = [path for _, path in more]
+    box = []
+    try:
+        listed = _listed(os.path.expanduser("~"))
+        folders, kept = ([path for path, _ in part] for part in listed or ([], []))
+        _check_more(more, kept)
+        if listed is not None:
+            box = _bwrap([*folders, *folders_more], kept)
+            _try(box, cwd)
+    except JobPaneError as error:
+        if error.code == 2:
+            raise
+        _fail(f'{error}; no pane opened. Fix it, or run the job with --no-limits "reason"')
+    limits = "off" if listed is None else "more" if more else None
+    return box, {"limits": limits, "folders": folders_more, "reason": None} if limits else None
+
+
+def _mark(told):
+    """The end of the label of a job with other than the usual limits."""
+    if told is None:
+        return ""
+    if told["limits"] == "none":
+        return " [no limits]"
+    if told["limits"] == "off":
+        return " [limits off]"
+    count = len(told["folders"])
+    return f" [+{count} folder{'' if count == 1 else 's'}]"
+
+
+def _record(seat, item, job, told):
+    """Add the job to the log of limits: job-pane writes it itself, outside them."""
+    now = datetime.now(timezone.utc)
+    line = {"time": now.isoformat(timespec="seconds"), "seat": seat, "item": item, "job": job, **told}
+    folder = os.path.expanduser(LIMITS_LOG)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        # One write at the end of the file: lines of two jobs can't mix.
+        with open(os.path.join(folder, f"{now:%Y-%m}.jsonl"), "ab", buffering=0) as file:
+            file.write((json.dumps(line) + "\n").encode())
+    except OSError as error:
+        print(
+            f"job-pane: warning: couldn't write the log of jobs with more than the usual limits: {error}",
+            file=sys.stderr,
+        )
+
+
 def _start(args, command):
     name, rig = _seat(args.seat)
     cwd = os.path.abspath(args.cwd or os.getcwd())
@@ -260,6 +425,7 @@ def _start(args, command):
     identity = _identity(args)
     token = secrets.token_hex(6)
     folder = None
+    script = None
     if args.expect_sha256 is not None:
         expected = args.expect_sha256
         if re.fullmatch(r"[0-9a-fA-F]{64}", expected) is None:
@@ -269,10 +435,12 @@ def _start(args, command):
         script = os.path.abspath(command[0])
         if not os.path.isfile(script):
             _fail(f"no script {script}", 2)
+    # Before the private copy is made, so that a refusal leaves nothing in /tmp.
+    box, told = _limits(args, cwd)
+    if script is not None:
         folder, copy = _copy_script(script, expected)
-        body = f"/bin/bash {shlex.quote(copy)}"
-    else:
-        body = shlex.join(command)
+        command = ["/bin/bash", copy]
+    body = shlex.join([*box, *command])
     body = "".join(f"{name}={shlex.quote(value)} " for name, value in identity) + body
     quoted_log = shlex.quote(log)
     if folder:
@@ -293,7 +461,7 @@ def _start(args, command):
     pane = None
     try:
         workspace = _workspace(rig)
-        label = f"{name}: {args.item} {args.job}"
+        label = f"{name}: {args.item} {args.job}{_mark(told)}"
         with _placement_lock():
             pane = _place(workspace, cwd, label)
         try:
@@ -325,6 +493,8 @@ def _start(args, command):
             )
         started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         _herdr("pane", "run", pane, typed)
+        if told is not None:
+            _record(f"{name}@{rig}", args.item, args.job, told)
         handle = dict(
             pane_id=pane,
             token=token,
@@ -486,6 +656,8 @@ def _parser():
         p.add_argument("--cwd")
         p.add_argument("--seat")
         p.add_argument("--expect-sha256")
+        p.add_argument("--write", action="append", default=[], metavar="FOLDER")
+        p.add_argument("--no-limits", metavar="REASON")
         p.add_argument("item")
         p.add_argument("job")
         p.add_argument("log")

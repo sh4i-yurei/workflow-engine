@@ -32,9 +32,12 @@ NOTICE = (
     "safely be started again, and say in the recap how to start it. Then write a recap "
     "for your successor: what is done, what is in progress, the exact next step, the "
     "decisions and why, open rows and limits still in force, every question still "
-    "waiting for a person's answer, word for word, the files to read, and any monitor, "
+    "waiting for a person's answer, word for word, and any monitor, "
     "scheduled wakeup or cron you have set, with its full prompt, because those end "
-    "with this session. Your successor starts with an empty context, so don't pass on "
+    "with this session. For the exact next step only, name what your successor must "
+    "read: each file with the heading or the lines it needs and one sentence on what "
+    "is there. Write a fact that fits in one sentence into the recap itself, with its "
+    "source. Your successor starts with an empty context, so don't pass on "
     "this limit. Save the recap in your scratch folder and run `rig context "
     "recap-write --file <path>`. Then end your turn. Do not start another step."
 )
@@ -441,6 +444,10 @@ def held(out, reason=HOLD):
 
 
 # Notice
+
+
+def test_the_notice_does_not_ask_for_whole_files():
+    assert "the files to read" not in seat_handover.NOTICE
 
 
 def test_notice_is_given_at_the_limit_with_the_marker(world):
