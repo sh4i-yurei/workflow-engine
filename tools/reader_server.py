@@ -32,6 +32,8 @@ SEARCHES_NEEDED = 3
 NOT_RECORDED = "[not recorded: it couldn't be checked]"
 TOO_LARGE = "too large to check for secrets"
 SKIPPED = (".git", "node_modules")
+# Said with a warning of grep's, which takes what it warns about as plain letters.
+PATTERN_HINT = "use [0-9], [[:space:]] or ignore_case"
 
 
 class Reader:
@@ -117,15 +119,23 @@ class Reader:
         glob=None,
     ):
         deadline = time.monotonic() + SEARCH_SECONDS
+        # Models write this often, and grep would look for the letter i.
+        if pattern.startswith("(?i)"):
+            pattern, ignore_case = pattern.removeprefix("(?i)"), True
         flags = ["-E", "-i"] if ignore_case else ["-E"]
         where = [self.locate(path, folder=True)[1]] if path else self.roots
         probe = grep([*flags, "-e", pattern, "--", os.devnull], deadline)
         if probe.returncode > 1:
             raise gatherer.Refused(f"bad pattern: {probe.stderr.strip()[:300]}")
+        if probe.stderr:
+            raise gatherer.Refused(f"bad pattern: {probe.stderr.strip()[:300]}; {PATTERN_HINT}")
         args = ["-rIlZ", *flags, *(f"--exclude-dir={name}" for name in SKIPPED)]
         if glob:
-            args.append(f"--include={glob}")
-        done = grep([*args, "-e", pattern, "--", *map(str, where)], deadline)
+            args += [f"--include={each}" for each in choices(glob)]
+        def listing(wanted):
+            return grep([*args, "-e", wanted, "--", *map(str, where)], deadline)
+
+        done = listing(pattern)
         matched = []
         for name in dict.fromkeys(done.stdout.split("\0")[:-1]):
             try:
@@ -148,8 +158,11 @@ class Reader:
         # file unexamined didn't run to the end.
         if not notes and not path and not glob:
             self.searches.setdefault("".join(pattern.lower().split()), pattern)
-        text = cut("\n".join(result), "narrow the pattern or the path")
-        return "\n".join([text or "no match", *notes]) + held_note(held)
+        text = cut("\n".join(result), "narrow the pattern or the path") or "no match"
+        # The empty pattern lists every file the filter lets through that has a line.
+        if glob and not done.stdout and not listing("").stdout:
+            text = "no file matches the filter"
+        return "\n".join([text, *notes]) + held_note(held)
 
     def matches(self, paths, flags, pattern, around, files_only, deadline):
         """What these files show for the pattern, as they read after the secret check.
@@ -375,6 +388,15 @@ def split_lines(text):
     return text.removesuffix("\n").split("\n") if text else []
 
 
+def choices(glob):
+    """The file filters that one with braces stands for, as a shell opens it up."""
+    braces = re.search(r"\{([^{}]*,[^{}]*)\}", glob)
+    if not braces:
+        return [glob]
+    before, after = glob[: braces.start()], glob[braces.end() :]
+    return [each for choice in braces[1].split(",") for each in choices(before + choice + after)]
+
+
 def stopped():
     return gatherer.Refused(f"the search was stopped after {SEARCH_SECONDS} seconds")
 
@@ -479,7 +501,9 @@ TOOLS = [
         "name": "search",
         "description": "Search file text with an extended regular expression. Returns "
         "path:line:text. With no path and no glob it searches every folder. It skips "
-        ".git and node_modules.",
+        ".git and node_modules. Patterns are GNU grep -E: write [0-9] and [[:space:]], "
+        "not \\d or (?...), except a leading (?i) to ignore case. A glob filters by file "
+        "name, such as *.{md,yaml}.",
         "inputSchema": {
             "type": "object",
             "properties": {

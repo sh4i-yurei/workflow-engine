@@ -1023,3 +1023,16 @@ def test_the_search_tool_says_which_patterns_work():
     [search] = [tool for tool in reader_server.TOOLS if tool["name"] == "search"]
     for words in ("[0-9]", "[[:space:]]", "(?i)", "{md,yaml}"):
         assert words in search["description"]
+
+
+def test_the_words_of_a_long_warning_are_cut_to_300_characters(world, server, monkeypatch):
+    def long_warning(args, deadline):
+        return subprocess.CompletedProcess(args, 1, "", "z" * 1000)
+
+    monkeypatch.setattr(reader_server, "grep", long_warning)
+    assert refused(server(), "search", pattern="x") == "bad pattern: " + "z" * 300 + HINT
+
+
+def test_without_a_filter_a_folder_with_nothing_in_it_has_no_match(world, server):
+    (world.alpha / "bare").mkdir()
+    assert ok(server(), "search", pattern="zebra", path=str(world.alpha / "bare")) == "no match"
