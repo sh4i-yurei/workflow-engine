@@ -2799,3 +2799,23 @@ def test_r13_the_stop_rigs_up_records_at_boot_is_not_somebody_elses(world):
     assert world.main("pass") == 0
 
     assert woken(world) == [launch_of("x"), launch_of("x"), send_of("x")]
+
+
+@pytest.mark.parametrize("left_as", ["stuck", "stopped"])
+def test_a_seat_left_at_the_second_look_does_not_end_the_second_tries(world, left_as):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.add_stopped("a", "y", "idle-stop: idle 31 min")
+    world.fail("launch", "a", "pod.x")
+    world.fail_once("launch", "a", "pod.y")
+
+    def change():
+        if left_as == "stuck":
+            seat.update(sessionStatus="running", startupStatus="failed")
+        else:
+            world.stopped(seat, "stopped by hand", 0)
+
+    world.on_reread["a"] = change
+
+    assert world.main("pass") == 0
+
+    assert [call[2] for call in world.launches()] == ["pod.x", "pod.y", "pod.y"]
