@@ -1047,3 +1047,72 @@ def test_what_a_result_shows_can_be_quoted_as_it_is_shown(web, firecrawl):
     firecrawl.results["firecrawl_map"] = text_result({"stars": 12345})
     ok(web, "firecrawl_map", url=PAGE)
     assert quoted(web, ("r1", '"stars": 12345'))[0]["quote"] == '"stars": 12345'
+
+
+# What a result costs, what a page is known by, and the shapes an answer comes in
+
+
+@pytest.mark.parametrize("value", [
+    "plain words",
+    ["a list"],
+    {"data": "no cost named"},
+    {"markdown": "m", "metadata": {"creditsUsed": "2"}},
+    {"creditsUsed": "2"},
+])
+def test_a_result_that_names_no_number_of_credits_costs_none(web, firecrawl, value):
+    firecrawl.results["firecrawl_scrape"] = text_result(value)
+    ok(web, "firecrawl_scrape", url=PAGE)
+    assert state(web.run)["credits"] == 0
+
+
+def test_a_page_with_no_source_address_is_known_by_the_metadatas_url(web, firecrawl):
+    firecrawl.results["firecrawl_scrape"] = text_result({"markdown": "moved words", "metadata": {"url": "https://example.org/final"}})
+    assert ok(web, "firecrawl_scrape", url=PAGE) == "PAGE https://example.org/final | \nmoved words"
+    assert quoted(web, (PAGE, "moved words")) == [{"address": "https://example.org/final", "quote": "moved words"}]
+    assert state(web.run)["pages"] == ["https://example.org/final"]
+
+
+def test_a_page_with_both_addresses_is_quoted_under_either(web, firecrawl):
+    about = {"sourceURL": PAGE, "url": "https://example.org/final"}
+    firecrawl.results["firecrawl_scrape"] = text_result({"markdown": "some words", "metadata": about})
+    ok(web, "firecrawl_scrape", url=PAGE)
+    assert quoted(web, ("https://example.org/final", "some words")) == [{"address": PAGE, "quote": "some words"}]
+
+
+def test_a_page_whose_metadata_names_no_address_is_known_by_the_one_asked_for(web, firecrawl):
+    firecrawl.results["firecrawl_scrape"] = text_result({"markdown": "some words"})
+    assert ok(web, "firecrawl_scrape", url=PAGE) == f"PAGE {PAGE} | \nsome words"
+
+
+@pytest.mark.parametrize("key", ["sourceURL", "primaryId"])
+def test_a_hit_is_known_by_each_kind_of_address(web, firecrawl, key):
+    firecrawl.results["firecrawl_search"] = text_result({"data": [{key: "https://a.example/x", "title": "here"}]})
+    ok(web, "firecrawl_search", query="x")
+    assert quoted(web, ("https://a.example/x", "here")) == [{"address": "https://a.example/x", "quote": "here"}]
+
+
+def test_an_address_that_is_no_text_is_passed_over(web, firecrawl):
+    firecrawl.results["firecrawl_search"] = text_result({"data": [{"url": 7, "paperId": "p1", "title": "here"}]})
+    ok(web, "firecrawl_search", query="x")
+    assert quoted(web, ("p1", "here")) == [{"address": "p1", "quote": "here"}]
+
+
+def test_an_attached_file_that_is_not_all_utf_8_is_read(web, firecrawl):
+    blob = base64.b64encode(b"caf\xe9 au lait").decode()
+    firecrawl.results["firecrawl_map"] = {"content": [{"type": "resource", "resource": {"blob": blob}}]}
+    assert ok(web, "firecrawl_map", url=PAGE) == named("caf\ufffd au lait")
+
+
+@pytest.mark.parametrize("sent", [
+    "\n  {message}",
+    "event: message\ndata:{message}\n\n",
+], ids=["plain JSON after blanks", "an event line with no blank"])
+def test_an_answer_is_read_however_it_is_laid_out(web, firecrawl, sent):
+    def laid_out(request, body):
+        message = json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": text_result("laid out")})
+        request.send_response(200)
+        request.end_headers()
+        request.wfile.write(sent.replace("{message}", message).encode())
+
+    firecrawl.fault = laid_out
+    assert ok(web, "firecrawl_map", url=PAGE) == named("laid out")

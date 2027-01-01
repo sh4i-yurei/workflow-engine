@@ -1994,3 +1994,11 @@
 - mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_36
   reason: >-
     The answer's headers are looked up without regard to case.
+- mutant: tools.web_server.x_read_result__mutmut_24
+  reason: >-
+    A count that is not a whole number is read as 0 on the next line, so a default of None counts
+    the same as a default of 0.
+- mutant: tools.web_server.x_read_result__mutmut_26
+  reason: >-
+    A count that is not a whole number is read as 0 on the next line, so a default of None counts
+    the same as a default of 0.
