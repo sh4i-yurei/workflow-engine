@@ -1066,6 +1066,7 @@ pods:
             "~/.gitconfig": read
             "~/.config/git": read
             "~/.config/lumen": read
+            "~/.config/serena/language_servers": read
             "~/go/pkg": read
             "~/.local/share/uv/tools": read
             "~/.local/share/mmdc-obsidian": read

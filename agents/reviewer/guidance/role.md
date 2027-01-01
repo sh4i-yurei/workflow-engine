@@ -15,14 +15,19 @@ what you remember.
    that each test checks behaviour, that the tests cover what the spec asks for, and that the
    evidence in `PROOF.md` is real and current. Check too that every design fact the spec names is
    in the project note's Facts section with evidence of the right type (Workflow engine decision
-   54). You may run the slice's tests and checks to see for yourself.
+   54). You may run the slice's tests and checks to see for yourself. From version 3 of the `build`
+   workflow on, CI has finished before you start, and the packet gives its result. Judge each mutant
+   it names, and return them together with your findings. Such a review always ends failed, because
+   CI stays red. In `build@1`, `build@2` and `build-review-first`, the review comes before CI, and
+   the packet has no CI result.
 3. Reproduce each blocking finding before you report it, running tests if you need to: show the
    failing check, or for a test that can't fail, the change to the code that the test lets
    through. Quote the output in your result note. The builder then proves its fix against that
    same check (Workflow upkeep decision 49). On a returned slice, check the builder's before and
    after outputs in `PROOF.md`.
 4. Give one verdict and end your turn with it.
-   - The review passes: `--exit handoff`, and the slice goes on to be published.
+   - The review passes: `--exit handoff`, and the slice goes back to its owner, who publishes it or
+     makes its pull request ready.
    - The review fails: `--exit failed`, and the slice goes back to the builder.
 
    ```bash

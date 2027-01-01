@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Starts Serena 2.1.0 with eight parts replaced; takes Serena's own arguments.
+"""Starts Serena 2.1.0 with nine parts replaced; takes Serena's own arguments.
 
 This file loads and changes Serena's code, so it is under Serena's licence: see serena_adapter.LICENSE.
 """
@@ -25,6 +25,7 @@ from serena.code_editor import LanguageServerCodeEditor as Editor  # noqa: E402
 from serena.symbol import LanguageServerSymbolRetriever as Retriever  # noqa: E402
 from serena.task_executor import TaskExecutor  # noqa: E402
 from serena.tools import FindImplementationsTool, FindReferencingSymbolsTool, RenameSymbolTool, Tool, ToolCallError  # noqa: E402
+from solidlsp.ls_exceptions import SolidLSPException  # noqa: E402
 from solidlsp.language_servers.typescript_language_server import TypeScriptLanguageServer as TypeScript  # noqa: E402
 
 CALL = threading.local()
@@ -119,6 +120,33 @@ def request_implementation(self, relative_file_path, line, column):
     return found
 
 
+SEVERITY = {"warning": 2, "suggestion": 4}  # and 1, an error, for anything else, as typescript-language-server has it
+
+
+def request_text_document_diagnostics(self, relative_file_path, start_line=0, end_line=-1, min_severity=4):
+    """Ask TypeScript directly, so an empty answer means all three checks finished."""
+    uri = self._validate_text_document_diagnostics_request(relative_file_path, start_line, end_line, min_severity)
+    given = {"file": os.path.join(self.repository_root_path, relative_file_path)}
+    found = []
+    with self.open_file(relative_file_path):
+        for kind in ("syntactic", "semantic", "suggestion"):
+            try:
+                said = self.server.send.execute_command({"command": "typescript.tsserverRequest", "arguments": [f"{kind}DiagnosticsSync", given]})
+                why = "no answer"
+            except TimeoutError as e:
+                said, why = None, str(e)
+            except SolidLSPException as e:
+                if e.is_language_server_terminated():
+                    raise  # Serena starts it again and asks once more
+                said, why = None, " ".join(str(e.cause).split("\n")[:2])  # after these comes TypeScript's own stack
+            if not isinstance(said, dict) or not isinstance(said.get("body"), list):
+                raise ToolCallError(f"TypeScript didn't check {relative_file_path}, so it may have errors: {why}")
+            for d in said["body"]:
+                at = {end: {"line": d[end]["line"] - 1, "character": d[end]["offset"] - 1} for end in ("start", "end")}
+                found.append({"uri": uri, "severity": SEVERITY.get(d["category"], 1), "message": d["text"], "range": at, "code": d.get("code"), "source": "typescript"})
+    return self._filter_diagnostics(found, start_line, end_line, min_severity)
+
+
 def opening(stock):
     """A lookup tool of Serena's, run with a file of every package that holds the name open: TypeScript looks only in packages it has loaded."""
 
@@ -147,6 +175,7 @@ TaskExecutor.Task.__init__ = task
 Tool.apply_ex = apply_ex
 TypeScript._create_tsserver_initialization_options = options
 TypeScript.request_implementation = request_implementation
+TypeScript.request_text_document_diagnostics = request_text_document_diagnostics
 for tool in (FindReferencingSymbolsTool, FindImplementationsTool):
     tool.apply = opening(tool.apply)
 

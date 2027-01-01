@@ -12,8 +12,11 @@ The OpenRig team files, the build workflow, and the tools that keep the teams ru
   it has been replaced, because a restored seat reads its spec from here. `agents/gatherer` is
   the gatherer, a helper seat that runs on Pi against the local model service (see below).
 - `workflows/` holds OpenRig workflow specs. `build.yaml` takes one slice from its spec through
-  build, review, publish and a merge gate to the removal of its worktree and branch. Check one with
-  `rig workflow validate <file>`.
+  build, publish as a draft pull request, review once CI has finished, release and a merge gate to
+  the removal of its worktree and branch. `build-review-first.yaml` has the review before CI, in the
+  order build, review, publish, merge gate and clean-up, for upstream work, a repository whose CI
+  doesn't mutate the slice's code, and a public repository without secret scanning and push
+  protection. Check one with `rig workflow validate <file>`.
 
 Check a team file with `rig spec validate rigs/<team>.yaml`. How the pieces fit is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -86,9 +89,14 @@ install -D -m 0644 autostart/rigs-up.desktop ~/.config/autostart/rigs-up.desktop
 It never types into a pane unless an idle shell has its foreground.
 It renews an agent's session report each time a new agent process starts in the tile, and
 it reports a tile that is running a different agent from the one its seat expects.
-It leaves Jobs tabs and their panes to job-pane. A pod's own herdr workspace is declared
-in `rigs/herdr-workspaces.toml`, and rig-tiles moves that pod's tiles there. After this
-change is merged, install the copies from the merged checkout on the host:
+In a Jobs tab, `rig-tiles watch` closes a job pane whose job is dead: at once when herdr couldn't
+restore the pane, and after five minutes when its shell has sat idle the whole time. A job pane is
+one labelled `<seat>: <item> <job>`. The last pane of a workspace stays and is reported, because
+herdr would close the workspace with it. `reconcile` and `status` never close a pane, and nothing
+else in Jobs tabs changes: they are job-pane's.
+A pod's own herdr workspace is declared in `rigs/herdr-workspaces.toml`, and rig-tiles moves that
+pod's tiles there. After this change is merged, install the copies from the merged checkout on the
+host:
 
 ```bash
 install -D -m 0755 tools/rig_tiles.py ~/.local/bin/rig-tiles
@@ -366,8 +374,10 @@ installed. To undo it, revert that change first, then `rm ~/.local/bin/start-bri
 
 A seat runs each job with one line, `job-pane run <item> <job> <log> -- <command>`, from its own
 session. It opens a labelled pane in the team's jobs tab, runs the command there, waits for it to
-end, closes the pane, and exits with the command's exit code; the log keeps the whole output.
-`job-pane start` returns at once with a handle for `job-pane wait` and `job-pane close`. A plain job
+end and exits with the command's exit code; the log keeps the whole output. The pane closes itself
+when the job ends, even if nothing is waiting for it any more. If the log can't take the end line,
+the pane stays, and `run` or `job-pane close` closes it.
+`job-pane start` returns at once with a handle for `job-pane wait`, and needs no `close`. A plain job
 acts as the seat that started it, so tools such as `rig whoami` work in it, and a job run with
 `--agent` doesn't. Install a copy from the merged checkout:
 
@@ -581,6 +591,10 @@ Every call, lookups included, is refused when:
 - TypeScript stops during the call, most likely because it ran out of memory. Its answer isn't given,
   because Serena would go on to say that names don't exist. The next call starts it again. A rename
   that had already written its files still answers that it did.
+- TypeScript refuses a diagnostics check, runs out of time, or does not return a findings list for
+  any of its syntactic, semantic and suggestion checks. The answer says `TypeScript didn't check
+  <file>, so it may have errors:` followed by the reason. An empty diagnostics answer means all
+  three checks finished and found no errors.
 
 A rename is also refused when:
 
@@ -642,8 +656,6 @@ The cache of `uv`:
 
 What it can't see:
 
-- Diagnostics that come too late. An empty answer about a large checkout isn't proof that there are
-  no errors, because TypeScript may have published nothing yet.
 - A file edited between the last comparison and the write is renamed in its new content if the old
   name is still at the position, and refused if not.
 - Only deny rules are read. A hook that refuses edits isn't asked, and settings that an
@@ -834,6 +846,15 @@ plain letters only, so a `NOT FOUND` about a word such as "grün" deserves a sec
 The workers are set in `agents/reader/workers.toml`. The default is Kimi K3.2 Flash, and
 Haiku answers when Kimi can't start. `--worker NAME` picks one. Each ask adds a line to
 `~/.openrig/state/reader/asks.jsonl`, and its record is kept for 14 days.
+
+Kimi runs in a sandbox with a network of its own and one way out. The way out passes on a
+question to the model, the list of models and the renewal of the sign-in, and nothing else. A
+Kimi that hasn't asked the reader for anything after 30 seconds is ended, Haiku answers, and
+`ask` says what went wrong. A new version of Kimi that needs another address or path shows up
+this way. Haiku runs without a sandbox, with only the reader's four tools, as every Claude
+session on the computer does.
+
+`ask` needs `openssl`: the way out makes a certificate for each ask, which only that Kimi trusts.
 
 Install it after the merge, from the main checkout, when the secret scanner is installed:
 

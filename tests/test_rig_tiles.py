@@ -98,6 +98,7 @@ def actual(panes=None, tabs=None, workspaces=None):
         else [{"workspace_id": WORKSPACE, "label": RIG}],
         "tabs": tabs if tabs is not None else [],
         "panes": panes if panes is not None else [],
+        "unrestored": [],
     }
 
 
@@ -892,6 +893,7 @@ def test_cli_adapter_reads_herdr_snapshot_and_reports_agent(monkeypatch):
     expected = {
         "workspaces": [{"workspace_id": WORKSPACE, "label": RIG}],
         "tabs": [{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner"}],
+        "unrestored": [],
         "panes": [
             {
                 "pane_id": "p1",
@@ -2623,7 +2625,7 @@ class WatchHarness:
             def start(self):
                 self.started = True
 
-        def fake_reconcile(adapter, retries=None, now=0, launched=()):
+        def fake_reconcile(adapter, retries=None, now=0, launched=(), idle=None):
             harness.reconciles.append((adapter, retries, now, set(launched)))
             return {"actions": [{"kind": "run"}], "issues": [{"seat": "s"}]}
 
@@ -3615,7 +3617,7 @@ def test_end_attach_wakes_watch_before_poll(monkeypatch):
     harness.wakes.get = get_or_poll
     seen = 0
 
-    def reconcile(adapter, retries=None, now=0, launched=()):
+    def reconcile(adapter, retries=None, now=0, launched=(), idle=None):
         nonlocal seen
         seen += 1
         return {"actions": [{"kind": "end_attach"}] if seen == 1 else [], "issues": []}
@@ -5089,3 +5091,647 @@ def test_a_create_workspace_reply_without_an_id_is_named(monkeypatch, tmp_path, 
     assert message(rig_tiles.reconcile, fake) == (
         f"create_workspace: missing or invalid {key}"
     )
+
+
+# Slice 07: the watch closes a job pane whose job is dead.
+
+JOBS_TAB = {"tab_id": "jobs", "workspace_id": WORKSPACE, "label": "Jobs"}
+NOT_RESTORED = "Saved directory is unavailable. Restore the directory and restart this session."
+
+
+def job(pane_id, label="p-owner: item job", tab="jobs", busy=False, workspace=WORKSPACE):
+    return {
+        "pane_id": pane_id,
+        "tab_id": tab,
+        "workspace_id": workspace,
+        "label": label,
+        "processes": [{"args": ["sleep", "900"] if busy else ["bash"]}],
+        "shell_pid": 101,
+        "foreground_process_group_id": 202 if busy else 101,
+        "agent": None,
+        "report_source": None,
+    }
+
+
+def not_restored(pane_id, label="p-owner: item job", tab="jobs", workspace=WORKSPACE):
+    return {
+        "pane_id": pane_id,
+        "tab_id": tab,
+        "workspace_id": workspace,
+        "label": label,
+        "restore_error": NOT_RESTORED,
+    }
+
+
+class JobsAdapter(FakeAdapter):
+    """No rigs unless rows are given; closed panes leave the snapshot."""
+
+    def __init__(self, panes, unrestored=(), tabs=None, workspaces=None, rows=()):
+        super().__init__(
+            *source(list(rows), {"p": "P"}),
+            state=actual(panes, tabs or [dict(JOBS_TAB)], workspaces),
+        )
+        self.state["unrestored"] = list(unrestored)
+        # pane id -> what the second look finds, once: a changed pane or None (gone).
+        self.second_look = {}
+        self.gone_at_close = set()
+
+    def read_pane(self, pane_id):
+        if pane_id in self.second_look:
+            return self.second_look.pop(pane_id)
+        return deepcopy(
+            next((p for p in self.state["panes"] if p["pane_id"] == pane_id), None)
+        )
+
+    def apply(self, action):
+        if action["kind"] != "close_pane":
+            return super().apply(action)
+        if action["pane_id"] in self.gone_at_close:
+            self.drop(action["pane_id"])
+            raise rig_tiles.HerdrCommandError("pane not found", "pane_not_found")
+        self.mutations.append(action)
+        self.drop(action["pane_id"])
+        return {}
+
+    def drop(self, pane_id):
+        for key in ("panes", "unrestored"):
+            self.state[key] = [p for p in self.state[key] if p["pane_id"] != pane_id]
+
+    def closed(self):
+        return [a["pane_id"] for a in self.mutations if a["kind"] == "close_pane"]
+
+
+def keeper(workspace=WORKSPACE):
+    """A pane that is no job, so a job pane beside it isn't the last one."""
+    return job(f"keep-{workspace}", "p-owner: free", workspace=workspace)
+
+
+def watch_passes(monkeypatch, capsys, fake, times, before=None):
+    """Run the real watch with one pass at each time; return what each pass saw."""
+    now, passes, pending = [0], [], list(times)
+
+    class Wakes:
+        def put(self, item):
+            pass
+
+        def get(self, **_):
+            line = capsys.readouterr().out.strip()
+            if len(pending) < len(times):
+                passes.append(
+                    {
+                        "closed": fake.closed(),
+                        "line": json.loads(line) if line else None,
+                    }
+                )
+            if not pending:
+                raise StopIteration
+            now[0] = pending.pop(0)
+            fake.fail_daemon = False
+            if before and now[0] in before:
+                before[now[0]](fake)
+            return ("herdr", ())
+
+        def get_nowait(self):
+            raise queue.Empty
+
+    class Thread:
+        def __init__(self, **_):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(rig_tiles.queue, "Queue", Wakes)
+    monkeypatch.setattr(rig_tiles.threading, "Thread", Thread)
+    monkeypatch.setattr(rig_tiles.time, "sleep", lambda _: None)
+    with pytest.raises(StopIteration):
+        rig_tiles.watch(fake, clock=lambda: now[0])
+    return passes
+
+
+def closed_after(passes):
+    return [p["closed"] for p in passes]
+
+
+def test_j1_idle_job_pane_closes_after_five_minutes(monkeypatch, capsys):
+    fake = JobsAdapter([job("j1"), keeper()])
+    passes = watch_passes(monkeypatch, capsys, fake, [0, 299, 300])
+    assert closed_after(passes) == [[], [], ["j1"]]
+    assert passes[2]["line"]["actions"] == [
+        {
+            "kind": "close_pane",
+            "pane_id": "j1",
+            "label": "p-owner: item job",
+            "reason": "idle for 5 minutes",
+        }
+    ]
+
+
+def set_busy(pane_id, busy):
+    def change(fake):
+        fake.state["panes"] = [
+            job(pane_id, busy=busy) if p["pane_id"] == pane_id else p
+            for p in fake.state["panes"]
+        ]
+
+    return change
+
+
+def test_j2_a_busy_look_starts_the_time_again(monkeypatch, capsys):
+    fake = JobsAdapter([job("j1"), keeper()])
+    passes = watch_passes(
+        monkeypatch,
+        capsys,
+        fake,
+        [0, 200, 250, 400, 549, 550],
+        {200: set_busy("j1", True), 250: set_busy("j1", False)},
+    )
+    assert closed_after(passes) == [[], [], [], [], [], ["j1"]]
+
+
+def test_j3_a_failed_pass_neither_counts_nor_starts_again(monkeypatch, capsys):
+    def unanswered(fake):
+        fake.fail_daemon = True
+
+    fake = JobsAdapter([job("j1"), keeper()])
+    passes = watch_passes(monkeypatch, capsys, fake, [0, 100, 300], {100: unanswered})
+    assert closed_after(passes) == [[], [], ["j1"]]
+
+
+def test_j4_only_the_pane_herdr_could_not_restore_closes_at_once(monkeypatch, capsys):
+    fake = JobsAdapter(
+        [job("first", busy=True), job("last", busy=True)], [not_restored("middle")]
+    )
+    passes = watch_passes(monkeypatch, capsys, fake, [0])
+    assert closed_after(passes) == [["middle"]]
+    assert passes[0]["line"]["actions"] == [
+        {
+            "kind": "close_pane",
+            "pane_id": "middle",
+            "label": "p-owner: item job",
+            "reason": "not restored",
+        }
+    ]
+
+
+def test_j5_only_a_job_label_in_a_jobs_tab_counts(monkeypatch, capsys):
+    rows = [seat("owner")]
+    tile = pane("p.owner", "seats")
+    tile.update(processes=[{"args": ["bash"]}], foreground_process_group_id=101)
+    others = [
+        job("free", "openrig-team-owner: free"),
+        job("in-seat-tab", "p-owner: item job", tab="seats"),
+        job("unlabelled", ""),
+        job("capital", "P-owner: item job"),
+        job("digit", "1-owner: item job"),
+        job("no-item", "p-owner:  job"),
+        job("no-colon", "p-owner item job"),
+        tile,
+    ]
+    tabs = [
+        dict(JOBS_TAB),
+        {"tab_id": "seats", "workspace_id": WORKSPACE, "label": "P: owner"},
+    ]
+    fake = JobsAdapter(others, tabs=tabs, rows=rows)
+    watch_passes(monkeypatch, capsys, fake, [0, 600])
+    assert fake.closed() == []
+
+
+def test_j6_a_job_pane_that_runs_an_agent_stays(monkeypatch, capsys):
+    fake = JobsAdapter([job("agent", busy=True), keeper()])
+    watch_passes(monkeypatch, capsys, fake, [0, 600])
+    assert fake.closed() == []
+
+
+@pytest.mark.parametrize("mode", ["reconcile", "status"])
+def test_j7_a_single_look_never_closes(monkeypatch, capsys, mode):
+    fake = JobsAdapter([job("idle"), keeper()], [not_restored("gone")])
+    monkeypatch.setattr(rig_tiles.time, "monotonic", lambda: 1000)
+    assert rig_tiles.main([mode], adapter=fake) == 0
+    assert fake.closed() == []
+
+
+@pytest.mark.parametrize(
+    "found",
+    [job("j1", busy=True), job("j1", "p-owner: item other")],
+    ids=["busy", "another label"],
+)
+def test_j8_it_looks_again_just_before_it_closes(monkeypatch, capsys, found):
+    def change(fake):
+        fake.second_look["j1"] = found
+
+    fake = JobsAdapter([job("j1"), keeper()])
+    passes = watch_passes(
+        monkeypatch, capsys, fake, [0, 300, 360, 659, 660], {300: change}
+    )
+    assert closed_after(passes) == [[], [], [], [], ["j1"]]
+    assert passes[1]["line"]["actions"] == []
+
+
+@pytest.mark.parametrize("when", ["second look", "close"])
+def test_j9_a_pane_that_has_gone_does_not_end_the_pass(monkeypatch, capsys, when):
+    def vanish(fake):
+        if when == "close":
+            fake.gone_at_close.add("first")
+        else:
+            fake.second_look["first"] = None
+
+    fake = JobsAdapter([job("first"), job("second"), keeper()])
+    passes = watch_passes(monkeypatch, capsys, fake, [0, 300], {300: vanish})
+    assert closed_after(passes) == [[], ["second"]]
+    assert [a["pane_id"] for a in passes[1]["line"]["actions"]] == ["second"]
+    assert passes[1]["line"]["issues"] == []
+
+
+def test_j10_the_last_pane_of_a_workspace_stays(monkeypatch, capsys):
+    fake = JobsAdapter([], [not_restored("one"), not_restored("two")])
+    passes = watch_passes(monkeypatch, capsys, fake, [0])
+    assert closed_after(passes) == [["one"]]
+    assert passes[0]["line"]["issues"] == [
+        {"pane": "two", "reason": "dead job pane is the last in its workspace"}
+    ]
+
+
+def test_j10_a_pane_gone_in_this_pass_does_not_count_as_left(monkeypatch, capsys):
+    def vanish(fake):
+        fake.second_look["first"] = None
+
+    fake = JobsAdapter([job("first"), job("second")])
+    passes = watch_passes(monkeypatch, capsys, fake, [0, 300], {300: vanish})
+    assert closed_after(passes) == [[], []]
+    assert passes[1]["line"]["issues"] == [
+        {"pane": "second", "reason": "dead job pane is the last in its workspace"}
+    ]
+
+
+def test_j11_any_workspace_and_any_jobs_tab_count(monkeypatch, capsys):
+    tabs = [
+        {"tab_id": "other", "workspace_id": "w9", "label": "Jobs"},
+        {"tab_id": "numbered", "workspace_id": WORKSPACE, "label": "jobs 12"},
+    ]
+    workspaces = [
+        {"workspace_id": WORKSPACE, "label": RIG},
+        {"workspace_id": "w9", "label": "no rig"},
+    ]
+    fake = JobsAdapter(
+        [keeper(), keeper("w9")],
+        [
+            not_restored("outside", tab="other", workspace="w9"),
+            not_restored("numbered", tab="numbered"),
+        ],
+        tabs=tabs,
+        workspaces=workspaces,
+    )
+    watch_passes(monkeypatch, capsys, fake, [0])
+    assert sorted(fake.closed()) == ["numbered", "outside"]
+
+
+def test_j12_a_seat_tile_herdr_could_not_restore_changes_nothing(monkeypatch, capsys):
+    fake = JobsAdapter(
+        [pane("p.builder")],
+        [not_restored("tile", "p.owner", tab="t1")],
+        tabs=[{"tab_id": "t1", "workspace_id": WORKSPACE, "label": "P: owner, builder"}],
+        rows=[seat("owner"), seat("builder")],
+    )
+    passes = watch_passes(monkeypatch, capsys, fake, [0])
+    assert passes[0]["line"]["actions"] == []
+    assert passes[0]["line"]["issues"] == [
+        {"seat": "p.owner", "reason": "missing tile"}
+    ]
+
+
+def herdr_fake(monkeypatch, panes):
+    """herdr's replies for panes: id -> (pane get result, process-info result)."""
+    calls = []
+    not_found = SimpleNamespace(
+        returncode=1,
+        stdout="",
+        stderr=json.dumps(
+            {"error": {"code": "pane_not_found", "message": "pane not found"}}
+        ),
+    )
+
+    def fake_run(command, **_):
+        calls.append(command[1:])
+        noun, verb = command[1:3]
+        if verb == "list":
+            items = {
+                "workspace": [{"workspace_id": WORKSPACE, "label": RIG}],
+                "tab": [dict(JOBS_TAB)],
+                "pane": [{"pane_id": pane_id} for pane_id in panes],
+            }[noun]
+            result = {f"{noun}s": items}
+        else:
+            reply = panes.get(command[-1], (None, None))[0 if verb == "get" else 1]
+            if reply is None:
+                return not_found
+            result = {"pane": reply} if verb == "get" else {"process_info": reply}
+        return SimpleNamespace(
+            returncode=0, stderr="", stdout=json.dumps({"result": result})
+        )
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", fake_run)
+    return calls
+
+
+def idle_info(shell=4037741):
+    return {
+        "shell_pid": shell,
+        "foreground_process_group_id": shell,
+        "foreground_processes": [{"argv": ["bash"]}],
+    }
+
+
+def test_j13_a_pane_without_a_folder_is_read_as_unrestored(monkeypatch):
+    herdr_fake(
+        monkeypatch,
+        {
+            "w1:p1": ({"label": "t-owner: 1 idle", "tab_id": "jobs"}, idle_info()),
+            "w1:p2": (
+                {
+                    "label": "t-owner: 2 folder-gone",
+                    "restore_error": NOT_RESTORED,
+                    "tab_id": "jobs",
+                },
+                None,
+            ),
+            "w1:p3": (None, None),
+            "w1:p4": ({"label": "gone between", "tab_id": "jobs"}, None),
+        },
+    )
+    read = rig_tiles.CLIAdapter().read_herdr()
+    assert [p["pane_id"] if "pane_id" in p else p["label"] for p in read["panes"]] == [
+        "t-owner: 1 idle"
+    ]
+    assert read.get("unrestored") == [
+        {
+            "pane_id": "w1:p2",
+            "tab_id": "jobs",
+            "workspace_id": WORKSPACE,
+            "label": "t-owner: 2 folder-gone",
+            "restore_error": NOT_RESTORED,
+        }
+    ]
+
+
+def test_j14_a_new_pane_with_a_closed_panes_id_starts_from_zero(monkeypatch, capsys):
+    def reuse(fake):
+        fake.state["panes"].append(job("j1"))
+
+    fake = JobsAdapter([job("j1"), keeper()])
+    passes = watch_passes(
+        monkeypatch, capsys, fake, [0, 300, 360, 659, 660], {360: reuse}
+    )
+    assert closed_after(passes) == [
+        [],
+        ["j1"],
+        ["j1"],
+        ["j1"],
+        ["j1", "j1"],
+    ]
+
+
+def test_j14_a_pane_that_was_away_starts_from_zero(monkeypatch, capsys):
+    def leave(fake):
+        fake.drop("j1")
+
+    def come_back(fake):
+        fake.state["panes"].append(job("j1"))
+
+    fake = JobsAdapter([job("j1"), keeper()])
+    passes = watch_passes(
+        monkeypatch,
+        capsys,
+        fake,
+        [0, 100, 200, 499, 500],
+        {100: leave, 200: come_back},
+    )
+    assert closed_after(passes) == [[], [], [], [], ["j1"]]
+
+
+def test_a_new_label_starts_the_time_again(monkeypatch, capsys):
+    def relabel(fake):
+        fake.state["panes"][0]["label"] = "p-owner: next job"
+
+    fake = JobsAdapter([job("j1"), keeper()])
+    passes = watch_passes(monkeypatch, capsys, fake, [0, 200, 499, 500], {200: relabel})
+    assert closed_after(passes) == [[], [], [], ["j1"]]
+
+
+def test_j15_missing_process_information_is_never_idle(monkeypatch, capsys):
+    unknown = job("j1")
+    del unknown["shell_pid"]
+    fake = JobsAdapter([unknown, keeper()])
+    watch_passes(monkeypatch, capsys, fake, [0, 600])
+    assert fake.closed() == []
+
+
+def test_adapter_reads_one_pane_again_and_closes_it(monkeypatch):
+    calls = herdr_fake(
+        monkeypatch,
+        {
+            "p1": ({"pane_id": "p1", "label": "p-owner: item job"}, idle_info(7)),
+            "p2": ({"pane_id": "p2"}, None),
+        },
+    )
+    adapter = rig_tiles.CLIAdapter()
+    found = adapter.read_pane("p1")
+    assert (
+        found["label"],
+        found["shell_pid"],
+        found["foreground_process_group_id"],
+    ) == ("p-owner: item job", 7, 7)
+    assert adapter.read_pane("p2") is None
+    assert adapter.read_pane("p3") is None
+    adapter.apply({"kind": "close_pane", "pane_id": "p1"})
+    assert calls[-1] == ["pane", "close", "p1"]
+
+
+@pytest.mark.parametrize("call", ["read", "close"])
+def test_another_herdr_error_on_a_job_pane_ends_the_pass(monkeypatch, call):
+    def denied(command, **_):
+        return SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr=json.dumps({"error": {"code": "permission_denied"}}),
+        )
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", denied)
+    adapter = rig_tiles.CLIAdapter()
+    with pytest.raises(rig_tiles.HerdrCommandError):
+        if call == "read":
+            adapter.read_pane("p1")
+        else:
+            adapter.apply({"kind": "close_pane", "pane_id": "p1"})
+
+
+DENIED = rig_tiles.HerdrCommandError("close refused", "permission_denied")
+
+
+@pytest.mark.parametrize(
+    "error",
+    [DENIED, ValueError("pane get: invalid JSON"), OSError("herdr is gone")],
+    ids=["herdr refuses", "bad reply", "herdr missing"],
+)
+@pytest.mark.parametrize("call", ["read", "close"])
+def test_a_later_failure_loses_no_close(monkeypatch, capsys, call, error):
+    class Failing(JobsAdapter):
+        broken = True
+
+        def read_pane(self, pane_id):
+            if self.broken and call == "read" and pane_id == "two":
+                raise error
+            return super().read_pane(pane_id)
+
+        def apply(self, action):
+            if self.broken and call == "close" and action["pane_id"] == "two":
+                raise error
+            return super().apply(action)
+
+    def mend(fake):
+        fake.broken = False
+
+    fake = Failing([job("one"), job("two"), job("three"), keeper()])
+    passes = watch_passes(monkeypatch, capsys, fake, [0, 300, 360], {360: mend})
+    assert passes[1]["line"] is not None, "the pass printed no line"
+    # The pane that failed stays, the one after it still closes, and both closes show.
+    assert [a["pane_id"] for a in passes[1]["line"]["actions"]] == ["one", "three"]
+    assert passes[1]["line"]["issues"] == [
+        {"pane": "two", "reason": f"dead job pane not closed: {error}"}
+    ]
+    # It keeps its idle time, so the next pass closes it.
+    assert closed_after(passes)[-1] == ["one", "three", "two"]
+
+
+def test_a_pane_that_failed_to_close_still_counts_as_left(monkeypatch, capsys):
+    class Refused(JobsAdapter):
+        def apply(self, action):
+            if action["pane_id"] == "one":
+                raise DENIED
+            return super().apply(action)
+
+    fake = Refused([], [not_restored("one"), not_restored("two")])
+    passes = watch_passes(monkeypatch, capsys, fake, [0])
+    assert passes[0]["line"] is not None, "the pass printed no line"
+    assert passes[0]["line"]["actions"] == [
+        {
+            "kind": "close_pane",
+            "pane_id": "two",
+            "label": "p-owner: item job",
+            "reason": "not restored",
+        }
+    ]
+    assert passes[0]["line"]["issues"] == [
+        {"pane": "one", "reason": "dead job pane not closed: close refused"}
+    ]
+
+
+def test_a_pane_that_stays_does_not_stop_the_ones_after_it(monkeypatch, capsys):
+    tabs = [dict(JOBS_TAB), {"tab_id": "solo", "workspace_id": "w9", "label": "Jobs"}]
+    fake = JobsAdapter(
+        [keeper()],
+        [not_restored("alone", tab="solo", workspace="w9"), not_restored("gone")],
+        tabs=tabs,
+    )
+    watch_passes(monkeypatch, capsys, fake, [0])
+    assert fake.closed() == ["gone"]
+
+
+def test_a_busy_second_look_does_not_stop_the_ones_after_it(monkeypatch, capsys):
+    def change(fake):
+        fake.second_look["first"] = job("first", busy=True)
+
+    fake = JobsAdapter([job("first"), job("second"), keeper()])
+    watch_passes(monkeypatch, capsys, fake, [0, 300], {300: change})
+    assert fake.closed() == ["second"]
+
+
+def test_a_close_is_listed_beside_the_layout_actions():
+    fake = JobsAdapter([keeper()], [not_restored("gone")], rows=[seat("owner")])
+    result = run(fake, idle={})
+    assert [a["kind"] for a in result["actions"]] == [
+        "create_tab",
+        "report",
+        "close_pane",
+    ]
+
+
+@pytest.mark.parametrize(
+    "change, expected",
+    [
+        (("tabs", "label", 5), "tab: missing or invalid label"),
+        (("panes", "label", 5), "pane: missing or invalid label"),
+        (("panes", "workspace_id", 5), "pane: missing or invalid workspace_id"),
+    ],
+)
+def test_a_malformed_tab_or_job_pane_fails_the_pass_by_name(change, expected):
+    key, field, value = change
+
+    class ChangedSinceTheFirstRead(JobsAdapter):
+        reads = 0
+
+        def read_herdr(self):
+            self.reads += 1
+            if self.reads == 2:
+                self.state[key][0][field] = value
+            return super().read_herdr()
+
+    fake = ChangedSinceTheFirstRead([job("j1"), keeper()])
+    with pytest.raises(ValueError) as error:
+        run(fake, idle={})
+    assert str(error.value) == expected
+
+
+def test_a_malformed_second_look_is_reported_by_name():
+    fake = JobsAdapter([job("j1"), keeper()])
+    idle = {}
+    run(fake, idle=idle, now=0)
+    fake.second_look["j1"] = {**job("j1"), "label": 5}
+    assert run(fake, idle=idle, now=300)["issues"] == [
+        {
+            "pane": "j1",
+            "reason": "dead job pane not closed: pane: missing or invalid label",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "detail, expected",
+    [
+        ({"label": "p-owner: item job"}, "pane get: missing or invalid tab_id"),
+        ({"tab_id": "jobs", "label": 5}, "pane get: missing or invalid label"),
+    ],
+)
+def test_a_malformed_unrestored_pane_is_reported_by_name(
+    monkeypatch, detail, expected
+):
+    herdr_fake(monkeypatch, {"p1": ({**detail, "restore_error": NOT_RESTORED}, None)})
+    with pytest.raises(ValueError) as error:
+        rig_tiles.CLIAdapter().read_herdr()
+    assert str(error.value) == expected
+
+
+def test_the_second_look_asks_herdr_for_that_pane(monkeypatch):
+    calls = herdr_fake(monkeypatch, {"p1": ({"label": "x"}, idle_info())})
+    rig_tiles.CLIAdapter().read_pane("p1")
+    assert calls == [["pane", "get", "p1"], ["pane", "process-info", "--pane", "p1"]]
+
+
+@pytest.mark.parametrize(
+    "reply, expected",
+    [
+        ({}, "pane get: missing or invalid result"),
+        ({"result": {}}, "pane get: missing or invalid pane"),
+    ],
+)
+def test_a_malformed_second_look_reply_is_reported_by_name(
+    monkeypatch, reply, expected
+):
+    def fake_run(command, **_):
+        payload = reply if command[2] == "get" else {"result": {}}
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(payload))
+
+    monkeypatch.setattr(rig_tiles.subprocess, "run", fake_run)
+    with pytest.raises(ValueError) as error:
+        rig_tiles.CLIAdapter().read_pane("p1")
+    assert str(error.value) == expected
