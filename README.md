@@ -408,6 +408,8 @@ Limits of the protection:
 - New entries in `~/.ssh/known_hosts` aren't saved.
 - Codex's own settings in `~/.codex` are writable, because Codex saves there itself.
 - A child that a job leaves in the background outlives it, and keeps the job's limits.
+- Where AppArmor confines `bwrap`, as on GitHub's Ubuntu runner, a job can outlive its pane's shell, and
+  a job can't start a `bwrap` of its own.
 - `sudo` doesn't work inside `bwrap`, and installing into `~/.local` needs `--no-limits`.
 
 ### Installing job-pane
