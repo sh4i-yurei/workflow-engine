@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,11 +27,21 @@ from test_secret_text import archive, real_scanner  # noqa: F401  (fixtures)
 from test_way_out import certificates, moonshot, refused_port, stand_in  # noqa: F401  (fixtures)
 from tools import ask, secret_text
 
+REPOSITORYS_WORKERS = ask.load_workers
+WORKERS = ROOT / "tests/fixtures/ask/workers.toml"
+
+
+def workers_of_the_cases(repository, commit):
+    # What ask passes must still name a workers file that loads.
+    REPOSITORYS_WORKERS(repository, commit)
+    return tomllib.loads(WORKERS.read_text())
+
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     world = World(tmp_path, monkeypatch)
     monkeypatch.setattr(ask, "SCRATCH", world.scratch)
+    monkeypatch.setattr(ask, "load_workers", workers_of_the_cases)
     return world
 
 
@@ -328,11 +339,47 @@ def test_when_the_fallback_fails_too_both_reasons_are_given(world, cli):
 
 
 def test_the_committed_settings(world):
-    value = ask.load_workers(*ask.gatherer.committed_head())
-    assert (value["default"], value["fallback"]) == ("kimi", "haiku")
+    value = REPOSITORYS_WORKERS(*ask.gatherer.committed_head())
+    assert (value["default"], value["fallback"]) == ("haiku", "haiku")
     assert value["workers"]["kimi"] == {"kind": "kimi", "model": "kimi-code/k3.2-flash"}
     assert value["workers"]["haiku"] == {"kind": "claude", "model": "claude-haiku-5-5"}
     assert value["workers"]["bonsai"]["kind"] == "chat"
+
+
+# The repository's own workers file: Haiku answers, and Kimi only when it is named
+
+
+@pytest.fixture
+def repositorys_workers(world, monkeypatch):
+    monkeypatch.setattr(ask, "load_workers", REPOSITORYS_WORKERS)
+
+
+def test_haiku_answers_when_no_worker_is_named(repositorys_workers, world, cli):
+    world.plans(kimi=good(world), claude=good(world))
+    assert cli("which port?")[0] == 0
+    assert world.seen("claude") and world.seen("kimi") is None
+
+
+def test_kimi_is_not_started_when_haiku_cannot_start(repositorys_workers, world, cli):
+    world.plans(kimi=good(world), claude=[["exit", 1]])
+    code, out, _ = cli("which port?")
+    assert code == 1 and out.startswith("NOT ANSWERED: haiku:")
+    assert world.seen("kimi") is None
+
+
+@pytest.mark.parametrize("end", [good, lambda _: [["exit", 1]]], ids=["answers", "cannot start"])
+def test_kimi_answers_when_it_is_named_and_haiku_is_not_started(repositorys_workers, world, cli, end):
+    world.plans(kimi=end(world), claude=good(world))
+    cli("which port?", "--worker", "kimi")
+    assert world.seen("kimi") and world.seen("claude") is None
+
+
+def test_a_default_that_is_its_own_fallback_is_tried_once(world, cli, monkeypatch):
+    settings(monkeypatch, default="haiku", fallback="haiku")
+    world.plans(claude=[["exit", 1]])
+    code, out, _ = cli("which port?")
+    assert code == 1 and out.startswith("NOT ANSWERED: haiku:")
+    assert out.count("haiku: ") == 1
 
 
 # Case 4: --in
