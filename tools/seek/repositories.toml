@@ -1,0 +1,39 @@
+# The repositories that `seek` searches and the refresh keeps up to date.
+# ignore: a file beside this one, in the form of .gitignore, that the refresh gives to Lumen. `seek` doesn't read it.
+# holds:  what is indexed when that isn't the whole repository. `seek` says it under each answer.
+# notes:  the repository holds prose, so the search model gets its instruction in front of the question.
+
+[[repository]]
+path = "~/Documents/Second_Brain"
+notes = true
+
+[[repository]]
+path = "~/Documents/workflow-engine"
+
+[[repository]]
+path = "~/Documents/claude-config"
+
+[[repository]]
+path = "~/Documents/codex-config"
+
+[[repository]]
+path = "~/Documents/ci-workflows"
+
+[[repository]]
+path = "~/Documents/jev-decision-layer"
+
+[[repository]]
+path = "~/Documents/keepbreathing"
+
+[[repository]]
+path = "~/Documents/keepbreath-contact-api"
+
+[[repository]]
+path = "~/Documents/openrig-upstream"
+ignore = "openrig.ignore"
+holds = "packages/daemon/src and packages/cli/src"
+
+[[repository]]
+path = "~/Documents/keepbreathing-infra"
+ignore = "infra.ignore"
+holds = "everything but ARCHITECTURE.md"
