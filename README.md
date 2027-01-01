@@ -173,7 +173,8 @@ Claude; the timer supplies both values in `systemd/codex-limits.service`.
 
 Each `rig` command the tool runs has 180 seconds. One that gives no answer is ended and
 counts as failed, and its message says that it may have worked all the same. A move that
-ends this way is noted on the seat's row, and the pass goes on to the next seat.
+ends this way is noted on the seat's claimed row, if it has one, and the pass goes on to the
+next seat.
 
 After this change is merged, install copies from the merged checkout on the host:
 
