@@ -4,6 +4,7 @@
   "defaultThinkingLevel": "low",
   "defaultTools": ["read", "grep", "find", "ls"],
   "compaction": {"enabled": false},
+  "httpIdleTimeoutMs": 1800000,
   "retry": {
     "provider": {
       "maxRetries": 100000,
