@@ -77,6 +77,41 @@ def serena(monkeypatch):
         def is_language_server_terminated(self):
             return isinstance(self.cause, EOFError)
 
+    class Pyright:
+        """Answers about an open file with what the test gives it, or raises it as Serena does."""
+
+        opens, says = False, {"kind": "full", "items": []}
+
+        @property
+        def server(self):
+            return SimpleNamespace(send=SimpleNamespace(text_document_diagnostic=self.told))
+
+        def told(self, params):
+            assert (self.opens, params) == (True, {"textDocument": {"uri": "file:///co/a/x.py"}})
+            if isinstance(self.says, TimeoutError):
+                raise self.says
+            if isinstance(self.says, Exception):
+                raise SolidLSPException("Error processing request", self.says)
+            return self.says
+
+        @contextmanager
+        def open_file(self, f):
+            self.opens = f == "a/x.py"
+            try:
+                yield
+            finally:
+                self.opens = False
+
+        def _validate_text_document_diagnostics_request(self, *given):
+            self.checked = given
+            return "file:///co/" + given[0]
+
+        def request_text_document_diagnostics(self, relative_file_path, start_line=0, end_line=-1, min_severity=4):
+            return []  # what Serena says when the request is refused
+
+        def _filter_diagnostics(self, found, *given):
+            return found, given
+
     def top_level():
         seen.argv = list(sys.argv)
         return 7
@@ -88,6 +123,10 @@ def serena(monkeypatch):
         def run(self):
             with ThreadPoolExecutor(1) as own:
                 return own.submit(self.function).result()
+
+    class Project:
+        def create_language_server_manager(self):
+            return self.made()
 
     class Tool:
         def apply_ex(self, log_call=True, catch_exceptions=True, mcp_ctx=None, **kwargs):
@@ -110,12 +149,14 @@ def serena(monkeypatch):
             return self.said
 
     parts = {
-        "serena.tools": {"Tool": Tool, "FindReferencingSymbolsTool": References, "FindImplementationsTool": Implementations, "RenameSymbolTool": type("Rename", (Tool,), {}), "ToolCallError": type("ToolCallError", (Exception,), {})},
+        "serena.tools": {"Tool": Tool, "FindReferencingSymbolsTool": References, "FindImplementationsTool": Implementations, "RenameSymbolTool": type("Rename", (Tool,), {}), "GetDiagnosticsForFileTool": type("Diagnostics", (Tool,), {}), "ToolCallError": type("ToolCallError", (Exception,), {})},
         "serena.task_executor": {"TaskExecutor": type("TaskExecutor", (), {"Task": Task})},
         "serena.code_editor": {"LanguageServerCodeEditor": type("Editor", (), {})},
+        "serena.project": {"Project": Project},
         "serena.symbol": {"LanguageServerSymbolRetriever": Retriever},
         "solidlsp.ls_exceptions": {"SolidLSPException": SolidLSPException},
         "solidlsp.language_servers.typescript_language_server": {"TypeScriptLanguageServer": TypeScript},
+        "solidlsp.language_servers.pyright_server": {"PyrightServer": Pyright},
         "serena.cli": {"top_level": top_level},
     }
     for name in ["serena", "solidlsp", "solidlsp.language_servers", *parts]:
@@ -263,6 +304,42 @@ def test_69_a_tool_call_is_serenas_own(serena):
     tool.own = lambda *given, **more: seen.append((given, more)) or "said"
     assert (tool.apply_ex(False, False, here, name="x"), tool.apply_ex(log_call=False), tool.apply_ex()) == ("said",) * 3
     assert seen == [((False, False, here), {"name": "x"}), ((False, True, None), {}), ((True, True, None), {})]
+
+
+PLAIN = "TypeScript checked a/x.ts under its package's settings and found no "
+SCRIPT = " In JavaScript it looks only for syntax errors, unless those settings turn on checkJs."
+IGNORED = " It reports none either for a file that the project's settings ignore."
+
+
+@pytest.mark.parametrize(
+    "file, given, says",
+    [
+        ("a/x.ts", {}, PLAIN + "errors, warnings, notes or hints."),
+        ("a/x.ts", {"start_line": 0, "end_line": -1, "min_severity": 4, "max_answer_chars": -1}, PLAIN + "errors, warnings, notes or hints."),
+        ("a/x.ts", {"min_severity": 3}, PLAIN + "errors, warnings or notes."),
+        ("a/x.ts", {"min_severity": 2}, PLAIN + "errors or warnings."),
+        ("a/x.ts", {"min_severity": 1}, PLAIN + "errors."),
+        ("a/x.ts", {"start_line": 1}, PLAIN + "errors, warnings, notes or hints in the lines asked about."),
+        ("a/x.ts", {"end_line": 5, "min_severity": 1}, PLAIN + "errors in the lines asked about."),
+        *((f"a/x.{end}", {"min_severity": 1}, PLAIN.replace("x.ts", f"x.{end}") + "errors." + SCRIPT) for end in ("js", "jsx", "mjs", "cjs")),
+        ("a/x.py", {"min_severity": 1}, "Pyright reported no errors for a/x.py." + IGNORED),
+        ("a/x.pyi", {"min_severity": 2, "end_line": 5}, "Pyright reported no errors or warnings for a/x.pyi in the lines asked about." + IGNORED),
+    ],
+)
+def test_206_empty_diagnostics_say_who_checked_the_file(serena, file, given, says):
+    serena.load()
+    tool = sys.modules["serena.tools"].GetDiagnosticsForFileTool()
+    tool.own = lambda *_, **__: "{}"
+    assert tool.apply_ex(relative_path=file, **given) == says
+
+
+def test_207_only_empty_diagnostics_are_put_into_words(serena):
+    serena.load()
+    tools = sys.modules["serena.tools"]
+    for kind, said in ((tools.GetDiagnosticsForFileTool, '{"a/x.ts": {}}'), (tools.Tool, "{}"), (tools.FindReferencingSymbolsTool, "{}")):
+        tool = kind()
+        tool.own = lambda *_, said=said, **__: said
+        assert tool.apply_ex(relative_path="a/x.ts") == said
 
 
 def test_48_the_time_limit_counts_from_when_the_call_was_queued(editor, root, monkeypatch):
@@ -559,3 +636,107 @@ def test_205_a_server_that_has_gone_is_left_to_serena(checker, kind):
         checker.request_text_document_diagnostics("a/x.ts")
     assert e.value.is_language_server_terminated()
     assert checker.open == []
+
+
+@pytest.fixture
+def pyright(serena):
+    serena.load()
+    return sys.modules["solidlsp.language_servers.pyright_server"].PyrightServer()
+
+
+def test_211_python_diagnostics_are_pyrights_own_answer(pyright):
+    assert pyright.request_text_document_diagnostics("a/x.py") == ([], (0, -1, 4))
+    at = {"start": {"line": 2, "character": 0}, "end": {"line": 2, "character": 8}}
+    first = {"range": at, "message": "m", "severity": 1, "code": "reportCallIssue", "source": "basedpyright"}
+    pyright.says = {"kind": "full", "items": [first, {"range": at, "message": "n", "severity": 4}]}
+    uri = "file:///co/a/x.py"
+    want = [{**first, "uri": uri}, {"uri": uri, "range": at, "message": "n", "severity": 4, "code": None, "source": "Pyright"}]
+    assert pyright.request_text_document_diagnostics("a/x.py", 1, 9, min_severity=3) == (want, (1, 9, 3))
+    assert (pyright.checked, pyright.opens) == (("a/x.py", 1, 9, 3), False)
+
+
+@pytest.mark.parametrize(
+    "says, why",
+    [
+        (None, "no answer"),
+        ({"kind": "unchanged"}, "no answer"),
+        (ValueError("Content modified (-32801)"), "Content modified (-32801)"),
+        (TimeoutError("Request timed out (timeout=235)"), "Request timed out (timeout=235)"),
+    ],
+)
+def test_212_a_python_file_that_pyright_did_not_check(pyright, says, why):
+    pyright.says = says
+    with pytest.raises(sys.modules["serena.tools"].ToolCallError) as e:
+        pyright.request_text_document_diagnostics("a/x.py")
+    assert str(e.value) == f"Pyright didn't check a/x.py, so it may have errors: {why}"
+    assert not pyright.opens
+
+
+def test_213_a_pyright_that_has_gone_is_left_to_serena(pyright):
+    pyright.says = EOFError()
+    with pytest.raises(sys.modules["solidlsp.ls_exceptions"].SolidLSPException):
+        pyright.request_text_document_diagnostics("a/x.py")
+
+
+def gone():
+    raise ValueError("the folder x has gone; please check the log for errors")
+
+
+@pytest.mark.parametrize("tool", ["Tool", "RenameSymbolTool"])
+@pytest.mark.parametrize("fails", [True, False])
+@pytest.mark.parametrize("before", [True, False])
+def test_218_a_start_that_failed_is_told_once_and_then_made_again(serena, monkeypatch, tool, fails, before):
+    """Serena itself never starts its language servers again, and refuses every call of the session."""
+    adapter, ends = serena.load(), []
+    project, called = adapter.Project(), []
+    project.made = gone
+
+    def start():
+        with pytest.raises(ValueError, match="^the folder x has gone; please"):
+            project.create_language_server_manager()
+
+    def own(*_, **__):
+        called.append(1)
+        if not before:  # the start runs beside the first call, so it can also fail during it
+            start()
+        if fails:
+            raise ValueError("The language server manager is not initialized")
+        return "Stop, do not attempt workarounds."
+
+    def leave(code):
+        ends.append(code)
+        raise SystemExit
+
+    monkeypatch.setattr(adapter.os, "_exit", leave)
+    if before:
+        start()
+    tool = getattr(sys.modules["serena.tools"], tool)()
+    tool.own = own
+    with pytest.raises(adapter.ToolCallError) as e:
+        tool.apply_ex()
+    assert str(e.value) == "Serena couldn't start on this checkout, so nothing was looked up or changed. The next call starts it again. It said: the folder x has gone"
+    assert ends == []
+    with pytest.raises(SystemExit):
+        tool.apply_ex()
+    assert (ends, len(called)) == ([70], 1)
+
+
+def test_218_unread_ignore_files_are_explained(serena, monkeypatch):
+    """Serena keeps the cause in a log inside the view, where the agent can't look."""
+    adapter = serena.load()
+    monkeypatch.setattr(adapter.os, "_exit", sys.exit)
+    adapter.START.failed = ValueError("The ignored patterns could not be computed; please check the log for errors and report here")
+    tool = adapter.Tool()
+    tool.own = lambda *_, **__: "said"
+    with pytest.raises(adapter.ToolCallError) as e:
+        tool.apply_ex()
+    assert str(e.value).endswith(
+        " It said: The ignored patterns could not be computed. Either a folder went while Serena read the checkout, or an ignore file holds a rule that Serena can't read"
+    )
+
+
+def test_218_a_start_that_works_is_serenas_own(serena):
+    adapter = serena.load()
+    project, tool = adapter.Project(), adapter.Tool()
+    project.made, tool.own = lambda: "the manager", lambda *_, **__: "said"
+    assert (project.create_language_server_manager(), tool.apply_ex(), tool.apply_ex()) == ("the manager", "said", "said")

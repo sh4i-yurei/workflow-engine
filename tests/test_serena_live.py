@@ -525,6 +525,7 @@ WORKSPACE = {
 }
 USES = ["packages/a/src/own.ts", "packages/a/test/lib.test.ts", "packages/b/src/use.ts", "packages/b/test/name.test.ts", "packages/b/test/path.test.ts"]
 LIBRARY = "packages/a/src/lib.ts"
+ALL = "errors, warnings, notes or hints"
 
 
 def places(answer):
@@ -557,7 +558,7 @@ def test_155_a_first_rename_reaches_the_tests_of_every_package(seat):
 def test_156_a_test_is_checked_with_its_packages_settings(seat):
     s = seat(WORKSPACE)
     for file in USES:
-        assert json.loads(s.call("get_diagnostics_for_file", relative_path=file)) == {}
+        assert s.call("get_diagnostics_for_file", relative_path=file) == f"TypeScript checked {file} under its package's settings and found no {ALL}."
     (s.wt / USES[1]).write_text(WORKSPACE[USES[1]].replace('greet("a")', "greet(1)"))
     assert "not assignable to parameter of type 'string'" in s.call("get_diagnostics_for_file", relative_path=USES[1])
 
@@ -675,7 +676,7 @@ def test_203_a_slow_typescript_does_not_mean_no_errors(seat):
     os.kill(server, signal.SIGCONT)
     assert "not assignable to parameter of type 'string'" in s.p.stdout.readline()
     (s.wt / USES[1]).write_text(WORKSPACE[USES[1]])
-    assert json.loads(s.call("get_diagnostics_for_file", relative_path=USES[1])) == {}
+    assert s.call("get_diagnostics_for_file", relative_path=USES[1]) == f"TypeScript checked {USES[1]} under its package's settings and found no {ALL}."
 
 
 @pytest.mark.parametrize("file, text, says", [("ts/new.ts", "const x = (;\n", "Expression expected"), ("py/new.py", "import lib\nlib.add_three()\n", "add_three")])
@@ -683,3 +684,37 @@ def test_204_errors_in_the_first_call(seat, file, text, says):
     s = seat()
     (s.wt / file).write_text(text)
     assert says in s.call("get_diagnostics_for_file", relative_path=file)
+
+
+@pytest.mark.parametrize(
+    "file, says",
+    [
+        ("ts/lib.ts", "TypeScript checked ts/lib.ts under its package's settings and found no errors in the lines asked about."),
+        ("py/lib.py", "Pyright reported no errors for py/lib.py in the lines asked about. It reports none either for a file that the project's settings ignore."),
+    ],
+)
+def test_210_a_file_with_nothing_wrong_says_who_checked_it(seat, file, says):
+    s = seat()
+    said = next(t["description"] for t in s.rpc("tools/list", {})["tools"] if t["name"] == "get_diagnostics_for_file")
+    assert "in one TypeScript, JavaScript or Python file" in said and "If it couldn't check the file, the call fails and says why." in said
+    assert s.call("get_diagnostics_for_file", relative_path=file, min_severity=1, start_line=0, end_line=1) == says
+    assert "min_severity must be one of" in s.call("get_diagnostics_for_file", relative_path=file, min_severity=5)
+
+
+def test_216_a_long_answer_is_cut_and_sent_once(seat):
+    s = seat({"tsconfig.json": TS["tsconfig.json"], "src/lib.ts": "export function hit() {}\n", **{f"src/use{n}.ts": 'import { hit } from "./lib.js";\n' + "hit();\n" * 3 for n in range(250)}})
+    got = s.rpc("tools/call", {"name": "find_referencing_symbols", "arguments": {"checkout": str(s.wt), "name_path": "hit", "relative_path": "src/lib.ts"}})
+    assert "structuredContent" not in got
+    (part,) = got["content"]
+    assert 100 < len(part["text"]) <= 36000 and "The answer is too long" in part["text"]
+
+
+def test_219_serena_starts_again_after_a_start_that_failed(seat):
+    """Reading the ignore files fails here because of a rule that Serena can't read. A folder that goes meanwhile fails in the same place."""
+    s = seat()
+    (s.wt / "ts/.gitignore").write_text("[z-a]\n")
+    for _ in range(2):  # it is tried again at each call, and says so again
+        said = s.call("find_symbol", name_path_pattern="add_two")
+        assert said.endswith("Serena couldn't start on this checkout, so nothing was looked up or changed. The next call starts it again. It said: The ignored patterns could not be computed. Either a folder went while Serena read the checkout, or an ignore file holds a rule that Serena can't read")
+    (s.wt / "ts/.gitignore").unlink()
+    assert "py/lib.py" in s.call("find_symbol", name_path_pattern="add_two")

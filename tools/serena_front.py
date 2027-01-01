@@ -32,6 +32,7 @@ PARTS = (  # what the view holds of the home folder, read-only: Serena, the Pyth
 )
 VERSIONS = ("2025-06-18", "2024-11-05")
 RENAME = "rename_symbol"
+DIAGNOSTICS = "get_diagnostics_for_file"
 LIMIT = 300  # seconds: Serena itself gives up on a call after 240, so silence past this means it is stuck
 READS = 60  # seconds for TypeScript to read a checkout's settings files, which took 1 on the largest checkout tried
 IDLE = 600  # seconds without a call after which a Serena is stopped; the next call starts it again
@@ -43,11 +44,19 @@ LANGUAGES = {
 CHECKOUT = {"type": "string", "description": "The full path of the checkout to work in. In a build, that is the build's worktree."}
 STATE = "/tmp/serena"  # inside the view, where /tmp is empty and in memory
 TYPESCRIPT = f"{STATE}/language_servers/static/TypeScriptLanguageServer/ts-lsp/node_modules/typescript"
+INSTRUCTIONS = """Serena knows which definition each use of a name in the code belongs to. It is best for a function, method, class or type that you can name: find_symbol says where it is defined, find_referencing_symbols says what uses it, find_implementations says what implements it, and get_symbols_overview says what a large file holds.
+Name the checkout in every call, by its full path. In a build, that is the build's worktree. Give the other paths from there.
+Give find_referencing_symbols the name path, such as ClassName/methodName, and the file that defines it. To follow calls further, ask again about each function it returns.
+Line numbers in Serena's answers start at 0, so add 1 before you report or open a line.
+The first answer in a large project can take a few minutes. Wait for it.
+An empty or short answer can mean that the file is outside the project's settings or that the name was not resolved. Check it with a text search before you rely on it."""
 SETTINGS = {
     "projects": [],
     "web_dashboard": False,
     "gui_log_window": False,
     "tool_timeout": 240,
+    "default_max_tool_answer_chars": 35_000,
+    "ls_specific_settings": {"typescript": {"indexing_timeout": 240}},  # after Serena's own 30 seconds it answers from a project that is half loaded
     "trusted_project_path_patterns": [],  # so a link out of the checkout isn't followed, and no program of the checkout's own is started
     "project_serena_folder_location": f"{STATE}/project",
 }
@@ -62,11 +71,15 @@ CONTEXT = {
         "find_referencing_symbols",
         "find_implementations",
         "find_declaration",
-        "get_diagnostics_for_file",
+        DIAGNOSTICS,
         RENAME,
     ],
-    "tool_description_overrides": {},
+    "tool_description_overrides": {
+        DIAGNOSTICS: "Gets the errors, warnings and hints in one TypeScript, JavaScript or Python file, grouped by file, severity and symbol. "
+        "The language server checks the file before it answers. If it couldn't check the file, the call fails and says why."
+    },
     "single_project": True,
+    "structured_tool_output": False,  # which would send every answer twice
 }
 
 
@@ -453,6 +466,9 @@ class Front:
             raise Refused(f"this seat may not read {root} ({rule})")
         if name == RENAME and not linked:
             raise Refused(f"nothing changed: {root} is a main checkout, and renames are only made in a worktree")
+        file = arguments.get("relative_path")
+        if name == DIAGNOSTICS and isinstance(file, str) and Path(file).suffix not in set().union(*LANGUAGES.values()):
+            raise Refused(f"{file} wasn't checked: Serena checks only TypeScript, JavaScript and Python files")
         files = listed(root)
         found, place = languages(root, files), (root, common, linked, os.stat(root).st_ino)
         own = self.serenas.get(root)
@@ -476,7 +492,7 @@ class Front:
         if method == "initialize":
             wanted = params.get("protocolVersion")
             version = wanted if wanted in VERSIONS else VERSIONS[0]
-            self.say(asked, {"result": {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": {"name": "serena", "version": "2.1.0"}}})
+            self.say(asked, {"result": {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": {"name": "serena", "version": "2.1.0"}, "instructions": INSTRUCTIONS}})
         elif method == "ping":
             self.say(asked, {"result": {}})
         elif method == "tools/list":

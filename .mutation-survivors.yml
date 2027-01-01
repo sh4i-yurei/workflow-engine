@@ -1497,7 +1497,7 @@
 - mutant: tools.serena_front.xǁSerenaǁstart__mutmut_130
   reason: >-
     Serena only records the name and version a client gives, for its debug log and its dashboard, which is off. A test would pin the text.
-- mutant: tools.serena_front.xǁFrontǁcall__mutmut_33
+- mutant: tools.serena_front.xǁFrontǁcall__mutmut_43
   reason: >-
     own is only tested for being true next, and empty text is as false as None.
 - mutant: tools.serena_front.xǁFrontǁserve__mutmut_1
