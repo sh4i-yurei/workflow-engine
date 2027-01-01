@@ -61,6 +61,11 @@ OPENS = ("browser_navigate", "browser_navigate_back", "browser_tabs")
 PNG = b"\x89PNG\r\n\x1a\n"
 PICTURE_BYTES = 10 * 1024 * 1024
 PICTURES = 10
+# The longest side a picture of the full page may have, and what asks Playwright for the
+# page's size beforehand. A longer one fills the sandbox's memory, and nobody can read it.
+SIDE = 8000
+PAGE_SIZE = "() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]"
+SCROLL = "Scroll with browser_press_key PageDown and take pictures of the window."
 # The most distinct hosts that are kept by name; all are counted.
 HOSTS = 1000
 ENDED = "the browser has ended"
@@ -336,6 +341,22 @@ class Run:
                 schema["required"].remove("filename")
         return offered
 
+    def too_large(self, arguments):
+        """Why a picture of the full page isn't asked for, or None."""
+        if not arguments.get("fullPage"):
+            return None
+        reply = self.ask("tools/call", {"name": "browser_evaluate", "arguments": {"function": PAGE_SIZE}})
+        if reply is None:
+            # The call for the picture says what became of the browser.
+            return None
+        size = read_size(reply.get("result"))
+        if size is None:
+            return f"The page's size can't be read. {SCROLL}"
+        for length, way in ((size[1], "tall"), (size[0], "wide")):
+            if length > SIDE:
+                return f"The page is {length} pixels {way}, and a full-page picture works up to {SIDE}. {SCROLL}"
+        return None
+
     def call(self, name, arguments):
         """The result or the error that the session gets for one call."""
         if name not in ALLOWED:
@@ -346,6 +367,8 @@ class Run:
         if name == "browser_take_screenshot":
             # So the model always sees the picture it takes.
             arguments["type"] = "png"
+            if why := self.too_large(arguments):
+                return refusal(why)
         reply = self.ask("tools/call", {"name": name, "arguments": arguments})
         if reply is None:
             return refusal(self.fatal or ENDED)
@@ -384,6 +407,22 @@ class Run:
         with self.lock:
             self.kept.append([str(path), *struct.unpack(">II", data[16:24])])
             self.write()
+
+
+def read_size(result):
+    """The width and height in Playwright's answer to PAGE_SIZE, or None."""
+    if not result or result.get("isError"):
+        return None
+    text = "".join(c.get("text", "") for c in result.get("content", []))
+    _, heading, value = text.partition("### Result\n")
+    try:
+        size, _ = json.JSONDecoder().raw_decode(value)
+    except ValueError:
+        return None
+    # A bool is an int to Python, and no length.
+    if not heading or not isinstance(size, list) or len(size) != 2 or any(type(each) is not int for each in size):
+        return None
+    return size
 
 
 def refusal(text):
