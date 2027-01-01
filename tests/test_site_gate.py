@@ -1310,3 +1310,26 @@ def test_the_look_up_is_left_behind_when_its_time_is_over(gate, monkeypatch):
     assert status(it.ask(get("http://a.example/"))) == 502
     assert time.monotonic() - started < 0.5
     go.set()
+
+
+def test_what_a_site_sends_after_the_browser_has_ended_its_side_arrives(server, gate):
+    def late(site, connection, got):
+        while data := connection.recv(100):
+            got += data
+        connection.sendall(b"late answer")
+
+    site = server(act=late)
+    it = gate([local(site, "https")])
+    with it.open() as client:
+        client.sendall(f"CONNECT 127.0.0.1:{site.port} HTTP/1.1\r\n\r\nall".encode())
+        client.shutdown(socket.SHUT_WR)
+        assert read_all(client) == b"HTTP/1.1 200 Connection established\r\n\r\nlate answer"
+    assert bytes(site.received[0]) == b"all"
+
+
+def test_a_content_length_too_long_to_be_one_is_refused(server, gate):
+    site = server()
+    it = gate([local(site)])
+    reply = it.ask(get(f"http://127.0.0.1:{site.port}/", "Content-Length: " + "1" * 5000, method="POST"))
+    assert said(reply) == (REFUSALS[400], f"{GATE}{LENGTH}.\n")
+    assert site.connections == 0

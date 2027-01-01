@@ -1164,6 +1164,7 @@ class Download:
 
     def __init__(self, world, tmp_path, monkeypatch):
         self.data, self.requests, self.cut = archive_bytes(), 0, False
+        self.stalls, self.freed = False, threading.Event()
         download = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -1172,6 +1173,12 @@ class Download:
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(download.data)))
                 self.end_headers()
+                if download.stalls:
+                    # Half of it, and then nothing while the caller waits.
+                    self.wfile.write(download.data[: len(download.data) // 2])
+                    self.wfile.flush()
+                    download.freed.wait(5)
+                    return
                 self.wfile.write(download.data[: len(download.data) // 2] if download.cut else download.data)
 
             def log_message(self, *_):
@@ -1198,6 +1205,7 @@ class Download:
 def download(world, tmp_path, monkeypatch):
     it = Download(world, tmp_path, monkeypatch)
     yield it
+    it.freed.set()
     it.server.shutdown()
     it.server.server_close()
 
@@ -1405,3 +1413,14 @@ def test_a_file_of_the_archive_without_a_mode_is_unpacked(download, run):
 def test_a_line_of_the_session_that_is_no_event_is_passed_over(browser, run):
     browser.world.plays(["event", [1, 2]], said("ok"))
     assert run("browser", "x", *SITE)[0] == 0
+
+
+def test_a_download_that_stalls_is_given_up(download, run, monkeypatch):
+    monkeypatch.setattr(helper, "READ_SECONDS", 0.5)
+    download.stalls = True
+    started = time.monotonic()
+    code, out, err = run("install", "browser")
+    assert (code, out) == (1, "")
+    assert err == "helper install browser: the browser couldn't be installed: timed out\n"
+    assert time.monotonic() - started < 4
+    assert download.left() == []

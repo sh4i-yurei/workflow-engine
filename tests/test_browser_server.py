@@ -991,3 +991,16 @@ def test_it_runs_as_a_program_and_ends_with_the_session(world, monkeypatch):
         runpy.run_path(str(ROOT / "tools/browser_server.py"), run_name="__main__")
     assert ended.value.code == 0 and asked == [(1, signal.SIGKILL)]
     assert world.state()["fatal"] == "https://a.example:x: that isn't a port"
+
+
+def test_a_complaint_that_is_no_text_is_still_said(world, monkeypatch):
+    monkeypatch.setattr(browser_server, "box_command", lambda *_: [sys.executable, "-c", (
+        "import sys; sys.stderr.buffer.write(b'bad \\xff byte'); sys.exit(1)")])
+    [reply] = world.talk(call(1, "browser_click"))
+    assert text(reply) == "the browser's sandbox didn't start: bad \ufffd byte"
+
+
+def test_a_picture_of_a_great_height_says_its_height(world):
+    world.playwright(pictures=[[image(png(5, 16_777_216)[:24])]])
+    world.talk(call(1, "browser_take_screenshot"))
+    assert world.state()["pictures"] == [[str(world.pictures / "1.png"), 5, 16_777_216]]

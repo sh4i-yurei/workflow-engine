@@ -37,6 +37,8 @@ PIECE = 65536
 NAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9-])?(\.[a-z0-9-]+)*")
 TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 DIGITS = re.compile(r"[0-9]+")
+# A body's length: more digits than these are no length, and Python refuses to read thousands.
+LENGTH = re.compile(r"[0-9]{1,18}")
 # What a browser says about its own connection, and what the gate writes itself.
 HOP = {
     "host",
@@ -247,7 +249,7 @@ def read_headers(lines):
         if lowered == "transfer-encoding":
             raise Refused(400, "doesn't pass on a request with Transfer-Encoding")
         if lowered == "content-length":
-            if length is not None or not DIGITS.fullmatch(value):
+            if length is not None or not LENGTH.fullmatch(value):
                 raise Refused(400, "got a Content-Length that isn't one number")
             length = int(value)
         if lowered == "connection":

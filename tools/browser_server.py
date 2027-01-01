@@ -18,6 +18,7 @@ import json
 import os
 import re
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -409,7 +410,7 @@ class Run:
             file.write(data)
         with self.lock:
             # The width and the height, as a PNG's first chunk holds them.
-            self.kept.append([str(path), int.from_bytes(data[16:20]), int.from_bytes(data[20:24])])
+            self.kept.append([str(path), *struct.unpack(">II", data[16:24])])
             self.write()
 
 
