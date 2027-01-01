@@ -19,6 +19,7 @@ import threading
 import time
 from types import SimpleNamespace
 import uuid
+import warnings
 
 import pytest
 
@@ -2668,3 +2669,57 @@ def test_j24_the_job_ends_when_the_panes_shell_is_killed(fake, capsys, real):
 def test_j6_a_bwrap_that_cannot_be_started_starts_nothing(fake, capsys):
     (fake / "bin/bwrap").write_text("#!/no/such/program\n")
     assert "bwrap can't be started" in nothing_started(fake, capsys)
+
+
+def test_j6_a_missing_bwrap_is_said_in_full(fake, capsys, monkeypatch):
+    (fake / "bin/bwrap").unlink()
+    monkeypatch.setenv("PATH", str(fake / "bin"))
+    assert nothing_started(fake, capsys) == (
+        'job-pane: bwrap not found on PATH; no pane opened. Fix it, or run the job with --no-limits "reason"\n'
+    )
+
+
+def test_start_help_names_the_options_of_the_limits(capsys):
+    from tools import job_pane
+
+    with pytest.raises(SystemExit):
+        job_pane.main(["start", "--help"])
+    said = capsys.readouterr().out
+    assert "--write FOLDER" in said and "--no-limits REASON" in said
+
+
+def test_j6_the_try_runs_in_the_jobs_own_folder(fake, capsys):
+    shut = Path.cwd() / "shut"
+    shut.mkdir()
+    shut.chmod(0o600)
+    try:
+        assert start(["--cwd", "shut"]) == 1
+    finally:
+        shut.chmod(0o700)
+    assert "Permission denied" in capsys.readouterr().err
+    assert calls(fake) == []
+
+
+def test_j6_what_bwrap_says_is_passed_on_even_when_it_is_not_utf_8(fake, capsys):
+    (fake / "bin/bwrap").write_text("#!/bin/sh\nprintf 'bwrap: \\377 no\\n' >&2\nexit 1\n")
+    assert "bwrap: \ufffd no" in nothing_started(fake, capsys)
+
+
+def test_j3_a_folder_written_with_a_slash_or_ending_in_a_letter_is_read_as_it_is(fake):
+    home = fake / "home"
+    (home / "settings").mkdir()
+    (home / "settings/kept").write_text("as it was\n")
+    (home / "boxX").mkdir()
+    write_list(home, "~/settings/\n!~/settings/kept\n~/boxX\n")
+    done, _ = job(("true",))
+    assert done.returncode == 0, done.stderr
+    assert asked(fake)[-1] == [*box([home / "settings", home / "boxX"], [home / "settings/kept"]), "true"]
+
+
+def test_j5_a_job_is_logged_without_a_warning(fake, capsys):
+    with warnings.catch_warnings(record=True) as warned:
+        warnings.simplefilter("always")
+        assert start(["--no-limits", "why"], command=("true",)) == 0
+    assert capsys.readouterr().err == ""
+    assert [str(each.message) for each in warned if each.category is RuntimeWarning] == []
+    assert [line["reason"] for line in limit_log(fake / "home")] == ["why"]
