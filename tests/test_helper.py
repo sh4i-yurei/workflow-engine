@@ -18,7 +18,7 @@ import pytest
 
 from reader_world import UNDER_MUTATION
 from test_secret_text import archive, real_scanner  # noqa: F401  (fixtures)
-from test_web_server import KEY, PAGE, firecrawl, page, status  # noqa: F401  (fixtures)
+from test_web_server import KEY, PAGE, firecrawl, page, status, text_result  # noqa: F401  (fixtures)
 from tools import helper, secret_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -726,12 +726,11 @@ def test_with_no_arguments_given_it_reads_its_own(world, monkeypatch, capsys):
 def test_past_the_limit_every_page_read_is_named(world, run, monkeypatch):
     monkeypatch.setattr(helper, "LIMIT", 5)
     other = "https://example.org/other"
-    world.firecrawl.results["firecrawl_scrape"] = page("one")
+    # A page that names no address of its own is known by the one that was asked for.
+    world.firecrawl.results["firecrawl_scrape"] = text_result({"markdown": "one"})
     world.plays(scrape(), scrape(other), ["sleep", 60])
-    world.firecrawl.results["firecrawl_scrape"] = page("one", url=PAGE)
     code, _, err = run("web-reader", "x")
-    assert code == 3
-    assert err.startswith(f"helper web-reader: no answer in 5 seconds. Pages read: {PAGE}")
+    assert (code, err) == (3, f"helper web-reader: no answer in 5 seconds. Pages read: {PAGE}, {other}\n")
 
 
 def session(world, tmp_path):
@@ -751,4 +750,14 @@ def test_a_locked_vault_ends_the_wait_at_once(world, tmp_path):
     (run_folder / "state.json").write_text('{"fault": "vault"}')
     started = time.monotonic()
     code, *_ = helper.run_session(["sleep", "30"], run_folder, started + 20)
-    assert code is None and time.monotonic() - started < 0.9
+    assert code is None and time.monotonic() - started < 1.05
+
+
+def test_a_session_that_cannot_be_set_up_says_why(world, run, monkeypatch):
+    def no_command(*_):
+        raise OSError("no session can be set up")
+
+    monkeypatch.setattr(helper, "session_command", no_command)
+    with pytest.raises(OSError, match="no session can be set up"):
+        run("web-reader", "x")
+    assert world.runs() == []

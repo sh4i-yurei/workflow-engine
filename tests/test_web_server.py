@@ -1013,3 +1013,37 @@ def test_work_that_was_given_up_does_not_hold_the_program_open():
     )
     done = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, timeout=15)
     assert done.stdout == "Firecrawl didn't answer in 0.1 seconds\n"
+
+
+def test_a_quote_does_not_run_from_one_field_of_a_hit_into_the_next(web, firecrawl):
+    firecrawl.results["firecrawl_search"] = text_result({"data": [{"url": "https://a.example/x", "title": "alpha", "description": "beta"}]})
+    ok(web, "firecrawl_search", query="x")
+    assert answer(web, ("https://a.example/x", "alpha beta"))[1]
+
+
+def test_the_reason_is_the_same_when_the_connections_own_time_runs_out_first(web, firecrawl, monkeypatch):
+    monkeypatch.setattr(web_server, "REQUEST_SECONDS", 0.3)
+    web.call("firecrawl_search", {"query": "x"})
+    real = threading.Thread.join
+
+    def late(thread, timeout=None):
+        # A busy machine: the caller wakes only after the connection has given up.
+        if timeout is not None:
+            time.sleep(timeout + 0.5)
+        real(thread, timeout)
+
+    monkeypatch.setattr(threading.Thread, "join", late)
+    firecrawl.fault = lambda request, body: firecrawl.over.wait(10)
+    assert refused(web, "firecrawl_search", query="x") == "Firecrawl didn't answer in 0.3 seconds"
+
+
+def test_a_page_that_has_no_address_is_quoted_under_its_name(web, firecrawl):
+    firecrawl.results["firecrawl_scrape"] = text_result({"markdown": "words with no home"})
+    assert ok(web, "firecrawl_scrape").endswith("\n[This result is r1. Quote it under that name.]")
+    assert quoted(web, ("r1", "no home"))[0]["quote"] == "no home"
+
+
+def test_what_a_result_shows_can_be_quoted_as_it_is_shown(web, firecrawl):
+    firecrawl.results["firecrawl_map"] = text_result({"stars": 12345})
+    ok(web, "firecrawl_map", url=PAGE)
+    assert quoted(web, ("r1", '"stars": 12345'))[0]["quote"] == '"stars": 12345'
