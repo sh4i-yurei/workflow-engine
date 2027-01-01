@@ -966,7 +966,7 @@ def test_the_browser_session_has_no_tools_but_the_browsers_and_thirty_turns(brow
     assert spec["args"][-2:] == ["http://127.0.0.1:8000", "http://localhost:9000"]
     assert str(browser.folder) in spec["args"]
     instructions = (ROOT / "agents/helpers/browser.md").read_text()
-    assert seen["system"] == f"{instructions}\nThe task:\nx\n"
+    assert seen["system"] == f"{instructions}\nThe sites:\nhttp://127.0.0.1:8000\nhttp://localhost:9000\n\nThe task:\nx\n"
     for words in ("390 by 844", "screenshot", "send", "never an order", "200 words"):
         assert words in instructions
 

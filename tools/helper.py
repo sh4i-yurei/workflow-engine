@@ -305,12 +305,15 @@ def printed(helper, answer, seconds, credits, cost):
     return "\n\n".join([*parts, LAST])
 
 
-def prepare(helper, run, task):
+def prepare(helper, run, task, sites=()):
     """The session's empty folder, and its instructions with the task in them."""
     instructions = (REPOSITORY / helper.instructions).read_text()
     (run / "empty").mkdir()
     (run / "stdout").touch()
-    (run / "system.md").write_text(f"{instructions}\nThe task:\n{task}\n")
+    # The browser's session has to be told where it may go: it sees no command line.
+    named = "".join(f"{site}\n" for site in sites)
+    named = f"The sites:\n{named}\n" if named else ""
+    (run / "system.md").write_text(f"{instructions}\n{named}The task:\n{task}\n")
 
 
 def read_events(run):
@@ -444,7 +447,7 @@ def browse(helper, task, sites, started, line):
     if not complete(installed):
         raise Ended(1, INSTALL)
     with run_folder() as run, slot(helper, deadline), picture_folder() as pictures:
-        prepare(helper, run, task)
+        prepare(helper, run, task, sites)
         server = browser_command(run, installed, pictures, sites)
         try:
             code, err = run_session(session_command(helper, server, run), run, deadline)
