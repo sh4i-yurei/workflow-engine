@@ -581,3 +581,14 @@ def test_the_change_reads_the_same_with_a_users_diff_settings(
     output = capsys.readouterr().out
     assert "Files: file.py (+1 -1)" in output
     assert "\x1b" not in output
+
+
+def test_only_small_text_files_outside_the_skipped_folders_are_code(
+    triage, tmp_path, scanner
+):
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules/dependency.py").write_text("value = 1\n")
+    (tmp_path / "picture.png").write_text("value = 1\n")
+    (tmp_path / "large.py").write_text("#" * 400_000)
+    (tmp_path / "kept.py").write_text("value = 1\n")
+    assert list(triage.sources(tmp_path)) == ["kept.py"]
