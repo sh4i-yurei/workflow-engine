@@ -2160,3 +2160,21 @@ def test_a_run_folder_that_cannot_be_made_is_not_one_to_remove(tmp_path, monkeyp
         with ask.run_folder():
             pass
     assert ask.RUN_FOLDERS == set()
+
+
+def test_a_worker_leads_a_session_of_its_own(tmp_path, monkeypatch):
+    @contextlib.contextmanager
+    def nothing(*_):
+        yield ["/bin/true"], dict(os.environ), None, None
+
+    led = []
+
+    def finished(process, *_):
+        led.append((os.getsid(process.pid) == process.pid, os.getpgid(process.pid) == process.pid))
+        process.wait()
+        return True
+
+    monkeypatch.setitem(ask.COMMANDS, "nothing", nothing)
+    monkeypatch.setattr(ask, "finished", finished)
+    ask.attempt({"kind": "nothing"}, tmp_path, [], "", time.monotonic() + 5, 5)
+    assert led == [(True, True)]

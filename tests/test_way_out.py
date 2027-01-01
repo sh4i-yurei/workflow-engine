@@ -1114,3 +1114,21 @@ def test_a_refused_caller_is_still_read_from_for_a_while(way, monkeypatch):
         for _ in range(2):
             time.sleep(0.1)
             client.sendall(b"more")
+
+
+def test_a_body_that_arrives_in_pieces_is_put_together():
+    assert way_out.Incoming(Pieces(b"ab", b"cd", b"ef")).read(5) == b"abcde"
+
+
+def test_a_shut_reaches_every_socket_also_through_a_group():
+    group, inner = way_out.Sockets(), way_out.Sockets()
+    (first, first_peer), (second, second_peer) = socket.socketpair(), socket.socketpair()
+    with first, first_peer, second, second_peer:
+        # The group within comes first, so that what follows it must be shut too.
+        group.add(inner)
+        group.add(second)
+        inner.add(first)
+        group.shut()
+        for peer in (first_peer, second_peer):
+            peer.settimeout(0.2)
+            assert peer.recv(1) == b""

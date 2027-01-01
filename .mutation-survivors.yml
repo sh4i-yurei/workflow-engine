@@ -2046,3 +2046,6 @@
 - mutant: tools.ask.x_remove_run__mutmut_14
   reason: >-
     It adds a right for others on a folder that is removed at once, inside a run folder only its owner can enter.
+- mutant: tools.way_out.xǁWayOutǁrelay__mutmut_36
+  reason: >-
+    It only bounds one read, and one read over TLS gives far less than either number.
