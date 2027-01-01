@@ -229,6 +229,27 @@
   reason: >-
     False and None are both false in the only test of waiting_announced, and it
     is set to True right after the waiting line prints.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_37
+  reason: >-
+    The text of the ValueError is never read: unreviewed_hooks catches the error and drops it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_38
+  reason: >-
+    The text of the ValueError is never read: unreviewed_hooks catches the error and drops it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_39
+  reason: >-
+    The text of the ValueError is never read: unreviewed_hooks catches the error and drops it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_43
+  reason: >-
+    Only the client's name changes. codex-cli 0.178.0 takes any text there, and nothing rigs-up does depends on it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_44
+  reason: >-
+    Only the client's name changes. codex-cli 0.178.0 takes any text there, and nothing rigs-up does depends on it.
+- mutant: tools.rigs_up.x_ask_codex_for_hooks__mutmut_47
+  reason: >-
+    Only the client's version changes. codex-cli 0.178.0 takes any text there, and nothing rigs-up does depends on it.
+- mutant: tools.rigs_up.x_main__mutmut_319
+  reason: >-
+    False and None are both false, and codex_asked is only tested for truth.
 - mutant: tools.rigs_up.x_main__mutmut_399
   reason: >-
     `>=` and `>` differ only when the monotonic clock equals the deadline to the
