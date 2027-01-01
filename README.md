@@ -390,6 +390,47 @@ install -D -m 0755 tools/start_brief.py ~/.local/bin/start-brief
 The role files name the command, so they change in a pull request of their own, after the copy is
 installed. To undo it, revert that change first, then `rm ~/.local/bin/start-brief`.
 
+## Finding code and notes by meaning
+
+`seek "<what it does, in plain words>"` finds code when you know what it does and not what it is
+called. It works from any folder of a repository, and several words without quotes are one
+question. In a worktree it searches the main checkout's index. `seek --notes "<question>"` searches
+the notes from any folder. `--notes` has to come first.
+
+It prints at most five files with at most two places in each, as `path:start-end  name`, with paths
+from the top of the checkout and no code. It asks Lumen to answer from the index as it is, so it
+never starts or updates one and needs no wait. The last line gives the date of the index and says
+that files added since aren't in it. It also counts the files in the index whose content differs in
+the checkout you are in, or that aren't there, and a result in one of them is marked
+`(changed since the index)` or `(not in this checkout)`.
+
+When it can't answer it says why in one line on standard error. Use grep then.
+
+| Exit code | What happened |
+|---|---|
+| 0 | It answered, also when nothing was close enough |
+| 2 | A wrong call: no question, outside a repository, or `--notes` with no notes on the list |
+| 3 | The repository has no index yet |
+| 4 | The search failed, took over 25 seconds or brought an answer that `seek` doesn't know, or its list can't be read |
+
+### What the list says
+
+`~/.config/seek/repositories.toml` says what is special about a repository. The repository's copy is
+`tools/seek/repositories.toml`. `notes = true` marks a repository of prose: the search model gets
+its instruction in front of the question, and `--notes` searches the first such repository on the
+list. `holds` is said after the date, for an index that doesn't cover the whole repository. A
+repository that isn't on the list, or no list at all, is no error.
+
+### Installing seek
+
+`seek` needs Lumen on `PATH`. From the merged checkout:
+
+```
+install -D -m 0755 tools/seek.py ~/.local/lib/seek/seek.py
+ln -sfn ../lib/seek/seek.py ~/.local/bin/seek
+install -D -m 0644 tools/seek/repositories.toml ~/.config/seek/repositories.toml
+```
+
 ## Running a job in a pane
 
 A seat runs each job with one line, `job-pane run <item> <job> <log> -- <command>`, from its own
