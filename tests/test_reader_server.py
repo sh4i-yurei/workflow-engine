@@ -955,6 +955,11 @@ def test_a_folder_with_a_secrets_name_is_refused_as_a_secret_when_read(world, se
 # A search that found nothing really looked (context-on-demand slice 09, s1 to s6)
 
 HINT = "; use [0-9], [[:space:]] or ignore_case"
+# Our own refusal of a backslash before a letter, which doesn't rest on what grep says.
+LETTER = (
+    "bad pattern: after a backslash outside [ ] only w, W, s, S, b and B are letters grep is "
+    "sure to know, so \\d may be searched as a d; write [0-9] for a digit and [[:space:]] for a blank"
+)
 NO_FILE = "no file matches the filter"
 
 
@@ -965,14 +970,17 @@ def test_s1_a_leading_ignore_case_flag_ignores_case(world, server):
     assert list(reader.searches.values()) == ["decision"]
 
 
-@pytest.mark.parametrize(
-    ("pattern", "warning"),
-    [(r"\d+", "stray \\ before d"), ("(?<=a)b", "? at start of expression"), ("a(?i)b", "? at start of expression")],
-)
-def test_s2_a_pattern_grep_warns_about_is_refused_with_its_words(world, server, pattern, warning):
+@pytest.mark.parametrize("pattern", ["(?<=a)b", "a(?i)b"])
+def test_s2_a_pattern_grep_warns_about_is_refused_with_its_words(world, server, pattern):
     reader = server()
     said = refused(reader, "search", pattern=pattern)
-    assert said.startswith("bad pattern: ") and warning in said and said.endswith(HINT)
+    assert said.startswith("bad pattern: ") and "? at start of expression" in said and said.endswith(HINT)
+    assert reader.searches == {}
+
+
+def test_s2_a_backslash_and_d_is_refused_with_our_words(world, server):
+    reader = server()
+    assert refused(reader, "search", pattern=r"\d+") == LETTER
     assert reader.searches == {}
 
 
@@ -1060,9 +1068,8 @@ def test_s8_another_backslash_in_brackets_is_searched_as_written(world, server, 
     assert len(reader.searches) == 1
 
 
-def test_s8_an_escaped_bracket_opens_no_brackets_and_greps_warning_refuses(world, server):
-    said = refused(server(), "search", pattern=r"a\[\d")
-    assert "stray \\ before d" in said and said.endswith(HINT)
+def test_s8_an_escaped_bracket_opens_no_brackets_so_the_letter_after_it_is_refused(world, server):
+    assert refused(server(), "search", pattern=r"a\[\d") == LETTER
 
 
 TOO_MANY = "too many choices in the filter"
@@ -1097,3 +1104,47 @@ def test_s9_a_filter_of_too_many_choices_is_refused_before_it_is_opened_up():
 )
 def test_s9_a_filter_of_up_to_64_choices_is_searched(world, server, glob):
     assert "guide.md:2:" in ok(server(), "search", pattern="proxy", glob=glob)
+
+
+# A backslash before a letter, whatever grep says about it (s10 and s11)
+
+
+@pytest.mark.parametrize("grep_warns", [True, False], ids=["with grep's warnings", "with none"])
+@pytest.mark.parametrize("pattern", [r"\d+", r"\D", r"a\[\d", r"\z", r"x\\\d"])
+def test_s10_an_unknown_letter_after_a_backslash_is_refused_before_grep_is_asked(
+    world, server, monkeypatch, pattern, grep_warns
+):
+    asked = []
+    real_grep = reader_server.grep
+
+    def stand_in(args, deadline):
+        asked.append(args)
+        done = real_grep(args, deadline)
+        if not grep_warns:
+            done.stderr = ""
+        return done
+
+    monkeypatch.setattr(reader_server, "grep", stand_in)
+    reader = server()
+    assert refused(reader, "search", pattern=pattern) == LETTER
+    assert reader.searches == {} and asked == []
+
+
+@pytest.mark.parametrize(
+    ("pattern", "line"),
+    [
+        (r"\w+", "word"),
+        (r"\W", "a b"),
+        (r"\sx", "a x"),
+        (r"\S", "word"),
+        (r"\bword\b", "a word here"),
+        (r"\Bx", "ax"),
+        (r"(a)\1", "baa"),
+        (r"a\.b", "a.b"),
+        (r"a\\d", r"a\d"),
+    ],
+)
+def test_s11_the_escapes_grep_documents_are_searched(world, server, pattern, line):
+    path = world.write("set/line.md", line + "\n")
+    reader = server()
+    assert ok(reader, "search", pattern=pattern, path=str(path)) == f"{path}:1:{line}"
