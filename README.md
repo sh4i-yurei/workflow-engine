@@ -171,6 +171,10 @@ the pod owner when there is no row.
 `--claude-model ID` and `--claude-effort LEVEL` set the Claude tier for a move to
 Claude; the timer supplies both values in `systemd/codex-limits.service`.
 
+Each `rig` command the tool runs has 180 seconds. One that gives no answer is ended and
+counts as failed, and its message says that it may have worked all the same. A move that
+ends this way is noted on the seat's row, and the pass goes on to the next seat.
+
 After this change is merged, install copies from the merged checkout on the host:
 
 ```bash
@@ -235,6 +239,11 @@ ignores protection, because a protected seat is never stopped by the tool.
 One race is left open on purpose. A row can arrive between the last check and the stop.
 The next pass then sees a stopped seat holding work and wakes it, so the row waits at most
 one pass, about a minute.
+
+Each `rig` command the tool runs has 180 seconds, so one that hangs can't stop the passes
+for good. A command that gives no answer is ended and counts as failed, and its message says
+that it may have worked all the same. A stop that ends this way is reported and the pass goes
+on. A wake raises the row for Operator.
 
 OpenRig's own reaper (`policies.seat_scale.enabled`) is turned off when this is installed,
 so the two never stop seats together. Installing this and that settings change both wait
