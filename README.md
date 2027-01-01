@@ -530,8 +530,8 @@ the proposal was complete: a place the language server left out can't be seen fr
 
 `tools/serena_front.py` is the MCP server that a seat starts in place of Serena. It starts Serena
 2.1.0 changed for TypeScript work: a lookup by name opens only the files that hold the name, one
-TypeScript server runs, and a rename goes through `tools/safe_rename.py` or is refused. No agent uses
-it yet. Serena's installed files stay as they are.
+TypeScript server runs, and a rename goes through `tools/safe_rename.py` or is refused. Serena's
+installed files stay as they are.
 
 The agent that will use it has to be the process that starts it, because the deny rules are read from
 that process. The agent may be working in any folder:
@@ -540,7 +540,52 @@ that process. The agent may be working in any folder:
 python3 -I tools/serena_front.py
 ```
 
-It needs Python 3.12 or later, `bwrap`, Node, and Serena 2.1.0 installed by `uv`.
+It needs Python 3.12 or later, `bwrap`, Node, and Serena 2.1.0 installed by `uv`. TypeScript needs
+`/usr/bin/node`. The dev container has it and the laptop's host doesn't, so the sessions that use the
+program run in the dev container.
+
+### Installing it and connecting agents
+
+Agents start an installed copy, never the checkout, so that a branch or an edit there changes no
+session. Run this from a checkout of `main`:
+
+```sh
+git diff --quiet HEAD -- tools && version=$(git rev-parse --short HEAD) && cd tools &&
+install -D -m 0644 -t ~/.local/lib/serena-front/$version safe_rename.py serena_*.py serena_adapter.LICENSE typescript_settings.cjs &&
+ln -sfnT $version ~/.local/lib/serena-front/new && mv -T ~/.local/lib/serena-front/new ~/.local/lib/serena-front/current
+```
+
+The first command stops the install when the checkout has uncommitted edits, because a version's
+folder has to hold what its commit holds. Each version has its own folder, and the link `current`
+names the newest. A session keeps the files it was started from after the link has moved.
+`-sfnT` replaces a `new` link that an interrupted install left behind.
+
+Claude Code's entry is in the user part of `~/.claude.json`:
+
+```json
+"serena": {"type": "stdio", "command": "/usr/bin/python3", "args": ["-I", "/home/you/.local/lib/serena-front/current/serena_front.py"], "alwaysLoad": false}
+```
+
+Codex's entry is in `~/.codex/config.toml`, where `enabled_tools` stays as it is:
+
+```toml
+[mcp_servers.serena]
+command = "/usr/bin/python3"
+args = ["-I", "/home/you/.local/lib/serena-front/current/serena_front.py"]
+startup_timeout_sec = 60
+tool_timeout_sec = 600
+```
+
+600 seconds covers 60 for reading the settings files, 180 for a place and 240 for Serena, with two
+minutes to spare for starting it.
+
+To take the program out again, put the earlier `serena` entry back in each file and restart the
+sessions. An old version's folder can go once every session has restarted, for example after a
+reboot.
+
+The instructions that agents get about Serena now come from the program, not from Serena's
+`system_prompt.yml`. The program also gives Serena a limit of 35,000 characters for an answer and
+240 seconds for TypeScript to load, and sends each answer once.
 
 Every tool takes `checkout`, the full path of the checkout the call is about. In a build, that is the
 build's worktree. It has to be the top of a git checkout, and paths in the call are given from there.
@@ -591,10 +636,10 @@ Every call, lookups included, is refused when:
 - TypeScript stops during the call, most likely because it ran out of memory. Its answer isn't given,
   because Serena would go on to say that names don't exist. The next call starts it again. A rename
   that had already written its files still answers that it did.
-- TypeScript refuses a diagnostics check, runs out of time, or does not return a findings list for
-  any of its syntactic, semantic and suggestion checks. The answer says `TypeScript didn't check
-  <file>, so it may have errors:` followed by the reason. An empty diagnostics answer means all
-  three checks finished and found no errors.
+- Serena couldn't start on the checkout, for example because a folder disappeared while it read it.
+  The answer says `Serena couldn't start on this checkout, so nothing was looked up or changed. The
+  next call starts it again. It said:` followed by Serena's reason. When Serena couldn't read the
+  ignore files, it also names the two usual causes.
 
 A rename is also refused when:
 
@@ -605,6 +650,24 @@ A rename is also refused when:
 - Less than 30 seconds of Serena's time limit are left.
 - The session is ending.
 - `git` fails, or `safe_rename.py` refuses: for a file a deny rule names, or for a rule it can't read.
+
+### Diagnostics
+
+`get_diagnostics_for_file` checks TypeScript, JavaScript and Python files. Its description says so,
+and that a call fails with the reason when a file couldn't be checked.
+
+- A call for any other file is refused with `<file> wasn't checked: Serena checks only TypeScript,
+  JavaScript and Python files`.
+- The call fails when TypeScript refuses one of its syntactic, semantic and suggestion checks, runs
+  out of time or returns no findings list, and when Pyright does any of these. The answer says
+  `TypeScript didn't check <file>, so it may have errors:` or `Pyright didn't check <file>, so it may
+  have errors:`, followed by the reason.
+- An answer with nothing found says who checked. For TypeScript and JavaScript it is `TypeScript
+  checked <file> under its package's settings and found no errors.`, and for JavaScript it adds that
+  only syntax errors are looked for unless those settings turn on `checkJs`. For Python it is
+  `Pyright reported no errors for <file>. It reports none either for a file that the project's
+  settings ignore.` The kinds named follow `min_severity`, and `in the lines asked about` is added
+  when the call names a first or last line.
 
 ### Limits
 
@@ -674,8 +737,7 @@ What it can't see:
 
 Where it doesn't work:
 
-- Codex hasn't been seen starting it. If its command line doesn't start with `codex`, calls are
-  refused.
+- If Codex's command line doesn't start with `codex`, calls are refused.
 - Someone starting it for an agent, instead of the agent itself, has calls refused.
 - Two sessions renaming in one worktree at once aren't settled; `safe_rename.py` refuses the second.
 - Pyright doesn't look in a repository's `.venv` unless the project's settings say so, so a report of
@@ -846,6 +908,8 @@ plain letters only, so a `NOT FOUND` about a word such as "grün" deserves a sec
 The workers are set in `agents/reader/workers.toml`. The default is Kimi K3.2 Flash, and
 Haiku answers when Kimi can't start. `--worker NAME` picks one. Each ask adds a line to
 `~/.openrig/state/reader/asks.jsonl`, and its record is kept for 14 days.
+The question reaches the Claude worker as text: an `@` before a path in it doesn't bring that
+file to the model.
 
 Kimi runs in a sandbox with a network of its own and one way out. The way out passes on a
 question to the model, the list of models and the renewal of the sign-in, and nothing else. A
