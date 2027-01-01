@@ -57,14 +57,20 @@ home = Path(os.environ["HOME"])
 if kind == "claude":
     config = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])
     prompt = sys.stdin.read()
+    # What the instructions' file holds is kept apart from what came on standard input.
+    named = sys.argv.index("--system-prompt-file") if "--system-prompt-file" in sys.argv else None
+    system_file = sys.argv[named + 1] if named else None
 else:
     config = json.loads(Path(".mcp.json").read_text())
     prompt = Path(sys.argv[sys.argv.index("--file") + 1]).read_text()
+    system_file = None
 server = config["mcpServers"]["reader"]
 plan = json.loads((home / "plans.json").read_text())[kind]
 seen = {"argv": sys.argv[1:], "prompt": prompt, "env": sorted(os.environ), "cwd": os.getcwd(),
         "mode": stat.S_IMODE(os.stat(os.getcwd()).st_mode), "server": [server["command"], *server["args"]],
-        "above": stat.S_IMODE(os.stat("..").st_mode), "results": [], "pid": os.getpid()}
+        "above": stat.S_IMODE(os.stat("..").st_mode), "results": [], "pid": os.getpid(),
+        "system_file": system_file, "system": Path(system_file).read_text() if system_file else None,
+        "system_mode": stat.S_IMODE(os.stat(system_file).st_mode) if system_file else None}
 
 held = []
 

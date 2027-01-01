@@ -207,13 +207,76 @@ def test_each_workers_command(world, cli, monkeypatch):
         f"mcp__reader__{n}" for n in ("search", "read", "files", "answer")
     )
     assert not [k for k in seen["env"] if k.startswith(("OPENRIG_", "CLAUDE"))]
-    assert "Question: which port?" in seen["prompt"] and str(world.alpha) in seen["prompt"]
+    assert "Question: which port?" in seen["system"] and str(world.alpha) in seen["system"]
     cli("which port?", "--worker", "kimi")
     seen = world.seen("kimi")
     argv = seen["argv"]
     assert argv[argv.index("-m") + 1] == "kimi-code/k3.2-flash"
     assert "KIMI_CODE_TRUST_WORKSPACE" in seen["env"]
     assert not [k for k in seen["env"] if k.startswith(("OPENRIG_", "CLAUDE"))]
+
+
+# The question reaches the Claude worker as text, not as a prompt of its own
+
+# An @ before a path is what Claude Code would replace with the file's content in a prompt.
+POINTING = "why does this fail: see @~/Documents/lockbox/kept.md"
+
+
+def test_the_claude_workers_question_is_in_the_file_of_its_instructions(world, cli):
+    world.plans(claude=good(world))
+    assert cli(POINTING, "--worker", "haiku")[0] == 0
+    seen = world.seen("claude")
+    assert seen["prompt"] == "Answer the question in your instructions."
+    assert seen["system"].startswith(f"{ask.SYSTEM}\n\nFolders you can search.")
+    assert f"- {world.alpha}" in seen["system"]
+    assert seen["system"].endswith(f"\n\nQuestion: {POINTING}")
+    # The owner's alone, in the run's folder, which no sandbox holds whole.
+    assert seen["system_mode"] == 0o600
+    assert Path(seen["system_file"]).parent == Path(seen["cwd"])
+    assert seen["system_file"] not in seen["server"]
+    # And gone with the run.
+    assert not Path(seen["system_file"]).exists()
+
+
+def test_the_claude_worker_is_denied_read_and_is_given_no_question_as_an_argument(world, cli):
+    world.plans(claude=good(world))
+    cli(POINTING, "--worker", "haiku")
+    argv = world.seen("claude")["argv"]
+    assert "--settings" in argv
+    assert json.loads(argv[argv.index("--settings") + 1]) == {"permissions": {"deny": ["Read"]}}
+    assert "--system-prompt" not in argv
+    assert not [each for each in argv if "why does this fail" in each]
+
+
+def test_the_file_with_the_question_is_gone_after_a_signal(world, tmp_path):
+    world.plans(claude=[["sleep", 60]])
+    script = tmp_path / "start.py"
+    script.write_text(
+        f"import sys; sys.path.insert(0, {str(ROOT)!r})\n"
+        "from tools import ask, secret_text\nfrom pathlib import Path\n"
+        f"secret_text.PROGRAM = Path({str(world.scanner)!r})\n"
+        f"sys.exit(ask.main([{POINTING!r}, '--worker', 'haiku']))\n"
+    )
+    process = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 30
+    while world.seen("claude") is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    seen = world.seen("claude")
+    try:
+        assert seen["system_file"] and Path(seen["system_file"]).exists()
+    finally:
+        process.send_signal(signal.SIGTERM)
+        process.communicate(timeout=20)
+    assert not Path(seen["system_file"]).exists()
+
+
+def test_kimi_is_still_given_the_question_in_its_prompt(world, cli):
+    world.plans(kimi=good(world))
+    cli(POINTING, "--worker", "kimi")
+    seen = world.seen("kimi")
+    assert seen["prompt"].startswith("Folders you can search.")
+    assert seen["prompt"].endswith(f"\n\nQuestion: {POINTING}")
+    assert "--settings" not in seen["argv"] and seen["system_file"] is None
 
 
 def test_an_unknown_worker_lists_the_known_names(world, cli):
