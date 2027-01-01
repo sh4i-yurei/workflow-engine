@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -93,7 +94,8 @@ sys.exit(web_server.main(sys.argv[1:], url={url!r}, fetch=lambda: {key}))
 def alive(pid):
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # Linux answers the second when the process ends between the open and the read.
         return False
 
 
@@ -202,7 +204,7 @@ def test_an_answer_is_printed_with_its_sources_and_logged(world, run):
     code, out, err = run("web-reader", "what does exit 2 do?")
     assert (code, err) == (0, "")
     first, rest = out.split("\n", 1)
-    assert re.fullmatch(r"helper web-reader: answered in \d+ s, 3 credits, \$0\.004", first)
+    assert re.fullmatch(r"helper web-reader: answered in [1-5]?\d s, 3 credits, \$0\.004", first)
     assert rest == f"Exit 2 blocks.\n\n{PAGE}\n  \"means a **blocking** error.\"\n\n{LAST}\n"
     [line] = world.log()
     when = datetime.datetime.fromisoformat(line.pop("time"))
@@ -327,14 +329,16 @@ def test_a_task_that_holds_a_secret_starts_nothing(world, run):
     assert err == "helper web-reader: the task holds what looks like a secret, so nothing was started. Ask again without it.\n"
     assert world.seen() is None
     [line] = world.log()
-    assert line["ended"] == "refused" and line["task"] is None and line["pages"] == []
+    assert line["ended"] == "refused" and line["task"] is None and line["pages"] == [] and line["credits"] == 0
     assert token not in json.dumps(line)
 
 
 def test_a_task_too_large_to_check_starts_nothing(world, run, monkeypatch):
     monkeypatch.setattr(secret_text, "MAX_BYTES", 8)
     code, _, err = run("web-reader", "a task of many words")
-    assert code == 2 and "couldn't be checked" in err
+    assert code == 2
+    assert err == "helper web-reader: the task couldn't be checked for secrets, so nothing was started: it is too large\n"
+    assert world.log()[0]["ended"] == "refused"
     assert world.seen() is None
 
 
@@ -358,6 +362,8 @@ def test_past_the_limit_it_ends_with_the_pages_and_leaves_nothing(world, run, mo
     assert (code, out) == (3, "")
     assert err == f"helper web-reader: no answer in 4 seconds. Pages read: {PAGE}\n"
     assert time.monotonic() - started < 6
+    seconds = world.log()[0]["seconds"]
+    assert type(seconds) is float and 2.5 < seconds < 6
     seen = world.seen()
     assert gone(seen["pid"], seen["child"], seen["server"])
     assert world.log()[0]["ended"] == "out of time" and world.log()[0]["cost"] is None
@@ -655,3 +661,94 @@ def test_it_runs_as_a_program(world, monkeypatch, capsys):
     with pytest.raises(SystemExit) as raised:
         runpy.run_path(str(ROOT / "tools/helper.py"), run_name="__main__")
     assert raised.value.code == 0 and capsys.readouterr().out.startswith("web-reader")
+
+
+def test_a_process_that_ends_while_it_is_read_is_not_alive(monkeypatch):
+    def ended(_path):
+        raise ProcessLookupError(3, "No such process")
+
+    monkeypatch.setattr(Path, "read_text", ended)
+    assert not alive(os.getpid())
+
+
+TOKEN = "ghp_" + "k7Qm2Xr9Tz4Lp8Wd3Nf6Bv1Hs5Jc0Gy2Ae7u"[:36]
+
+
+def test_a_secret_in_a_task_that_is_not_all_utf_8_is_still_refused(world, run):
+    code, _, err = run("web-reader", f"\udcff is {TOKEN} valid?")
+    assert code == 2 and "looks like a secret" in err
+    assert world.seen() is None
+
+
+def test_the_logged_seconds_have_one_decimal(world, run, monkeypatch):
+    clock = iter([100.0, 101.2345])
+    monkeypatch.setattr(helper, "time", types.SimpleNamespace(monotonic=lambda: next(clock)))
+    run("web-reader", f"is {TOKEN} valid?")
+    assert world.log()[0]["seconds"] == 1.2
+
+
+def test_the_log_is_in_utc_and_its_owners_alone(world, run, monkeypatch):
+    # A zone where it is another day than in UTC.
+    zone = "Etc/GMT-14" if datetime.datetime.now(datetime.UTC).hour >= 12 else "Etc/GMT+12"
+    monkeypatch.setenv("TZ", zone)
+    time.tzset()
+    try:
+        before = datetime.datetime.now(datetime.UTC)
+        run("web-reader", f"is {TOKEN} valid?")
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    [path] = world.state().glob("*.jsonl")
+    assert path.stem == f"{before.date()}"
+    assert path.stat().st_mode & 0o777 == 0o600
+    when = datetime.datetime.fromisoformat(json.loads(path.read_text())["time"])
+    assert abs((when - before).total_seconds()) < 60
+
+
+def test_an_old_log_that_another_call_removed_first_is_no_fault(world, run, monkeypatch):
+    real = Path.glob
+
+    def glob(path, pattern):
+        found = list(real(path, pattern))
+        return [*found, path / "2000-01-01.jsonl"] if pattern.endswith(".jsonl") else found
+
+    monkeypatch.setattr(Path, "glob", glob)
+    code, _, err = run("web-reader", f"is {TOKEN} valid?")
+    assert code == 2 and "couldn't write the log" not in err
+
+
+def test_with_no_arguments_given_it_reads_its_own(world, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["helper", "web-reader"])
+    assert helper.main() == 2
+    assert capsys.readouterr().err.startswith("usage: helper NAME")
+
+
+def test_past_the_limit_every_page_read_is_named(world, run, monkeypatch):
+    monkeypatch.setattr(helper, "LIMIT", 5)
+    other = "https://example.org/other"
+    world.firecrawl.results["firecrawl_scrape"] = page("one")
+    world.plays(scrape(), scrape(other), ["sleep", 60])
+    world.firecrawl.results["firecrawl_scrape"] = page("one", url=PAGE)
+    code, _, err = run("web-reader", "x")
+    assert code == 3
+    assert err.startswith(f"helper web-reader: no answer in 5 seconds. Pages read: {PAGE}")
+
+
+def session(world, tmp_path):
+    """A run's folder, and the stand-in's command."""
+    (tmp_path / "session/empty").mkdir(parents=True)
+    return tmp_path / "session"
+
+
+def test_a_session_that_ends_without_reading_its_prompt_is_no_fault(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(helper, "PROMPT", "x" * 10_000_000)
+    code, *_ = helper.run_session(["true"], session(world, tmp_path), time.monotonic() + 20)
+    assert code == 0
+
+
+def test_a_locked_vault_ends_the_wait_at_once(world, tmp_path):
+    run_folder = session(world, tmp_path)
+    (run_folder / "state.json").write_text('{"fault": "vault"}')
+    started = time.monotonic()
+    code, *_ = helper.run_session(["sleep", "30"], run_folder, started + 20)
+    assert code is None and time.monotonic() - started < 0.9

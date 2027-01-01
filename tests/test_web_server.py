@@ -5,6 +5,10 @@ import io
 import json
 import os
 import runpy
+import select
+import signal
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +16,10 @@ from pathlib import Path
 
 import pytest
 
+from reader_world import UNDER_MUTATION
 from tools import web_server
+
+ROOT = Path(__file__).resolve().parents[1]
 
 KEY = "fc-made-up-key-0123456789"
 PAGE = "https://example.org/hooks"
@@ -28,6 +35,24 @@ OFFERED = [
     "firecrawl_research_read_paper",
     "alexandria_library_search",
 ]
+
+
+class OverItsLimit(BaseException):
+    """A case ran on past its limit. No handler of the code's catches it."""
+
+
+@pytest.fixture(autouse=True)
+def limit():
+    """Each case here ends in seconds; one that goes round for ever fails instead of hanging."""
+
+    def over(*_):
+        raise OverItsLimit
+
+    before = signal.signal(signal.SIGALRM, over)
+    signal.alarm(20)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, before)
 
 
 def tool(name):
@@ -364,8 +389,7 @@ def test_a_quote_is_looked_for_only_in_the_page_it_names(web, firecrawl):
     for address in (PAGE, "https://example.org/unread"):
         said, failed = answer(web, (address, "says beta"))
         assert failed, said
-    said, failed = answer(web, ("https://example.org/other/#part", "says beta"))
-    assert not failed, said
+    assert quoted(web, ("https://example.org/other/#part", "says beta")) == [{"address": "https://example.org/other", "quote": "says beta"}]
 
 
 def test_a_page_is_known_by_the_address_asked_and_the_one_it_came_from(web, firecrawl):
@@ -802,3 +826,190 @@ def test_the_answer_tool_says_what_may_be_named(web):
     [answer_] = [t for t in web.tools() if t["name"] == "answer"]
     address = answer_["inputSchema"]["properties"]["quotes"]["items"]["properties"]["address"]
     assert address == {"type": "string", "description": "a page's address, a paper's id such as arxiv:1706.03762, or a result's name such as r2"}
+
+
+# What the model and Firecrawl see, at the edges
+
+
+def printed(web, firecrawl, markdown, quote, url=PAGE, title="Hooks"):
+    """The quote as it is printed from a page of this Markdown, or None where it is refused."""
+    firecrawl.results["firecrawl_scrape"] = page(markdown, url, title=title)
+    ok(web, "firecrawl_scrape", url=url)
+    said, failed = answer(web, (url, quote))
+    return None if failed else accepted(web.run)["quotes"][0]["quote"]
+
+
+@pytest.mark.parametrize(("markdown", "quote", "as_printed"), [
+    ("**a b** and later a b", "a b", "**a b**"),
+    ("XrayX", "ray", "ray"),
+    ("(_word_).", "word", "_word_"),
+    ("an Xray here", "Xray", "Xray"),
+    ("see\\.[fed](u) back", "see.fed back", "see\\.[fed](u) back"),
+    ("the end.", "the end\n", "the end"),
+    ("see [here](u) ", "see here", "see [here"),
+    ("x \\", "x \\", "x \\"),
+])
+def test_a_quote_is_printed_as_the_page_has_it_and_no_more(web, firecrawl, markdown, quote, as_printed):
+    assert printed(web, firecrawl, markdown, quote) == as_printed
+
+
+@pytest.mark.parametrize(("markdown", "quote"), [
+    ("a blocking error", "blockingerror"),
+    ("[link](one\ntwo) after", "link after"),
+])
+def test_words_run_together_or_a_broken_link_are_not_read_as_the_page(web, firecrawl, markdown, quote):
+    assert printed(web, firecrawl, markdown, quote) is None
+
+
+def test_a_link_over_a_line_break_is_text(web, firecrawl):
+    assert printed(web, firecrawl, "[link](one\ntwo) after", "[link](one\ntwo) after") == "[link](one two) after"
+
+
+def test_the_first_words_of_a_page_without_a_title_can_be_quoted(web, firecrawl):
+    assert printed(web, firecrawl, "First words here.", "First words", title="") == "First words"
+
+
+def test_a_plain_result_that_opens_with_a_link_is_read(web, firecrawl):
+    firecrawl.results["firecrawl_map"] = text_result("[fed](u) back")
+    ok(web, "firecrawl_map", url=PAGE)
+    assert quoted(web, ("r1", "fed back"))[0]["quote"] == "[fed](u) back"
+
+
+@pytest.mark.parametrize(("url", "asked"), [
+    (f"{PAGE}X", PAGE),
+    (PAGE, f"{PAGE}X"),
+])
+def test_an_address_that_differs_by_a_letter_is_another_page(web, firecrawl, url, asked):
+    scrape(web, firecrawl, "real words", url)
+    assert answer(web, (asked, "real words"))[1]
+
+
+def test_an_address_is_read_up_to_its_first_hash(web, firecrawl):
+    scrape(web, firecrawl, "real words")
+    assert quoted(web, (f"{PAGE}/#a#b", "real words")) == [{"address": PAGE, "quote": "real words"}]
+
+
+def test_every_wrong_quote_is_named_on_its_own_line(web, firecrawl):
+    scrape(web, firecrawl, "real words")
+    said, failed = answer(web, (PAGE, "one"), (PAGE, "two"))
+    assert failed and f"page they name:\n- {PAGE}: 'one'\n- {PAGE}: 'two'\nCopy each" in said
+
+
+def test_a_found_answer_without_a_quote_is_refused_twice_and_then_taken(web):
+    assert answer(web)[1]
+    assert answer(web)[1]
+    said, failed = answer(web)
+    assert not failed, said
+
+
+def test_a_quote_does_not_run_from_one_part_of_a_result_into_the_next(web, firecrawl):
+    firecrawl.results["firecrawl_research_read_paper"] = text_result({"passages": [{"text": "first passage"}, {"text": "second passage"}]})
+    ok(web, "firecrawl_research_read_paper", paperId="arxiv:1")
+    assert answer(web, ("arxiv:1", "first passage second passage"))[1]
+
+
+def test_a_long_search_is_quoted_by_its_name_across_its_lines(web, firecrawl):
+    hits = [{"url": "https://a.example/x", "description": "alpha\nbeta " + "z " * 6000}]
+    firecrawl.results["firecrawl_search"] = text_result({"data": hits})
+    ok(web, "firecrawl_search", query="x")
+    assert quoted(web, ("r1", "alpha beta")) == [{"address": "r1 (firecrawl_search)", "quote": "alpha beta"}]
+
+
+def test_a_result_with_no_address_of_exactly_9000_characters_is_given_whole(web, firecrawl):
+    firecrawl.results["firecrawl_map"] = text_result("a" * 9000)
+    assert ok(web, "firecrawl_map", url=PAGE) == named("a" * 9000)
+
+
+def test_a_search_keeps_its_letters_as_they_are(web, firecrawl):
+    firecrawl.results["firecrawl_search"] = text_result({"data": [{"url": "https://a.example/x", "title": "café über"}]})
+    assert "café über" in ok(web, "firecrawl_search", query="x")
+
+
+def test_look_reads_the_result_that_is_named(web, firecrawl):
+    scrape(web, firecrawl, "first " * 2000)
+    scrape(web, firecrawl, "second " * 2000, "https://example.org/other")
+    assert "first first" in ok(web, "look", result="r1") and "second second" in ok(web, "look", result="r2")
+
+
+def test_look_reads_from_the_start_when_no_position_is_given(web, long):
+    for arguments in ({}, {"start": 0}):
+        head, part = ok(web, "look", result="r1", **arguments).split("\n", 1)
+        assert head == f"[r1, characters 0 to 9800 of {len(long)}]" and part == long[:9800]
+
+
+def test_look_at_the_position_after_the_last_character_is_an_error(web, long):
+    assert refused(web, "look", result="r1", start=len(long)) == f"r1 has {len(long)} characters"
+
+
+def test_look_shows_a_place_at_the_very_start(web, long):
+    at_start = ok(web, "look", result="r1", find="PAGE")
+    assert at_start == f"[at 0]\n{long[:len('PAGE') + 1200]}"
+
+
+def test_look_shows_a_place_that_begins_where_the_one_before_ends(web, firecrawl):
+    scrape(web, firecrawl, "twin" + "x" * 1200 + "twin" + " " * 9000)
+    assert len(ok(web, "look", result="r1", find="twin").split("\n----\n")) == 2
+
+
+def test_look_for_blanks_finds_nothing(web, long):
+    assert ok(web, "look", result="r1", find="  ") == "not in this result; try other or fewer words"
+
+
+def test_a_vault_program_that_fails_gives_no_key_whatever_it_wrote(tmp_path, monkeypatch):
+    vault(tmp_path, monkeypatch, "echo half-a-key; exit 1")
+    assert web_server.fetch_key() is None
+
+
+def test_without_a_key_the_fault_is_the_vaults_before_any_call(tmp_path, firecrawl):
+    talk(tmp_path, firecrawl, {"jsonrpc": "2.0", "id": 1, "method": "ping"}, fetch=lambda: None)
+    assert state(tmp_path) == {"pages": [], "credits": 0, "fault": "vault"}
+
+
+def test_with_a_key_nothing_is_at_fault_before_any_call(tmp_path, firecrawl):
+    talk(tmp_path, firecrawl, {"jsonrpc": "2.0", "id": 1, "method": "ping"})
+    assert not (tmp_path / "state.json").exists()
+
+
+def test_a_client_that_names_no_version_gets_the_servers_and_its_arguments_are_passed(tmp_path, firecrawl):
+    first, _ = talk(
+        tmp_path,
+        firecrawl,
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "firecrawl_search", "arguments": {"query": "x"}}},
+    )
+    assert first["result"]["protocolVersion"] == "2025-06-18"
+    assert firecrawl.calls == [("firecrawl_search", {"query": "x"})]
+
+
+def test_the_connection_is_opened_as_the_protocol_says(web, firecrawl):
+    ok(web, "firecrawl_search", query="x")
+    opening, ready = (body for _, body in firecrawl.seen[:2])
+    assert opening["params"] == {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "web-reader", "version": "1"}}
+    assert ready == {"jsonrpc": "2.0", "method": "notifications/initialized"}
+
+
+def test_a_request_that_is_given_up_is_dropped(web, firecrawl, monkeypatch):
+    monkeypatch.setattr(web_server, "REQUEST_SECONDS", 0.3)
+    dropped = threading.Event()
+
+    def silent(request, _body):
+        # The connection turns readable, and gives nothing, once the caller has closed it.
+        if select.select([request.connection], [], [], 10)[0] and not request.connection.recv(1):
+            dropped.set()
+
+    firecrawl.fault = silent
+    refused(web, "firecrawl_search", query="x")
+    assert dropped.wait(5)
+
+
+def test_work_that_was_given_up_does_not_hold_the_program_open():
+    with pytest.raises(web_server.Failed):
+        web_server.within(0.05, lambda: time.sleep(1))
+    program = (
+        f"{UNDER_MUTATION}import sys, time\nsys.path.insert(0, {str(ROOT)!r})\n"
+        "from tools import web_server\n"
+        "try:\n    web_server.within(0.1, lambda: time.sleep(60))\n"
+        "except web_server.Failed as error:\n    print(error)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, timeout=15)
+    assert done.stdout == "Firecrawl didn't answer in 0.1 seconds\n"
