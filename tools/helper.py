@@ -146,6 +146,22 @@ def slot(helper, deadline):
     raise Ended(1, f"three {helper.plural} are already running; none ended in {SLOT_WAIT} seconds.")
 
 
+def browser_command(run, installed, pictures, sites):
+    return []
+
+
+def public(host):
+    return None
+
+
+def refused_line(hosts):
+    return ""
+
+
+def manifest():
+    return {}
+
+
 def server_command(run):
     return ["/usr/bin/python3", "-I", str(REPOSITORY / "tools/web_server.py"), str(run)]
 
