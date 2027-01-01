@@ -15,6 +15,9 @@ last case OpenRig retries the timer's reminder and delivers it within about
 five minutes of the wake. OpenRig never wakes a seat another tool stopped, so
 the wake belongs here as much as the stop does.
 
+A wake that fails is tried once more at the end of the pass, and Operator gets
+a row only when that fails too: a busy daemon often misses once.
+
 A Pi seat with parked rows is never stopped, because Pi can take its
 reminders on the queue instead of its pane, so a timer that fires at a stopped
 Pi seat may never show as a failed delivery that would wake it.
@@ -32,6 +35,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,6 +54,8 @@ TIMER_WAKE_MESSAGE = (
     "stopped, and OpenRig will deliver it within 5 minutes."
 )
 API_TIMEOUT_SECONDS = 10
+# How long after a failed wake the second try comes, at the earliest.
+RETRY_SECONDS = 20
 RIG_TIMEOUT_SECONDS = 180
 NEEDED_COLUMNS = {
     "events": {"seq", "node_id", "type", "payload", "created_at"},
@@ -404,7 +410,7 @@ def plan(rigs, history, options, now):
         for node in nodes:
             cause = wake_cause(node, history)
             if cause is not None:
-                wakes.append((rig_name, node, cause))
+                wakes.append((rig_id, rig_name, node, cause))
                 continue
             reason, since = why_not_stop(node, history, options, now)
             if reason is None:
@@ -448,20 +454,51 @@ def stop_one(api, history, options, now, rig_id, node):
     return True
 
 
-def wake_one(rig_name, node, cause):
+def _launch(rig_name, node):
+    return ["launch", rig_name, node["logicalId"], "--json"]
+
+
+def try_wake(rig_name, node, cause, running):
+    """One try at waking a seat: launch it unless it runs, then tell it why.
+
+    Returns None, or the command that failed and what it came back with.
+    """
     seat = node["canonicalSessionName"]
-    launch = ["launch", rig_name, node["logicalId"], "--json"]
     kind, detail = cause
     message = (
         TIMER_WAKE_MESSAGE.format(qitem=detail) if kind == "timer" else WAKE_MESSAGE
     )
-    for command in (launch, ["send", "--verify", seat, message]):
+    commands = [] if running else [_launch(rig_name, node)]
+    commands.append(["send", "--verify", seat, message])
+    for command in commands:
         result = rig(*command)
         if result.returncode != 0:
             print(f"wake failed {seat}: {_one_line(result)}")
-            raise_row(seat, ["rig", *command], ["rig", *launch], result, cause)
-            return
+            return command, result
     print(f"woke {seat}")
+    return None
+
+
+def wake_again(api, failed):
+    """A second try for each failed wake, and a row for Operator when that fails too.
+
+    The seat is read again first, since a launch that reported a failure may have worked.
+    An ``ApiError`` from that read ends the pass: the next one tries again.
+    """
+    for rig_id, rig_name, node, cause, failed_at, first in failed:
+        time.sleep(max(0, failed_at + RETRY_SECONDS - time.monotonic()))
+        seat = node["canonicalSessionName"]
+        current = next(
+            (entry for entry in api.nodes(rig_id) if entry["nodeId"] == node["nodeId"]),
+            None,
+        )
+        if current is None:
+            print(f"left {seat}: no longer listed")
+            continue
+        running = current.get("sessionStatus") == "running"
+        second = try_wake(rig_name, node, cause, running)
+        if second is not None:
+            raise_row(seat, _launch(rig_name, node), (first, second), cause)
 
 
 def _open_row_exists(seat):
@@ -487,8 +524,8 @@ def _open_row_exists(seat):
     )
 
 
-def raise_row(seat, command, launch, result, cause):
-    """Tell Operator a wake failed, once while an earlier row about it is open."""
+def raise_row(seat, launch, tries, cause):
+    """Tell Operator a wake failed twice, once while an earlier row about it is open."""
     if _open_row_exists(seat):
         return
     kind, detail = cause
@@ -497,22 +534,22 @@ def raise_row(seat, command, launch, result, cause):
             f"The wake was for the wake timer of {detail}, which fired while the seat "
             "was stopped, and OpenRig still owes the seat its reminder. If the seat is "
             "still stopped, Operator can start it by hand with "
-            f"`{shlex.join(launch)}`. OpenRig then delivers the reminder within 5 "
+            f"`{shlex.join(['rig', *launch])}`. OpenRig then delivers the reminder within 5 "
             "minutes.\n"
         )
     else:
         advice = (
             "The seat holds queue rows. If it is still stopped, Operator can start it "
-            f"by hand with `{shlex.join(launch)}`. Either way, tell it to check its "
+            f"by hand with `{shlex.join(['rig', *launch])}`. Either way, tell it to check its "
             "queue.\n"
         )
-    body = (
-        f"idle-stop could not wake {seat}.\n\n"
-        f"The command was:\n\n    {shlex.join(command)}\n\n"
+    told = "".join(
+        f"The {which} try's command was:\n\n    {shlex.join(['rig', *command])}\n\n"
         f"It failed with exit code {result.returncode}. Its error output:\n\n"
         f"{(result.stderr or result.stdout or '').strip()}\n\n"
-        f"{advice}"
+        for which, (command, result) in zip(("first", "second"), tries)
     )
+    body = f"idle-stop could not wake {seat}, in two tries.\n\n{told}{advice}"
     with tempfile.TemporaryDirectory(prefix="idle-stop-") as folder:
         path = Path(folder) / "body.md"
         path.write_text(body, encoding="utf-8")
@@ -546,7 +583,11 @@ def run(options, now):
         history = None
     if history is not None:
         with history.connection:
-            act(api, rigs, history, options, now)
+            try:
+                act(api, rigs, history, options, now)
+            except ApiError as error:
+                print(f"daemon API unreadable: {error}", file=sys.stderr)
+                return 1
         history.connection.close()
     if options.action == "status":
         for name in options.protected_rigs:
@@ -557,7 +598,7 @@ def run(options, now):
 def act(api, rigs, history, options, now):
     wakes, stops = plan(rigs, history, options, now)
     if options.action == "status":
-        for _, node, (kind, detail) in wakes:
+        for _, _, node, (kind, detail) in wakes:
             what = (
                 f"wake timer for {detail}"
                 if kind == "timer"
@@ -570,14 +611,18 @@ def act(api, rigs, history, options, now):
                 f"(idle {_minutes(since, now)} min)"
             )
         return
-    for rig_name, node, cause in wakes:
-        wake_one(rig_name, node, cause)
+    failed = []
+    for rig_id, rig_name, node, cause in wakes:
+        first = try_wake(rig_name, node, cause, running=False)
+        if first is not None:
+            failed.append((rig_id, rig_name, node, cause, time.monotonic(), first))
     stopped = 0
     for _, rig_id, node in stops:
         if stopped >= options.max_stops:
             break
         if stop_one(api, history, options, now, rig_id, node):
             stopped += 1
+    wake_again(api, failed)
 
 
 def _count(text):

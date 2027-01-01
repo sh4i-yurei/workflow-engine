@@ -2401,20 +2401,19 @@ def test_p15_failed_launch_on_a_timer_wake_names_the_timer(world, capsys):
     world.park(seat, "q1", history=[("failed", 10)])
     world.fail("launch", stderr="launch broke")
     assert world.main("pass") == 0
-    assert capsys.readouterr().out == "wake failed x@a: launch broke\n"
+    assert capsys.readouterr().out == "wake failed x@a: launch broke\n" * 2
     assert world.sends() == []
+    tried = "    rig launch a pod.x --json\n\nIt failed with exit code 1. Its error output:\n\nlaunch broke\n\n"
     assert world.bodies == [
         (
-            "idle-stop could not wake x@a.\n"
+            "idle-stop could not wake x@a, in two tries.\n"
             "\n"
-            "The command was:\n"
+            "The first try's command was:\n"
             "\n"
-            "    rig launch a pod.x --json\n"
+            f"{tried}"
+            "The second try's command was:\n"
             "\n"
-            "It failed with exit code 1. Its error output:\n"
-            "\n"
-            "launch broke\n"
-            "\n"
+            f"{tried}"
             "The wake was for the wake timer of q1, which fired while the seat was "
             "stopped, and OpenRig still owes the seat its reminder. If the seat is "
             "still stopped, Operator can start it by hand with "
@@ -2429,7 +2428,7 @@ def test_p15_failed_send_on_a_timer_wake_names_the_send(world, capsys):
     world.park(seat, "q1", history=[("failed", 10)])
     world.fail("send", stderr="unconfirmed")
     assert world.main("pass") == 0
-    assert capsys.readouterr().out == "wake failed x@a: unconfirmed\n"
+    assert capsys.readouterr().out == "wake failed x@a: unconfirmed\n" * 2
     assert len(world.bodies) == 1
     assert (
         shlex.join(["rig", "send", "--verify", "x@a", timer_text("q1")])
@@ -2495,8 +2494,8 @@ def test_l2_a_launch_at_the_limit_raises_a_row_and_the_next_seat_is_woken(
     [body] = world.bodies
     assert "It failed with exit code 124." in body
     assert no_answer("launch") in body
-    # Nothing is tried again: the first call may have worked.
-    assert [call[:3] for call in world.calls].count(["launch", "a", "pod.x"]) == 1
+    # Once for each of the pass's two tries: rig() itself runs a call once.
+    assert [call[:3] for call in world.calls].count(["launch", "a", "pod.x"]) == 2
 
 
 def test_l3_a_stop_at_the_limit_is_reported_and_the_pass_goes_on(world, capsys, monkeypatch):
