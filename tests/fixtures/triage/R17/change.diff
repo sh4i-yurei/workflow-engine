@@ -1,0 +1,279 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 34c9b27..7260330 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -103,7 +103,7 @@ jobs:
+           fi
+           grep -Fx 'ASSERTION FAILED: b2-copy units already exist' /tmp/b2-copy-existing-unit.log
+           test -e /etc/systemd/system/b2-copy@.timer
+-          ! id bstest
++          if id bstest; then echo 'ASSERTION FAILED: bstest survived unit refusal'; exit 1; fi
+           sudo rm /etc/systemd/system/b2-copy@.timer
+           sudo cp -p /etc/hosts /tmp/b2-copy-hosts
+           printf '127.0.0.1 s3.us-east-1.seaweedfs.test\n' | sudo tee -a /etc/hosts
+@@ -131,13 +131,13 @@ jobs:
+           failure = next(i for i, line in enumerate(lines) if 'Deliberate failure after B2 copy' in line)
+           assert first < failure, 'deliberate failure must follow the first real role run'
+           PY
+-          ! grep -E '^CLEANUP FAILED:' /tmp/b2-copy-failure.log
++          if grep -E '^CLEANUP FAILED:' /tmp/b2-copy-failure.log; then echo 'ASSERTION FAILED: B2 copy cleanup failed'; exit 1; fi
+           test ! -e /etc/systemd/system/b2-copy@.timer
+           test ! -e /etc/systemd/system/b2-copy@.service
+           test -z "$(systemctl list-units --all --no-legend 'b2-copy*')"
+-          ! id bstest
+-          ! sudo losetup --list | grep -F backup.img
+-          ! sudo podman container exists b2-copy-weed
++          if id bstest; then echo 'ASSERTION FAILED: bstest survived cleanup'; exit 1; fi
++          if sudo losetup --list | grep -F backup.img; then echo 'ASSERTION FAILED: loop device survived cleanup'; exit 1; fi
++          if sudo podman container exists b2-copy-weed; then echo 'ASSERTION FAILED: SeaweedFS container survived cleanup'; exit 1; fi
+           test "$hosts_before" = "$(sudo sha256sum /etc/hosts | cut -d' ' -f1)"
+           test "$environment_before" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)"
+           test "$manager_before" = "$(systemctl show-environment)"
+@@ -150,9 +150,9 @@ jobs:
+           test ! -e /etc/systemd/system/b2-copy@.timer
+           test ! -e /etc/systemd/system/b2-copy@.service
+           test -z "$(systemctl list-units --all --no-legend 'b2-copy*')"
+-          ! id bstest
+-          ! sudo losetup --list | grep -F backup.img
+-          ! sudo podman container exists b2-copy-weed
++          if id bstest; then echo 'ASSERTION FAILED: bstest survived cleanup'; exit 1; fi
++          if sudo losetup --list | grep -F backup.img; then echo 'ASSERTION FAILED: loop device survived cleanup'; exit 1; fi
++          if sudo podman container exists b2-copy-weed; then echo 'ASSERTION FAILED: SeaweedFS container survived cleanup'; exit 1; fi
+           test "$hosts_before" = "$(sudo sha256sum /etc/hosts | cut -d' ' -f1)"
+           test "$environment_before" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)"
+           test "$manager_before" = "$(systemctl show-environment)"
+@@ -194,7 +194,7 @@ jobs:
+             fi
+             grep -Fx 'ASSERTION FAILED: vaultwarden-backup units already exist' "/tmp/$unit-existing.log" || { echo "ASSERTION FAILED: $unit refusal message missing"; exit 1; }
+             test -e "/etc/systemd/system/$unit" || { echo "ASSERTION FAILED: $unit was removed"; exit 1; }
+-            ! id bstest && ! id vwtest || { echo "ASSERTION FAILED: $unit refusal created an account"; exit 1; }
++            if id bstest || id vwtest; then echo "ASSERTION FAILED: $unit refusal created an account"; exit 1; fi
+             sudo rm "/etc/systemd/system/$unit"
+           done
+       - name: Backup server failure leaves no driver state
+@@ -208,7 +208,7 @@ jobs:
+           if id bstest; then echo 'ASSERTION FAILED: bstest survived cleanup'; exit 1; fi
+           test ! -e /home/bstest || { echo 'ASSERTION FAILED: bstest home survived cleanup'; exit 1; }
+           test ! -e /var/lib/systemd/linger/bstest || { echo 'ASSERTION FAILED: bstest lingering survived cleanup'; exit 1; }
+-          ! sudo losetup --list | grep -F 'backup.img' || { echo 'ASSERTION FAILED: loop device survived cleanup'; exit 1; }
++          if sudo losetup --list | grep -F 'backup.img'; then echo 'ASSERTION FAILED: loop device survived cleanup'; exit 1; fi
+           test "$before_file" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)" || { echo 'ASSERTION FAILED: /etc/environment changed'; exit 1; }
+           test "$before_manager" = "$(systemctl show-environment)" || { echo 'ASSERTION FAILED: system manager environment changed'; exit 1; }
+       - name: Busy mount reports cleanup failure and restores environment
+@@ -236,11 +236,11 @@ jobs:
+           fi
+           grep -F 'TASK [vaultwarden_backup : Vaultwarden backup | Pull the pinned restic image]' /tmp/vw-image-pull-failure.log || { echo 'ASSERTION FAILED: image pull task was not reached'; tail -30 /tmp/vw-image-pull-failure.log; exit 1; }
+           grep -F 'ASSERTION FAILED: Vaultwarden backup role play must pass' /tmp/vw-image-pull-failure.log || { echo 'ASSERTION FAILED: image pull failure was not reported'; tail -30 /tmp/vw-image-pull-failure.log; exit 1; }
+-          ! grep -E '^CLEANUP FAILED:' /tmp/vw-image-pull-failure.log || { echo 'ASSERTION FAILED: image pull cleanup failed'; exit 1; }
++          if grep -E '^CLEANUP FAILED:' /tmp/vw-image-pull-failure.log; then echo 'ASSERTION FAILED: image pull cleanup failed'; exit 1; fi
+           test ! -e /etc/systemd/system/vaultwarden-backup.timer || { echo 'ASSERTION FAILED: Vaultwarden timer file survived image pull cleanup'; exit 1; }
+           test ! -e /etc/systemd/system/vaultwarden-backup.service || { echo 'ASSERTION FAILED: Vaultwarden service file survived image pull cleanup'; exit 1; }
+           test -z "$(systemctl list-units --all --no-legend 'vaultwarden-backup*')" || { echo 'ASSERTION FAILED: Vaultwarden units remain loaded after image pull failure'; exit 1; }
+-          ! id vwtest && ! id bstest || { echo 'ASSERTION FAILED: test account survived image pull cleanup'; exit 1; }
++          if id vwtest || id bstest; then echo 'ASSERTION FAILED: test account survived image pull cleanup'; exit 1; fi
+           test "$before_file" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)" || { echo 'ASSERTION FAILED: /etc/environment changed'; exit 1; }
+           test "$before_manager" = "$(systemctl show-environment)" || { echo 'ASSERTION FAILED: system manager environment changed'; exit 1; }
+       - name: Vaultwarden driver restores the runner environment
+diff --git a/ansible/tests/backup_server/run.sh b/ansible/tests/backup_server/run.sh
+index 96ffe5f..f78513e 100644
+--- a/ansible/tests/backup_server/run.sh
++++ b/ansible/tests/backup_server/run.sh
+@@ -226,7 +226,7 @@ cat >"$work/status.json" <<'JSON'
+ }
+ JSON
+ export TEST_STUB_DIR="$work/bin" TEST_STATUS="$work/status.json" TEST_CALLS="$work/calls"
+-for pair in grafana:3000 backup:8082 ntfy:8090; do
++for pair in grafana:3000 backup:8082 ntfy:8090 openbao:8200; do
+   export TEST_SERVICE_NAME=${pair%%:*} TEST_SERVICE_PORT=${pair##*:}
+   : >"$TEST_CALLS"
+   play tailscale
+diff --git a/ansible/tests/openbao/missing-admin.yml b/ansible/tests/openbao/missing-admin.yml
+index f2be217..4ab59f2 100644
+--- a/ansible/tests/openbao/missing-admin.yml
++++ b/ansible/tests/openbao/missing-admin.yml
+@@ -6,6 +6,7 @@
+   vars:
+     openbao_user: baotest
+     openbao_port: 8200
++    openbao_self_address: "192.0.2.10"
+     openbao_seal_key_id: hub-1
+     openbao_seal_key: "{{ lookup('env', 'TEST_SEAL_KEY') }}"
+     openbao_ansible_password: "{{ lookup('env', 'TEST_ANSIBLE_PASSWORD') }}"
+diff --git a/ansible/tests/openbao/missing-self-address.yml b/ansible/tests/openbao/missing-self-address.yml
+new file mode 100644
+index 0000000..031ed48
+--- /dev/null
++++ b/ansible/tests/openbao/missing-self-address.yml
+@@ -0,0 +1,14 @@
++---
++- name: Reject a missing forwarded self address
++  hosts: localhost
++  connection: local
++  gather_facts: false
++  vars:
++    openbao_user: baotest
++    openbao_port: 8200
++    openbao_seal_key_id: hub-1
++    openbao_seal_key: "{{ lookup('env', 'TEST_SEAL_KEY') }}"
++    openbao_keepbreath0_password: "{{ lookup('env', 'TEST_ADMIN_PASSWORD') }}"
++    openbao_ansible_password: "{{ lookup('env', 'TEST_ANSIBLE_PASSWORD') }}"
++  roles:
++    - openbao
+diff --git a/ansible/tests/openbao/missing-user.yml b/ansible/tests/openbao/missing-user.yml
+index 30f721c..2c48762 100644
+--- a/ansible/tests/openbao/missing-user.yml
++++ b/ansible/tests/openbao/missing-user.yml
+@@ -5,6 +5,7 @@
+   gather_facts: false
+   vars:
+     openbao_port: 8200
++    openbao_self_address: "192.0.2.10"
+     openbao_seal_key_id: hub-1
+     openbao_seal_key: "{{ lookup('env', 'TEST_SEAL_KEY') }}"
+     openbao_keepbreath0_password: "{{ lookup('env', 'TEST_ADMIN_PASSWORD') }}"
+diff --git a/ansible/tests/openbao/role.yml b/ansible/tests/openbao/role.yml
+index 69d0cd1..d403c85 100644
+--- a/ansible/tests/openbao/role.yml
++++ b/ansible/tests/openbao/role.yml
+@@ -6,6 +6,7 @@
+   vars:
+     openbao_user: baotest
+     openbao_port: 8200
++    openbao_self_address: "192.0.2.10"
+     openbao_seal_key_id: hub-1
+     openbao_seal_key: "{{ lookup('env', 'TEST_SEAL_KEY') }}"
+     openbao_keepbreath0_password: "{{ (1 / 0) if lookup('env', 'TEST_POISON_ADMIN') == '1' else lookup('env', 'TEST_ADMIN_PASSWORD') }}"
+diff --git a/ansible/tests/openbao/run.sh b/ansible/tests/openbao/run.sh
+index 92f7010..63b48ff 100644
+--- a/ansible/tests/openbao/run.sh
++++ b/ansible/tests/openbao/run.sh
+@@ -102,7 +102,7 @@ restart() {
+   as_user systemctl --user restart openbao.service
+ }
+ health() {
+-  curl -sS --max-time 3 -o "$work/health.json" -w '%{http_code}' http://127.0.0.1:8200/v1/sys/health
++  curl -sS --max-time 3 -H 'X-Forwarded-For: 192.0.2.10' -o "$work/health.json" -w '%{http_code}' http://127.0.0.1:8200/v1/sys/health
+ }
+ healthy() {
+   local code
+@@ -114,8 +114,8 @@ d=json.load(open(sys.argv[1])); assert d.get('initialized') is True and d.get('s
+ PY
+ }
+ login() {
+-  local who=$1 variable=$2 expected=$3 response body status
+-  response=$(python3 - "$variable" <<'PY' | curl -sS --max-time 10 -w '\n%{http_code}' -H 'Content-Type: application/json' --data-binary @- "http://127.0.0.1:8200/v1/auth/userpass/login/$who"
++  local who=$1 variable=$2 expected=$3 forwarded=${4:-192.0.2.10} response body status
++  response=$(python3 - "$variable" <<'PY' | curl -sS --max-time 10 -w '\n%{http_code}' -H 'Content-Type: application/json' -H "X-Forwarded-For: $forwarded" --data-binary @- "http://127.0.0.1:8200/v1/auth/userpass/login/$who"
+ import json, os, sys
+ print(json.dumps({'password': os.environ[sys.argv[1]]}))
+ PY
+@@ -133,7 +133,7 @@ PY
+ capabilities() {
+   local who=$1 token response variable=login_response_$1
+   token=$(LOGIN_RESPONSE="${!variable}" python3 -c 'import json,os; print(json.loads(os.environ["LOGIN_RESPONSE"])["auth"]["client_token"])')
+-  response=$(printf 'silent\nshow-error\nrequest = "POST"\nurl = "http://127.0.0.1:8200/v1/sys/capabilities-self"\nheader = "X-Vault-Token: %s"\nheader = "Content-Type: application/json"\ndata = "{\\"paths\\":[\\"sys/policies/acl/example\\",\\"auth/approle/role/example\\",\\"sys/auth/example\\",\\"secret/data/example\\"]}"\n' "$token" | curl --config -)
++  response=$(printf 'silent\nshow-error\nrequest = "POST"\nurl = "http://127.0.0.1:8200/v1/sys/capabilities-self"\nheader = "X-Vault-Token: %s"\nheader = "X-Forwarded-For: 192.0.2.10"\nheader = "Content-Type: application/json"\ndata = "{\\"paths\\":[\\"sys/policies/acl/example\\",\\"auth/approle/role/example\\",\\"sys/auth/example\\",\\"secret/data/example\\"]}"\n' "$token" | curl --config -)
+   CAP_RESPONSE="$response" python3 - "$who" <<'PY' || fail "$who capabilities must match"
+ import json,os,sys
+ d=json.loads(os.environ['CAP_RESPONSE']); who=sys.argv[1]
+@@ -146,16 +146,40 @@ assert all(set(d.get(path,[]))==want for path,want in zip(paths,expected))
+ PY
+ }
+ audit_check() {
+-  python3 - "$audit" <<'PY' || fail 'audit log must record the ansible loopback login and hide secrets'
++  python3 - "$audit" <<'PY' || fail 'audit log must record the forwarded ansible login and hide secrets'
+ import json,os,sys
+ lines=open(sys.argv[1]).read().splitlines()
+-assert any((lambda d: d.get('type')=='request' and d.get('request',{}).get('path')=='auth/userpass/login/ansible' and d.get('request',{}).get('remote_address')=='127.0.0.1')(json.loads(line)) for line in lines)
++assert any((lambda d: d.get('type')=='request' and d.get('request',{}).get('path')=='auth/userpass/login/ansible' and d.get('request',{}).get('remote_address')=='192.0.2.10')(json.loads(line)) for line in lines)
+ for name in ('TEST_SEAL_KEY','TEST_ADMIN_PASSWORD','TEST_ANSIBLE_PASSWORD'):
+     assert all(os.environ[name] not in line for line in lines)
+ found=any(json.loads(line).get('request',{}).get('path')=='sys/auth/userpass' for line in lines)
+ print('self-init requests audited: '+('yes' if found else 'no'))
+ PY
+ }
++audit_request_address() {
++  local response=$1 expected=$2
++  LOGIN_RESPONSE="$response" python3 - "$audit" "$expected" <<'PY' || fail 'audit request must record the rightmost forwarded address'
++import json,os,sys
++request_id=json.loads(os.environ['LOGIN_RESPONSE'])['request_id']
++matches=[d for line in open(sys.argv[1]) if (d:=json.loads(line)).get('type')=='request' and d.get('request',{}).get('id')==request_id]
++assert len(matches)==1
++assert matches[0].get('request',{}).get('path')=='auth/userpass/login/ansible'
++assert matches[0].get('request',{}).get('remote_address')==sys.argv[2]
++PY
++}
++health_error() {
++  local forwarded=$1 expected=$2 code
++  if [[ $forwarded == absent ]]; then
++    code=$(curl -sS --max-time 3 -o "$work/health-error.json" -w '%{http_code}' http://127.0.0.1:8200/v1/sys/health)
++  else
++    code=$(curl -sS --max-time 3 -H "X-Forwarded-For: $forwarded" -o "$work/health-error.json" -w '%{http_code}' http://127.0.0.1:8200/v1/sys/health)
++  fi
++  [[ $code == 400 ]] || fail 'health rejection must answer 400'
++  python3 - "$work/health-error.json" "$expected" <<'PY' || fail 'health rejection errors must match exactly'
++import json,sys
++assert json.load(open(sys.argv[1]))['errors']==[sys.argv[2]]
++PY
++}
+ logs_clean() {
+   python3 - "$work" <<'PY' || fail 'play logs must contain no generated secrets'
+ import os,pathlib,sys
+@@ -171,6 +195,9 @@ grep -Fq 'missing required arguments: openbao_user' "$work/missing.log" || fail
+ if id -u "$user" >/dev/null 2>&1; then fail 'missing user run created baotest'; fi
+ [[ ! -e $home ]] || fail 'missing user run created a home'
+ [[ -z $(find /home -path '*/openbao.container' -print -quit) ]] || fail 'missing user run created a Quadlet'
++if ansible-playbook -i localhost, tests/openbao/missing-self-address.yml >"$work/missing-self-address.log" 2>&1; then fail 'missing openbao_self_address must fail'; fi
++grep -Fq 'missing required arguments: openbao_self_address' "$work/missing-self-address.log" || fail 'missing self address must fail argument validation'
++if id -u "$user" >/dev/null 2>&1; then fail 'missing self address run created baotest'; fi
+ 
+ play role --check --diff
+ recap "$last_play_log" '[0-9]+'
+@@ -204,6 +231,7 @@ done
+ play role
+ recap "$last_play_log" '[0-9]+'
+ healthy || fail 'first role run must initialize and unseal OpenBao'
++health_error absent 'missing x-forwarded-for header and configured to reject when not present'
+ [[ ! -e $first ]] || fail 'first-start file must be removed'
+ [[ $(stat -c %s "$seal") == 44 && $(stat -c %a "$seal") == 600 && $(stat -c %U "$seal") == "$user" ]] || fail 'seal key metadata must match'
+ [[ $(cat "$seal") == "$TEST_SEAL_KEY" ]] || fail 'seal key contents must match generated key'
+@@ -213,6 +241,9 @@ pinned_image=$(as_user podman image inspect "$image" --format '{{.Id}}') || fail
+ if [[ ${TEST_FAIL_AFTER_OPENBAO_ROLE:-} == 1 ]]; then fail 'deliberate failure after the openbao role'; fi
+ login keepbreath0 TEST_ADMIN_PASSWORD default,keepbreath0
+ login ansible TEST_ANSIBLE_PASSWORD ansible,default
++audit_request_address "$login_response_ansible" 192.0.2.10
++login ansible TEST_ANSIBLE_PASSWORD ansible,default '203.0.113.5, 192.0.2.10'
++audit_request_address "$login_response_ansible" 192.0.2.10
+ capabilities keepbreath0
+ capabilities ansible
+ audit_check
+@@ -264,9 +295,17 @@ play role
+ cp "$quadlet" "$work/quadlet.original"
+ sed -i 's/pasta:--host-lo-to-ns-lo/pasta/' "$quadlet"
+ restart
++health_error 192.0.2.10 'client address not authorized for x-forwarded-for and configured to reject connection'
+ verify_fails loopback 'OpenBao must see a loopback client as 127.0.0.1'
+ cp "$work/quadlet.original" "$quadlet"
+ restart
+ play verify
++sed -i '/x_forwarded_for_/d' "$config/openbao.hcl"
++restart
++verify_fails forwarded-address 'OpenBao must record the forwarded client address'
++play role
++changed_task "$last_play_log" 'OpenBao | Write the configuration'
++recap "$last_play_log" '[0-9]+'
++play verify
+ logs_clean
+ printf 'openbao driver: all cases passed\n'
+diff --git a/ansible/tests/openbao/verify.yml b/ansible/tests/openbao/verify.yml
+index a789fd3..cac858e 100644
+--- a/ansible/tests/openbao/verify.yml
++++ b/ansible/tests/openbao/verify.yml
+@@ -6,6 +6,7 @@
+   vars:
+     openbao_user: baotest
+     openbao_port: 8200
++    openbao_self_address: "192.0.2.10"
+     openbao_seal_key_id: hub-1
+     openbao_seal_key: "{{ lookup('env', 'TEST_SEAL_KEY') }}"
+     openbao_keepbreath0_password: "{{ lookup('env', 'TEST_ADMIN_PASSWORD') }}"

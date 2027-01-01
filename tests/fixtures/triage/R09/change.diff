@@ -1,0 +1,2961 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index d966d19..f84e820 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -11,6 +11,186 @@ permissions:
+   contents: read
+ 
+ jobs:
++  b2-copy:
++    runs-on: ubuntu-latest
++    defaults:
++      run:
++        working-directory: ansible
++    steps:
++      - uses: actions/checkout@v7
++      - uses: actions/setup-python@v7
++        with:
++          python-version: "3.14"
++          cache: pip
++          cache-dependency-path: requirements.txt
++      - run: pip install -r ../requirements.txt
++      - run: ansible-galaxy collection install -r collections/requirements.yml
++      - run: sudo apt-get update && sudo apt-get install -y podman apache2-utils xfsprogs
++      - name: Seed system manager XDG setting for restoration checks
++        run: sudo systemctl set-environment "XDG_RUNTIME_DIR=/run/user/$(id -u)"
++      - name: Refuse existing B2 copy test resources
++        run: |
++          sudo useradd -m bstest
++          if sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" bash tests/b2_copy/run.sh > /tmp/b2-copy-existing-account.log 2>&1; then
++            echo 'ASSERTION FAILED: driver accepted bstest'; exit 1
++          fi
++          grep -Fx 'ASSERTION FAILED: bstest already exists' /tmp/b2-copy-existing-account.log
++          id bstest
++          test -d /home/bstest
++          sudo userdel -r bstest
++          sudo touch /etc/systemd/system/b2-copy@.timer
++          if sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" bash tests/b2_copy/run.sh > /tmp/b2-copy-existing-unit.log 2>&1; then
++            echo 'ASSERTION FAILED: driver accepted unit'; exit 1
++          fi
++          grep -Fx 'ASSERTION FAILED: b2-copy units already exist' /tmp/b2-copy-existing-unit.log
++          test -e /etc/systemd/system/b2-copy@.timer
++          ! id bstest
++          sudo rm /etc/systemd/system/b2-copy@.timer
++          sudo cp -p /etc/hosts /tmp/b2-copy-hosts
++          printf '127.0.0.1 s3.us-east-1.seaweedfs.test\n' | sudo tee -a /etc/hosts
++          if sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" bash tests/b2_copy/run.sh > /tmp/b2-copy-existing-host.log 2>&1; then
++            echo 'ASSERTION FAILED: driver accepted hosts entry'; exit 1
++          fi
++          grep -Fx 'ASSERTION FAILED: s3.us-east-1.seaweedfs.test is already in /etc/hosts' /tmp/b2-copy-existing-host.log
++          grep -Fx '127.0.0.1 s3.us-east-1.seaweedfs.test' /etc/hosts
++          sudo cp -p /tmp/b2-copy-hosts /etc/hosts
++          sudo cmp /tmp/b2-copy-hosts /etc/hosts
++      - name: Failure after role cleans up all test resources
++        run: |
++          hosts_before=$(sudo sha256sum /etc/hosts | cut -d' ' -f1)
++          environment_before=$(sudo sha256sum /etc/environment | cut -d' ' -f1)
++          manager_before=$(systemctl show-environment)
++          if sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" TEST_FAIL_AFTER_COPY_ROLE=1 bash tests/b2_copy/run.sh > /tmp/b2-copy-failure.log 2>&1; then
++            echo 'ASSERTION FAILED: driver accepted deliberate failure'; exit 1
++          fi
++          grep -F 'ASSERTION FAILED: b2_copy role play must pass' /tmp/b2-copy-failure.log || { tail -35 /tmp/b2-copy-failure.log; exit 1; }
++          grep -F 'Deliberate failure after B2 copy' /tmp/b2-copy-failure.log || { tail -35 /tmp/b2-copy-failure.log; exit 1; }
++          ! grep -E '^CLEANUP FAILED:' /tmp/b2-copy-failure.log
++          test ! -e /etc/systemd/system/b2-copy@.timer
++          test ! -e /etc/systemd/system/b2-copy@.service
++          test -z "$(systemctl list-units --all --no-legend 'b2-copy*')"
++          ! id bstest
++          ! sudo losetup --list | grep -F backup.img
++          ! sudo podman container exists b2-copy-weed
++          test "$hosts_before" = "$(sudo sha256sum /etc/hosts | cut -d' ' -f1)"
++          test "$environment_before" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)"
++          test "$manager_before" = "$(systemctl show-environment)"
++      - name: B2 copy role integration cases and cleanup
++        run: |
++          hosts_before=$(sudo sha256sum /etc/hosts | cut -d' ' -f1)
++          environment_before=$(sudo sha256sum /etc/environment | cut -d' ' -f1)
++          manager_before=$(systemctl show-environment)
++          sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" bash tests/b2_copy/run.sh
++          test ! -e /etc/systemd/system/b2-copy@.timer
++          test ! -e /etc/systemd/system/b2-copy@.service
++          test -z "$(systemctl list-units --all --no-legend 'b2-copy*')"
++          ! id bstest
++          ! sudo losetup --list | grep -F backup.img
++          ! sudo podman container exists b2-copy-weed
++          test "$hosts_before" = "$(sudo sha256sum /etc/hosts | cut -d' ' -f1)"
++          test "$environment_before" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)"
++          test "$manager_before" = "$(systemctl show-environment)"
++
++  vaultwarden-backup:
++    runs-on: ubuntu-latest
++    defaults:
++      run:
++        working-directory: ansible
++    steps:
++      - uses: actions/checkout@v7
++      - uses: actions/setup-python@v7
++        with:
++          python-version: "3.14"
++          cache: pip
++          cache-dependency-path: requirements.txt
++      - run: pip install -r ../requirements.txt
++      - run: ansible-galaxy collection install -r collections/requirements.yml
++      - run: sudo apt-get update && sudo apt-get install -y podman apache2-utils xfsprogs
++      - name: Seed system manager XDG setting for restoration checks
++        run: sudo systemctl set-environment "XDG_RUNTIME_DIR=/run/user/$(id -u)"
++      - name: Existing Vaultwarden test accounts survive driver refusal
++        run: |
++          for account in bstest vwtest; do
++            sudo useradd -m "$account"
++            if sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" bash tests/vaultwarden_backup/run.sh > "/tmp/$account-existing.log" 2>&1; then
++              echo "Vaultwarden driver accepted existing $account"
++              exit 1
++            fi
++            grep -Fx "ASSERTION FAILED: $account already exists" "/tmp/$account-existing.log" || { echo "ASSERTION FAILED: $account refusal message missing"; exit 1; }
++            id "$account" || { echo "ASSERTION FAILED: $account account removed"; exit 1; }
++            test -d "/home/$account" || { echo "ASSERTION FAILED: $account home removed"; exit 1; }
++            sudo userdel -r "$account"
++          done
++          for unit in vaultwarden-backup.timer vaultwarden-backup.service; do
++            sudo touch "/etc/systemd/system/$unit"
++            if sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" bash tests/vaultwarden_backup/run.sh > "/tmp/$unit-existing.log" 2>&1; then
++              echo "ASSERTION FAILED: Vaultwarden driver accepted existing $unit"; exit 1
++            fi
++            grep -Fx 'ASSERTION FAILED: vaultwarden-backup units already exist' "/tmp/$unit-existing.log" || { echo "ASSERTION FAILED: $unit refusal message missing"; exit 1; }
++            test -e "/etc/systemd/system/$unit" || { echo "ASSERTION FAILED: $unit was removed"; exit 1; }
++            ! id bstest && ! id vwtest || { echo "ASSERTION FAILED: $unit refusal created an account"; exit 1; }
++            sudo rm "/etc/systemd/system/$unit"
++          done
++      - name: Backup server failure leaves no driver state
++        run: |
++          before_file=$(sudo sha256sum /etc/environment | cut -d' ' -f1)
++          before_manager=$(systemctl show-environment)
++          if sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" TEST_FAIL_AFTER_BACKUP_SERVER=1 bash tests/vaultwarden_backup/run.sh > /tmp/vw-server-failure.log 2>&1; then
++            echo 'ASSERTION FAILED: backup server failure was accepted'; exit 1
++          fi
++          grep -F 'ASSERTION FAILED: backup server role must pass' /tmp/vw-server-failure.log || { tail -30 /tmp/vw-server-failure.log; exit 1; }
++          if id bstest; then echo 'ASSERTION FAILED: bstest survived cleanup'; exit 1; fi
++          test ! -e /home/bstest || { echo 'ASSERTION FAILED: bstest home survived cleanup'; exit 1; }
++          test ! -e /var/lib/systemd/linger/bstest || { echo 'ASSERTION FAILED: bstest lingering survived cleanup'; exit 1; }
++          ! sudo losetup --list | grep -F 'backup.img' || { echo 'ASSERTION FAILED: loop device survived cleanup'; exit 1; }
++          test "$before_file" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)" || { echo 'ASSERTION FAILED: /etc/environment changed'; exit 1; }
++          test "$before_manager" = "$(systemctl show-environment)" || { echo 'ASSERTION FAILED: system manager environment changed'; exit 1; }
++      - name: Busy mount reports cleanup failure and restores environment
++        run: |
++          before_file=$(sudo sha256sum /etc/environment | cut -d' ' -f1)
++          before_manager=$(systemctl show-environment)
++          sudo bash -c 'for ((n=0; n<600; n++)); do point=$(findmnt -rn -t xfs -o TARGET | grep -E "/tmp/tmp[^/]*/backup$" | head -1); if [[ -n $point ]]; then cd "$point"; printf "%s\n" "$point" > /tmp/vw-held-mount; echo "$BASHPID" > /tmp/vw-held-mount.pid; exec sleep 600; fi; sleep 0.1; done' &
++          if sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" TEST_FAIL_AFTER_BACKUP_SERVER=1 bash tests/vaultwarden_backup/run.sh > /tmp/vw-busy-mount.log 2>&1; then
++            echo 'ASSERTION FAILED: busy mount run was accepted'; exit 1
++          fi
++          test -s /tmp/vw-held-mount || { echo 'ASSERTION FAILED: mount holder never entered mount'; tail -30 /tmp/vw-busy-mount.log; exit 1; }
++          test "$(sudo readlink "/proc/$(cat /tmp/vw-held-mount.pid)/cwd")" = "$(cat /tmp/vw-held-mount)" || { echo 'ASSERTION FAILED: mount holder left mount before driver exit'; exit 1; }
++          grep -E '^CLEANUP FAILED:.*unmount' /tmp/vw-busy-mount.log || { tail -30 /tmp/vw-busy-mount.log; exit 1; }
++          if id bstest; then echo 'ASSERTION FAILED: bstest survived busy mount cleanup'; exit 1; fi
++          test "$before_file" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)" || { echo 'ASSERTION FAILED: /etc/environment changed'; exit 1; }
++          test "$before_manager" = "$(systemctl show-environment)" || { echo 'ASSERTION FAILED: system manager environment changed'; exit 1; }
++          sudo kill "$(cat /tmp/vw-held-mount.pid)"
++          sudo umount "$(cat /tmp/vw-held-mount)"
++      - name: Failed image pull removes Vaultwarden system units
++        run: |
++          before_file=$(sudo sha256sum /etc/environment | cut -d' ' -f1)
++          before_manager=$(systemctl show-environment)
++          if sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" TEST_FAIL_AT_IMAGE_PULL=1 bash tests/vaultwarden_backup/run.sh > /tmp/vw-image-pull-failure.log 2>&1; then
++            echo 'ASSERTION FAILED: failed image pull was accepted'; exit 1
++          fi
++          grep -F 'TASK [vaultwarden_backup : Vaultwarden backup | Pull the pinned restic image]' /tmp/vw-image-pull-failure.log || { echo 'ASSERTION FAILED: image pull task was not reached'; tail -30 /tmp/vw-image-pull-failure.log; exit 1; }
++          grep -F 'ASSERTION FAILED: Vaultwarden backup role play must pass' /tmp/vw-image-pull-failure.log || { echo 'ASSERTION FAILED: image pull failure was not reported'; tail -30 /tmp/vw-image-pull-failure.log; exit 1; }
++          ! grep -E '^CLEANUP FAILED:' /tmp/vw-image-pull-failure.log || { echo 'ASSERTION FAILED: image pull cleanup failed'; exit 1; }
++          test ! -e /etc/systemd/system/vaultwarden-backup.timer || { echo 'ASSERTION FAILED: Vaultwarden timer file survived image pull cleanup'; exit 1; }
++          test ! -e /etc/systemd/system/vaultwarden-backup.service || { echo 'ASSERTION FAILED: Vaultwarden service file survived image pull cleanup'; exit 1; }
++          test -z "$(systemctl list-units --all --no-legend 'vaultwarden-backup*')" || { echo 'ASSERTION FAILED: Vaultwarden units remain loaded after image pull failure'; exit 1; }
++          ! id vwtest && ! id bstest || { echo 'ASSERTION FAILED: test account survived image pull cleanup'; exit 1; }
++          test "$before_file" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)" || { echo 'ASSERTION FAILED: /etc/environment changed'; exit 1; }
++          test "$before_manager" = "$(systemctl show-environment)" || { echo 'ASSERTION FAILED: system manager environment changed'; exit 1; }
++      - name: Vaultwarden driver restores the runner environment
++        run: |
++          before_file=$(sudo sha256sum /etc/environment | cut -d' ' -f1)
++          before_manager=$(systemctl show-environment)
++          echo "$before_manager" | grep -E '^XDG_RUNTIME_DIR=' || { echo 'ASSERTION FAILED: system manager lacks XDG_RUNTIME_DIR'; exit 1; }
++          sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" bash tests/vaultwarden_backup/run.sh
++          after_file=$(sudo sha256sum /etc/environment | cut -d' ' -f1)
++          after_manager=$(systemctl show-environment)
++          test "$before_file" = "$after_file" || { echo 'ASSERTION FAILED: /etc/environment changed'; exit 1; }
++          test "$before_manager" = "$after_manager" || { echo 'ASSERTION FAILED: system manager environment changed'; exit 1; }
++          test ! -e /etc/systemd/system/vaultwarden-backup.timer || { echo 'ASSERTION FAILED: Vaultwarden timer file survived cleanup'; exit 1; }
++          test ! -e /etc/systemd/system/vaultwarden-backup.service || { echo 'ASSERTION FAILED: Vaultwarden service file survived cleanup'; exit 1; }
++          test -z "$(systemctl list-units --all --no-legend 'vaultwarden-backup*')" || { echo 'ASSERTION FAILED: Vaultwarden units remain loaded'; exit 1; }
++
+   b2-bucket:
+     runs-on: ubuntu-latest
+     defaults:
+diff --git a/.mutation-survivors.yml b/.mutation-survivors.yml
+index 16d9053..31f48ce 100644
+--- a/.mutation-survivors.yml
++++ b/.mutation-survivors.yml
+@@ -108,6 +108,16 @@
+   reason: "subprocess text=False returns bytes; json.loads accepts UTF-8 bytes and produces the same item and public error for this JSON CLI output."
+ - mutant: ansible.lookup_plugins.vault_secret.xǁLookupModuleǁrun__mutmut_101
+   reason: "Both None and an empty string are rejected by the following dictionary type check, producing the same public error."
++- mutant: ansible.roles.vaultwarden_backup.files.verify-restore.x_compare__mutmut_49
++  reason: "filecmp.cmp with shallow=None performs the same byte comparison as shallow=False; both are false values."
++- mutant: ansible.roles.vaultwarden_backup.files.verify-restore.x_compare__mutmut_58
++  reason: "filecmp.cmp with shallow=None performs the same byte comparison as shallow=False; both are false values."
++- mutant: ansible.roles.vaultwarden_backup.files.verify-restore.x_counts__mutmut_2
++  reason: "On CI, uri=None has the same counts output and file effects as uri=True. SQLite can enable URI handling globally, making this flag redundant; the runner's SQLite configuration is not confirmed. The local SQLite build kills this mutant."
++- mutant: ansible.roles.vaultwarden_backup.files.verify-restore.x_counts__mutmut_4
++  reason: "On CI, omitting uri=True has the same counts output and file effects. SQLite can enable URI handling globally, making this flag redundant; the runner's SQLite configuration is not confirmed. The local SQLite build kills this mutant."
++- mutant: ansible.roles.vaultwarden_backup.files.verify-restore.x_counts__mutmut_5
++  reason: "On CI, uri=False has the same counts output and file effects as uri=True. SQLite can enable URI handling globally, making this flag redundant; the runner's SQLite configuration is not confirmed. The local SQLite build kills this mutant."
+ - mutant: ansible.roles.b2_bucket.files.b2_verify.x_request__mutmut_6
+   reason: "HTTP header names are case insensitive; changing Authorization capitalization sends the same credential and receives the same response."
+ - mutant: ansible.roles.b2_bucket.files.b2_verify.x_request__mutmut_7
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 1474c08..674d931 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -67,9 +67,9 @@ flowchart TB
+ 
+ | Piece | Owns | Interface and dependencies | How it fails | Must not |
+ |---|---|---|---|---|
+-| `ansible/inventory.ini`, `group_vars/`, `host_vars/` | The machines, their groups, the shared `tailnet_domain`, and what differs per machine, such as each service's `*_listen_address` and the B2 bucket list. | Variables every role reads. Secrets use `vault_secret` on the laptop, evaluated only when a task uses them. B2's master key ID and secret are looked up for the controller, while `b2_credentials_user` names the hub account. | The lookup fails when the vault session or item is unavailable. | Hold a secret value, encrypted or not. |
++| `ansible/inventory.ini`, `group_vars/`, `host_vars/` | The machines, their groups, the shared `tailnet_domain` and `restic_image`, and what differs per machine, such as each service's `*_listen_address` and the B2 bucket list. | Variables every role reads. Secrets use `vault_secret` on the laptop, evaluated only when a task uses them. B2's master key ID and secret are looked up for the controller, while `b2_credentials_user` names the hub account. | The lookup fails when the vault session or item is unavailable. | Hold a secret value, encrypted or not. |
+ | `playbooks/become-password.yml` | Fetching each machine's sudo password once per run and storing it as a fact. | Imported first by every playbook. Calls `vault_secret`, which runs `bw` on the laptop. | Stops the run with a safe message when the vault session or item is unavailable. | Write the password anywhere but the in-memory fact. |
+-| `playbooks/<job>.yml` | The order of one job: which role runs on which group, and the checks that must pass first. | One role per playbook, except `site.yml` and `hub.yml`, which run the shared roles before their own. `b2.yml` imports the become-password play first and applies `b2_bucket` to `hub`. | A failed host stops that host; Ansible's normal behaviour. | Hold work a role should own. |
++| `playbooks/<job>.yml` | The order of one job: which role runs on which group, and the checks that must pass first. | One role per playbook, except `site.yml` and `hub.yml`, which run the shared roles before their own. `vaultserv.yml` applies `vaultwarden_backup` to vaultserv after fetching the become password. `b2.yml` imports the become-password play first and applies `b2_bucket` to `hub`. `b2-copy.yml` imports that play and applies `b2_copy` to `hub`. | A failed host stops that host; Ansible's normal behaviour. | Hold work a role should own. |
+ | `roles/baseline` | What every machine gets before it gets a job: packages, automatic security updates, swap, fail2ban, firewalld, rootless Podman, journald and core-dump limits. | Run on every machine. Its checker script, `files/repo-gpgcheck-check.py`, runs on the target. | Its verify tasks fail when the live state differs from what it set. | Open a port for a service; the role that runs the service opens its own. |
+ | `roles/access` | The admin account and its key in a root-owned location, no passwordless sudo for any account but root, and the SSH hardening. | Run on every machine. `files/sudo-nopasswd-check.py` runs on the target. | Verifies the sshd configuration that actually takes effect, and fails if it differs. | Lock out the account Ansible connects as. |
+ | `roles/journal_gateway` | `systemd-journal-gatewayd` on every machine but the hub: its private key and self-signed certificate, and trusting only the hub's client certificate. | Reads the hub's public client certificate from the hub, and installs its own server certificate on the hub as that machine's trust anchor. `journal-gateway.yml` creates the client certificate first. | Refuses a gatewayd build that can't check client certificates, as AlmaLinux 10's wasn't. | Accept any client but the hub. |
+@@ -77,16 +77,18 @@ flowchart TB
+ | `roles/podman_exporter` | `podman_exporter` as a Quadlet container in the workload account, over HTTPS with basic auth. | The image is pinned. The `hub` role reads its certificate and password. | Removes firewall rules it no longer owns, and verifies the rest. | Open its port to anything but the hub. |
+ | `roles/hub` | The monitoring stack as rootless Quadlet containers: Prometheus, Alertmanager, Grafana, Loki, Alloy, ntfy and Gatus. Also the journal pulls, the hub's routes to the VPC, the journal client certificate, and the backup disk's XFS filesystem and mount. Its `tailscale-service.yml` stays for ntfy and Grafana until the hub split. | Reads every machine's listen addresses and exporter passwords through `hostvars`, and their exporter certificates over SSH. Alert rules and their tests are in `files/`. The backup disk's stable path comes from hub host variables. | Each service and the backup disk have setup and verify task files; verify fails on any difference. | Change another machine's configuration; it only reads from them. |
+ | `roles/backup_server` | A separate rootless rclone REST server account, its mounted data folder, htpasswd file, Quadlet and refusal checks. | Reads the mount path and verify credentials from hub host variables. Uses the pinned rclone and restic images. | Its pre-start mount check retries until the disk returns; verify tasks fail if a backup cannot be written or a deletion, cross-login access or anonymous request is allowed. | Hold any server-side power to delete repository data, or change Tailscale. |
++| `roles/vaultwarden_backup` | The local Vaultwarden database copy, restic backup job, system timer, and restore proof. | Requires the workload account, data and Quadlet paths, container name, repository, login and two secrets from inventory. Uses the shared pinned `restic_image`. Baseline must enable lingering for the account before this role runs; the role fails before writing files if it is absent. The account's user manager runs Podman; a system service starts it and waits so a failure reaches system monitoring. | A failed copy or restic run fails the system service. `vaultwarden_backup_timeout` bounds the run unit, with five more minutes for the system service. Verification compares live database counts and files to the newest restored snapshot and starts a throwaway Vaultwarden from the live Quadlet image. | Delete or forget repository data; write into the data folder except its own database copy; stop, restart or reconfigure Vaultwarden; hold hub storage or Backblaze credentials. |
+ | `roles/b2_bucket` | Each machine's B2 bucket, its object lock and lifecycle settings, its hub key, and the private credential file. | Master-key API calls run on the laptop. The hub stores `/home/<b2_credentials_user>/.config/b2/<machine>.env` with `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `RESTIC_REPOSITORY`; B4b reads that file. The hub-side verifier reads the key locally and checks that deletion of a file version is refused before restoring a hidden file. | Rejects legacy key entries without `bucketIds`, API errors, settings drift and a key that can delete a version. A second run makes no changes. | Send the master key to any machine; give a hub key `deleteFiles`, `writeBuckets`, `writeBucketLifecycleRules`, `writeBucketRetentions`, `writeFileRetentions` or `bypassGovernance`; delete a bucket or a file version. |
++| `roles/b2_copy` | One B2 repository and nightly copy per machine in `b2_buckets`. | Reads B4a's credential files and the backup server's repository root. The hub account holds each pair of repository passwords. System timers start the account's restic copy units, and verify tasks compare snapshots, read all copied data and inspect hidden locks. | Fails when a password or credential is missing, a copy fails, the snapshots differ, or B2 has deleted a lock version. | Hold the master key; forget, prune or delete repository data; delete a file version; relabel the repository root. |
+ | `roles/tailscale_service` | One machine's serve mapping for one named Tailscale Service. | Takes the Service name and loopback HTTP port and reads `tailnet_domain`; HTTPS on 443 faces the tailnet. | Reads live serve status, and clears and replaces this Service's mapping only when it differs. | Serve, clear or change any Service other than the one it is given. |
+ | `roles/hub/files/journal-pull.py` | Pulling one machine's journal over mutual TLS and importing it with its cursors intact, so a restart resumes where it stopped. | Run by `journal-pull@.service`, one instance per machine. `journal-resume-test.py` is the live check for resuming. | Records gaps as a metric the hub alerts on. | Skip or reorder entries silently. |
+ | `ansible/filter_plugins/` | Pure functions Ansible calls: `durations.py` turns Prometheus and Loki duration strings into seconds; `node_exporter_firewall.py` plans firewall rules; `b2_bucket.py` plans bucket creation and exact settings updates. | Imported by Ansible from `ansible/`; Python tests and mutation exercise their public results. | Raise on input they can't parse. | Touch a machine. |
+ | `ansible/lookup_plugins/` | `vault_secret` selects the controller's vault session and returns one password, username or named custom field. | Found through `ansible.cfg`; each call runs one `bw get item` on the laptop with the key only in that child process's environment. | Raises a fixed `AnsibleLookupError` naming the requested item, optional field, session source and `vu` remedy. | Cache secrets, return whole items, pass the key as an argument or Ansible variable, or expose CLI output. |
+-| `ansible/tests/` | Python tests for the filter plugins and scripts in role `files/` folders, including one loader for mutmut path-based module names. `hub_backup_disk/`, `backup_server/` and `b2_bucket/` have bash drivers and test playbooks. | Run Python tests with `python3 -m pytest ansible/tests` from the repository root. CI runs the bash drivers as root; the B2 driver uses only its localhost stand-in for native API calls. | An assertion fails when live runner behaviour differs. | Reach a real machine, tailnet or vault. |
+-| `pyproject.toml` | The Python source folders used by coverage and mutation, plus the test path. | Read by pytest, mutmut, and the shared Python CI workflow; B2 filter and verifier tests are included. | A missing source folder leaves its code outside those checks. | Depend on a virtual environment or home-directory path. |
++| `ansible/tests/` | Python tests for the filter plugins and scripts in role `files/` folders, including one loader for mutmut path-based module names. `hub_backup_disk/`, `backup_server/`, `b2_bucket/`, `vaultwarden_backup/`, and `b2_copy/` have bash drivers and test playbooks. | Run Python tests with `python3 -m pytest ansible/tests` from the repository root. CI runs the bash drivers as root against local loop devices and containers; the B2 copy driver uses a local SeaweedFS container. | An assertion fails when live runner behaviour differs. | Reach a real machine, tailnet or vault. |
++| `pyproject.toml` | The Python source folders used by coverage and mutation, plus the test path. | Read by pytest, mutmut, and the shared Python CI workflow. | A missing source folder leaves its code outside those checks. | Depend on a virtual environment or home-directory path. |
+ | `tailscale/policy.hujson` | The record of the tailnet policy. | Pasted into the admin console by hand; the console is the live copy. | Nothing checks that the two match yet. | Differ from the console after a change. |
+ | `workstation/vm-autostart/` | Starting the workstation's VirtualBox VMs when Windows starts and stopping them cleanly when it shuts down. | A PowerShell module, scripts and a small Windows service, installed by `install.ps1`, with Pester tests in `tests/`. | | Depend on anything in `ansible/`. |
+-| `.github/workflows/ci.yml` | CI: `ansible-lint`, syntax checks, Python tests with branch coverage, `hub-backup-disk` loop-device tests, `backup-server` role tests and `b2-bucket` role tests, on pull requests and every branch push. | The `main` ruleset requires the lint and syntax jobs by name. The B2 job runs only against a standard-library stand-in on 127.0.0.1. | The job fails on a role or refusal-check regression. | Need a secret or reach a real B2 account: syntax checks never evaluate vault lookups, and the B2 job uses fixtures. |
++| `.github/workflows/ci.yml` | CI: `ansible-lint`, syntax checks, Python tests with branch coverage, `hub-backup-disk` loop-device tests, `backup-server` role tests, `b2-bucket` role tests, and the `vaultwarden-backup` and `b2-copy` jobs, on pull requests and every branch push. | The `main` ruleset requires the lint and syntax jobs by name. The device, B2 and Vaultwarden jobs use loop devices and local containers on the GitHub runner and reach no estate machine. The Vaultwarden and B2 copy drivers use `ansible/tests/lib/undo.sh` for registered cleanup. | The job fails on a role, backup, restore or refusal-check regression. | Need a secret: a syntax check never evaluates the vault lookups. |
+ 
+ ## Rules every piece follows
+ 
+diff --git a/ansible/group_vars/all.yml b/ansible/group_vars/all.yml
+index 6657d7a..3101997 100644
+--- a/ansible/group_vars/all.yml
++++ b/ansible/group_vars/all.yml
+@@ -13,3 +13,9 @@ image_build: false
+ 
+ # The MagicDNS domain shared by the hub's existing Services and new Service roles.
+ tailnet_domain: tail4cf2f3.ts.net
++
++# restic v0.19.1
++restic_image: docker.io/restic/restic@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510
++
++# AWS CLI 2.39.3
++aws_cli_image: docker.io/amazon/aws-cli@sha256:d557b3524475d70dd3104cf44d96568ee3188897b73a6ece2b37aa50e1af362f
+diff --git a/ansible/host_vars/hub.yml b/ansible/host_vars/hub.yml
+index 4def64c..ad911e9 100644
+--- a/ansible/host_vars/hub.yml
++++ b/ansible/host_vars/hub.yml
+@@ -10,10 +10,18 @@ b2_credentials_user: "{{ backup_server_user }}"
+ b2_buckets:
+   - machine: vaultserv
+     name: keepbreathing-vaultserv-backup
++b2_copy_user: "{{ backup_server_user }}"
++b2_copy_repository_root: "{{ backup_server_mount_point }}/restic"
++b2_copy_passwords:
++  vaultserv:
++    hub: "{{ lookup('vault_secret', 'rclone vaultserv (hub)', field='restic') }}"
++    b2: "{{ lookup('vault_secret', 'rclone vaultserv (hub)', field='b2_restic') }}"
+ backup_server_port: 8082
+ backup_server_logins:
+   - name: verify
+     bcrypt: "{{ lookup('vault_secret', 'rclone verify (hub)', field='bcrypt') }}"
++  - name: vaultserv
++    bcrypt: "{{ lookup('vault_secret', 'rclone vaultserv (hub)', field='bcrypt') }}"
+ backup_server_verify_password: "{{ lookup('vault_secret', 'rclone verify (hub)') }}"
+ backup_server_verify_restic_password: "{{ lookup('vault_secret', 'rclone verify (hub)', field='restic') }}"
+ 
+diff --git a/ansible/host_vars/vaultserv.yml b/ansible/host_vars/vaultserv.yml
+index f886fea..6641ce9 100644
+--- a/ansible/host_vars/vaultserv.yml
++++ b/ansible/host_vars/vaultserv.yml
+@@ -2,6 +2,15 @@
+ # Runs Vaultwarden as a rootless container.
+ baseline_container_user: keepbreath4
+ 
++vaultwarden_backup_user: "{{ baseline_container_user }}"
++vaultwarden_backup_data_dir: /srv/vaultwarden/data
++vaultwarden_backup_quadlet: /home/keepbreath4/.config/containers/systemd/vaultwarden.container
++vaultwarden_backup_container: vaultwarden
++vaultwarden_backup_login: vaultserv
++vaultwarden_backup_repository: "rest:https://backup.{{ tailnet_domain }}/vaultserv/"
++vaultwarden_backup_password: "{{ lookup('vault_secret', 'rclone vaultserv (hub)') }}"
++vaultwarden_backup_restic_password: "{{ lookup('vault_secret', 'rclone vaultserv (hub)', field='restic') }}"
++
+ # node_exporter listens on the tailnet address, behind a password from this machine's own vault item,
+ # and only the hub's tailnet address may reach it. The tailnet encrypts the traffic, so it serves
+ # plain HTTP (Monitoring and alerting decision #30).
+diff --git a/ansible/playbooks/b2-copy.yml b/ansible/playbooks/b2-copy.yml
+new file mode 100644
+index 0000000..1fbf09d
+--- /dev/null
++++ b/ansible/playbooks/b2-copy.yml
+@@ -0,0 +1,9 @@
++---
++- name: Fetch the become password
++  ansible.builtin.import_playbook: become-password.yml
++
++- name: Copy hub backup repositories to B2
++  hosts: hub
++  force_handlers: true
++  roles:
++    - b2_copy
+diff --git a/ansible/playbooks/vaultserv.yml b/ansible/playbooks/vaultserv.yml
+new file mode 100644
+index 0000000..f0c8c0d
+--- /dev/null
++++ b/ansible/playbooks/vaultserv.yml
+@@ -0,0 +1,9 @@
++---
++- name: Fetch the become password
++  ansible.builtin.import_playbook: become-password.yml
++
++- name: Back up Vaultwarden
++  hosts: vaultserv
++  force_handlers: true
++  roles:
++    - vaultwarden_backup
+diff --git a/ansible/roles/b2_copy/defaults/main.yml b/ansible/roles/b2_copy/defaults/main.yml
+new file mode 100644
+index 0000000..1bd764c
+--- /dev/null
++++ b/ansible/roles/b2_copy/defaults/main.yml
+@@ -0,0 +1,6 @@
++---
++b2_copy_restic_image: "{{ restic_image }}"
++b2_copy_aws_image: "{{ aws_cli_image }}"
++b2_copy_schedule: "*-*-* 03:30:00"
++b2_copy_lock_wait: 10m
++b2_copy_timeout: 1800
+diff --git a/ansible/roles/b2_copy/handlers/main.yml b/ansible/roles/b2_copy/handlers/main.yml
+new file mode 100644
+index 0000000..0ce369c
+--- /dev/null
++++ b/ansible/roles/b2_copy/handlers/main.yml
+@@ -0,0 +1,15 @@
++---
++- name: Reload B2 copy user manager
++  ansible.builtin.systemd_service:
++    daemon_reload: true
++    scope: user
++  become: true
++  become_user: "{{ b2_copy_user }}"
++  environment:
++    XDG_RUNTIME_DIR: "/run/user/{{ b2_copy_uid.stdout }}"
++  when: not ansible_check_mode
++
++- name: Reload B2 copy system manager
++  ansible.builtin.systemd_service:
++    daemon_reload: true
++  when: not ansible_check_mode
+diff --git a/ansible/roles/b2_copy/meta/argument_specs.yml b/ansible/roles/b2_copy/meta/argument_specs.yml
+new file mode 100644
+index 0000000..81084bf
+--- /dev/null
++++ b/ansible/roles/b2_copy/meta/argument_specs.yml
+@@ -0,0 +1,19 @@
++---
++argument_specs:
++  main:
++    short_description: Copy the hub's repositories into their B2 buckets
++    options:
++      b2_buckets:
++        type: list
++        elements: dict
++        required: true
++      b2_copy_user:
++        type: str
++        required: true
++      b2_copy_repository_root:
++        type: path
++        required: true
++      b2_copy_passwords:
++        type: dict
++        required: true
++        no_log: true
+diff --git a/ansible/roles/b2_copy/tasks/copy-one.yml b/ansible/roles/b2_copy/tasks/copy-one.yml
+new file mode 100644
+index 0000000..3f80c9d
+--- /dev/null
++++ b/ansible/roles/b2_copy/tasks/copy-one.yml
+@@ -0,0 +1,79 @@
++---
++- name: "B2 copy | Probe B2 repository for {{ b2_copy_target.machine }}"
++  ansible.builtin.command:
++    argv:
++      - podman
++      - run
++      - --rm
++      - --network
++      - host
++      - --security-opt
++      - label=disable
++      - --env-file
++      - "/home/{{ b2_copy_user }}/.config/b2/{{ b2_copy_target.machine }}.env"
++      - --volume
++      - "/home/{{ b2_copy_user }}/.config/b2-copy/{{ b2_copy_target.machine }}:/passwords:ro"
++      - "{{ b2_copy_restic_image }}"
++      - --password-file
++      - /passwords/b2-password
++      - snapshots
++      - --json
++  become: true
++  become_user: "{{ b2_copy_user }}"
++  environment: &b2_copy_user_environment
++    XDG_RUNTIME_DIR: "/run/user/{{ b2_copy_uid.stdout }}"
++  register: b2_copy_probe
++  changed_when: false
++  failed_when: false
++  when: not ansible_check_mode
++
++- name: "B2 copy | Require an available or absent repository for {{ b2_copy_target.machine }}"
++  ansible.builtin.assert:
++    that: b2_copy_probe.rc in [0, 10]
++    fail_msg: "{{ b2_copy_probe.stderr }}"
++    quiet: true
++  when: not ansible_check_mode
++
++- name: "B2 copy | Initialize absent B2 repository for {{ b2_copy_target.machine }}"
++  ansible.builtin.command:
++    argv:
++      - podman
++      - run
++      - --rm
++      - --network
++      - host
++      - --security-opt
++      - label=disable
++      - --env-file
++      - "/home/{{ b2_copy_user }}/.config/b2/{{ b2_copy_target.machine }}.env"
++      - --volume
++      - "{{ b2_copy_repository_root }}/{{ b2_copy_target.machine }}:/source:rw"
++      - --volume
++      - "/home/{{ b2_copy_user }}/.config/b2-copy/{{ b2_copy_target.machine }}:/passwords:ro"
++      - "{{ b2_copy_restic_image }}"
++      - --password-file
++      - /passwords/b2-password
++      - init
++      - --from-repo
++      - /source
++      - --from-password-file
++      - /passwords/hub-password
++      - --copy-chunker-params
++  become: true
++  become_user: "{{ b2_copy_user }}"
++  environment: *b2_copy_user_environment
++  changed_when: true
++  when:
++    - not ansible_check_mode
++    - b2_copy_probe.rc == 10
++
++- name: "B2 copy | Enable and start timer for {{ b2_copy_target.machine }}"
++  ansible.builtin.systemd_service:
++    name: "b2-copy@{{ b2_copy_target.machine }}.timer"
++    enabled: true
++    state: started
++  when: not ansible_check_mode
++
++- name: "B2 copy | Verify copy for {{ b2_copy_target.machine }}"
++  ansible.builtin.include_tasks: verify-one.yml
++  when: not ansible_check_mode
+diff --git a/ansible/roles/b2_copy/tasks/main.yml b/ansible/roles/b2_copy/tasks/main.yml
+new file mode 100644
+index 0000000..58eb1d1
+--- /dev/null
++++ b/ansible/roles/b2_copy/tasks/main.yml
+@@ -0,0 +1,181 @@
++---
++- name: B2 copy | Require both passwords for every machine
++  ansible.builtin.assert:
++    that:
++      - (b2_copy_passwords.get(item.machine, {}).get('hub', '') | length) > 0
++      - (b2_copy_passwords.get(item.machine, {}).get('b2', '') | length) > 0
++    fail_msg: "b2_copy_passwords has no hub and b2 password for {{ item.machine }}"
++    quiet: true
++  loop: "{{ b2_buckets }}"
++  loop_control:
++    label: "{{ item.machine }}"
++
++- name: B2 copy | Check account lingering
++  ansible.builtin.stat:
++    path: "/var/lib/systemd/linger/{{ b2_copy_user }}"
++  register: b2_copy_linger
++
++- name: B2 copy | Require account lingering
++  ansible.builtin.assert:
++    that: b2_copy_linger.stat.exists
++    fail_msg: "Account lingering is required; run the backup_server role first."
++    quiet: true
++
++- name: B2 copy | Check credential files
++  ansible.builtin.stat:
++    path: "/home/{{ b2_copy_user }}/.config/b2/{{ item.machine }}.env"
++  loop: "{{ b2_buckets }}"
++  loop_control:
++    label: "{{ item.machine }}"
++  register: b2_copy_credentials
++
++- name: B2 copy | Require credential files
++  ansible.builtin.assert:
++    that: item.stat.exists
++    fail_msg: "B2 credentials for {{ item.item.machine }} are missing; run playbooks/b2.yml first."
++    quiet: true
++  loop: "{{ b2_copy_credentials.results }}"
++  loop_control:
++    label: "{{ item.item.machine }}"
++
++- name: B2 copy | Read account UID
++  ansible.builtin.command:
++    argv: [id, -u, "{{ b2_copy_user }}"]
++  register: b2_copy_uid
++  changed_when: false
++  check_mode: false
++
++- name: B2 copy | Check password file paths for the rehearsal
++  ansible.builtin.stat:
++    path: "/home/{{ b2_copy_user }}/.config/b2-copy/{{ item.0.machine }}/{{ item.1 }}-password"
++  loop: "{{ b2_buckets | product(['hub', 'b2']) | list }}"
++  register: b2_copy_password_plan
++  when: ansible_check_mode
++
++- name: B2 copy | Report password files the rehearsal would write
++  ansible.builtin.debug:
++    msg: "Would write /home/{{ b2_copy_user }}/.config/b2-copy/{{ item.item.0.machine }}/{{ item.item.1 }}-password"
++  loop: "{{ b2_copy_password_plan.results }}"
++  when:
++    - ansible_check_mode
++    - not item.stat.exists
++
++- name: B2 copy | Check unit file paths for the rehearsal
++  ansible.builtin.stat:
++    path: "{{ item }}"
++  loop:
++    - "/home/{{ b2_copy_user }}/.config/systemd/user/b2-copy-run@.service"
++    - /etc/systemd/system/b2-copy@.service
++    - /etc/systemd/system/b2-copy@.timer
++  register: b2_copy_unit_plan
++  when: ansible_check_mode
++
++- name: B2 copy | Report unit files the rehearsal would write
++  ansible.builtin.debug:
++    msg: "Would write {{ item.item }}"
++  loop: "{{ b2_copy_unit_plan.results }}"
++  when:
++    - ansible_check_mode
++    - not item.stat.exists
++
++- name: B2 copy | Check shared systemd folder
++  ansible.builtin.stat:
++    path: "/home/{{ b2_copy_user }}/.config/systemd/user"
++  register: b2_copy_systemd_folder
++
++- name: B2 copy | Create missing shared systemd folder
++  ansible.builtin.file:
++    path: "/home/{{ b2_copy_user }}/.config/systemd/user"
++    state: directory
++    owner: "{{ b2_copy_user }}"
++    group: "{{ b2_copy_user }}"
++    mode: "0700"
++  when: not b2_copy_systemd_folder.stat.exists
++
++- name: B2 copy | Create private password root
++  ansible.builtin.file:
++    path: "/home/{{ b2_copy_user }}/.config/b2-copy"
++    state: directory
++    owner: "{{ b2_copy_user }}"
++    group: "{{ b2_copy_user }}"
++    mode: "0700"
++
++- name: B2 copy | Create each machine's password folder
++  ansible.builtin.file:
++    path: "/home/{{ b2_copy_user }}/.config/b2-copy/{{ item.machine }}"
++    state: directory
++    owner: "{{ b2_copy_user }}"
++    group: "{{ b2_copy_user }}"
++    mode: "0700"
++  loop: "{{ b2_buckets }}"
++  loop_control:
++    label: "{{ item.machine }}"
++
++- name: "B2 copy | Write private hub password to {{ '/home/' ~ b2_copy_user ~ '/.config/b2-copy/' ~ item.machine ~ '/hub-password' }}"
++  ansible.builtin.copy:
++    content: "{{ b2_copy_passwords[item.machine].hub }}\n"
++    dest: "/home/{{ b2_copy_user }}/.config/b2-copy/{{ item.machine }}/hub-password"
++    owner: "{{ b2_copy_user }}"
++    group: "{{ b2_copy_user }}"
++    mode: "0600"
++  loop: "{{ b2_buckets }}"
++  loop_control:
++    label: "{{ item.machine }}"
++  no_log: true
++  diff: false
++
++- name: "B2 copy | Write private B2 password to {{ '/home/' ~ b2_copy_user ~ '/.config/b2-copy/' ~ item.machine ~ '/b2-password' }}"
++  ansible.builtin.copy:
++    content: "{{ b2_copy_passwords[item.machine].b2 }}\n"
++    dest: "/home/{{ b2_copy_user }}/.config/b2-copy/{{ item.machine }}/b2-password"
++    owner: "{{ b2_copy_user }}"
++    group: "{{ b2_copy_user }}"
++    mode: "0600"
++  loop: "{{ b2_buckets }}"
++  loop_control:
++    label: "{{ item.machine }}"
++  no_log: true
++  diff: false
++
++- name: "B2 copy | Write user unit to {{ '/home/' ~ b2_copy_user ~ '/.config/systemd/user/b2-copy-run@.service' }}"
++  ansible.builtin.template:
++    src: b2-copy-run@.service.j2
++    dest: "/home/{{ b2_copy_user }}/.config/systemd/user/b2-copy-run@.service"
++    owner: "{{ b2_copy_user }}"
++    group: "{{ b2_copy_user }}"
++    mode: "0644"
++  notify: Reload B2 copy user manager
++
++- name: "B2 copy | Write system unit to {{ '/etc/systemd/system/' ~ item }}"
++  ansible.builtin.template:
++    src: "{{ item }}.j2"
++    dest: "/etc/systemd/system/{{ item }}"
++    owner: root
++    group: root
++    mode: "0644"
++  loop:
++    - b2-copy@.service
++    - b2-copy@.timer
++  notify: Reload B2 copy system manager
++
++- name: B2 copy | Pull pinned client images
++  containers.podman.podman_image:
++    name: "{{ item }}"
++  loop:
++    - "{{ b2_copy_restic_image }}"
++    - "{{ b2_copy_aws_image }}"
++  become: true
++  become_user: "{{ b2_copy_user }}"
++  environment:
++    XDG_RUNTIME_DIR: "/run/user/{{ b2_copy_uid.stdout }}"
++  when: not ansible_check_mode
++
++- name: B2 copy | Apply manager reloads
++  ansible.builtin.meta: flush_handlers
++
++- name: B2 copy | Prepare and verify every machine
++  ansible.builtin.include_tasks: copy-one.yml
++  loop: "{{ b2_buckets }}"
++  loop_control:
++    loop_var: b2_copy_target
++    label: "{{ b2_copy_target.machine }}"
+diff --git a/ansible/roles/b2_copy/tasks/verify-one.yml b/ansible/roles/b2_copy/tasks/verify-one.yml
+new file mode 100644
+index 0000000..6a04fb8
+--- /dev/null
++++ b/ansible/roles/b2_copy/tasks/verify-one.yml
+@@ -0,0 +1,191 @@
++---
++- name: "B2 copy verify | Read B2 credential file for {{ b2_copy_target.machine }}"
++  ansible.builtin.slurp:
++    src: "/home/{{ b2_copy_user }}/.config/b2/{{ b2_copy_target.machine }}.env"
++  register: b2_copy_credential_contents
++  no_log: true
++
++- name: "B2 copy verify | Parse repository endpoint for {{ b2_copy_target.machine }}"
++  ansible.builtin.set_fact:
++    b2_copy_repository: >-
++      {{ ((b2_copy_credential_contents.content | b64decode).splitlines()
++          | select('match', '^RESTIC_REPOSITORY=') | first).split('=', 1)[1] }}
++  no_log: true
++
++- name: "B2 copy verify | Set S3 address and lock prefix for {{ b2_copy_target.machine }}"
++  ansible.builtin.set_fact:
++    b2_copy_endpoint: >-
++      {{ (b2_copy_repository[3:] | urlsplit('scheme')) ~ '://' ~
++         (b2_copy_repository[3:] | urlsplit('netloc')) }}
++    b2_copy_region: "{{ (b2_copy_repository[3:] | urlsplit('hostname')).split('.')[1] }}"
++    b2_copy_bucket: "{{ (b2_copy_repository[3:] | urlsplit('path')).split('/')[1] }}"
++    b2_copy_lock_prefix: >-
++      {{ ((b2_copy_repository[3:] | urlsplit('path')).split('/')[2:] | join('/')) ~ '/locks/' }}
++
++- name: "B2 copy verify | Read locks before copy for {{ b2_copy_target.machine }}"
++  ansible.builtin.command:
++    argv:
++      - podman
++      - run
++      - --rm
++      - --network
++      - host
++      - --env-file
++      - "/home/{{ b2_copy_user }}/.config/b2/{{ b2_copy_target.machine }}.env"
++      - "{{ b2_copy_aws_image }}"
++      - --endpoint-url
++      - "{{ b2_copy_endpoint }}"
++      - --region
++      - "{{ b2_copy_region }}"
++      - s3api
++      - list-object-versions
++      - --bucket
++      - "{{ b2_copy_bucket }}"
++      - --prefix
++      - "{{ b2_copy_lock_prefix }}"
++  become: true
++  become_user: "{{ b2_copy_user }}"
++  environment: &b2_copy_verify_environment
++    XDG_RUNTIME_DIR: "/run/user/{{ b2_copy_uid.stdout }}"
++  register: b2_copy_locks_before
++  changed_when: false
++
++- name: "B2 copy verify | Start timer's system service for {{ b2_copy_target.machine }}"
++  ansible.builtin.command:
++    argv:
++      - systemctl
++      - start
++      - "b2-copy@{{ b2_copy_target.machine }}.service"
++  changed_when: false
++
++- name: "B2 copy verify | List hub snapshots for {{ b2_copy_target.machine }}"
++  ansible.builtin.command:
++    argv:
++      - podman
++      - run
++      - --rm
++      - --network
++      - host
++      - --security-opt
++      - label=disable
++      - --volume
++      - "{{ b2_copy_repository_root }}/{{ b2_copy_target.machine }}:/source:rw"
++      - --volume
++      - "/home/{{ b2_copy_user }}/.config/b2-copy/{{ b2_copy_target.machine }}:/passwords:ro"
++      - "{{ b2_copy_restic_image }}"
++      - --repo
++      - /source
++      - --password-file
++      - /passwords/hub-password
++      - snapshots
++      - --json
++  become: true
++  become_user: "{{ b2_copy_user }}"
++  environment: *b2_copy_verify_environment
++  register: b2_copy_hub_snapshots
++  changed_when: false
++
++- name: "B2 copy verify | List B2 snapshots for {{ b2_copy_target.machine }}"
++  ansible.builtin.command:
++    argv:
++      - podman
++      - run
++      - --rm
++      - --network
++      - host
++      - --security-opt
++      - label=disable
++      - --env-file
++      - "/home/{{ b2_copy_user }}/.config/b2/{{ b2_copy_target.machine }}.env"
++      - --volume
++      - "/home/{{ b2_copy_user }}/.config/b2-copy/{{ b2_copy_target.machine }}:/passwords:ro"
++      - "{{ b2_copy_restic_image }}"
++      - --password-file
++      - /passwords/b2-password
++      - snapshots
++      - --json
++  become: true
++  become_user: "{{ b2_copy_user }}"
++  environment: *b2_copy_verify_environment
++  register: b2_copy_b2_snapshots
++  changed_when: false
++
++- name: "B2 copy verify | Require each hub snapshot's copy for {{ b2_copy_target.machine }}"
++  ansible.builtin.assert:
++    that: >-
++      ((b2_copy_hub_snapshots.stdout | from_json | map(attribute='id') | list) | sort)
++      ==
++      ((b2_copy_b2_snapshots.stdout | from_json | map(attribute='original') | list) | sort)
++    fail_msg: "B2 copy snapshots do not match the hub repository"
++    quiet: true
++
++- name: "B2 copy verify | Check all B2 data for {{ b2_copy_target.machine }}"
++  ansible.builtin.command:
++    argv:
++      - podman
++      - run
++      - --rm
++      - --network
++      - host
++      - --security-opt
++      - label=disable
++      - --env-file
++      - "/home/{{ b2_copy_user }}/.config/b2/{{ b2_copy_target.machine }}.env"
++      - --volume
++      - "/home/{{ b2_copy_user }}/.config/b2-copy/{{ b2_copy_target.machine }}:/passwords:ro"
++      - "{{ b2_copy_restic_image }}"
++      - --password-file
++      - /passwords/b2-password
++      - check
++      - --read-data
++  become: true
++  become_user: "{{ b2_copy_user }}"
++  environment: *b2_copy_verify_environment
++  changed_when: false
++
++- name: "B2 copy verify | Read locks after copy for {{ b2_copy_target.machine }}"
++  ansible.builtin.command:
++    argv:
++      - podman
++      - run
++      - --rm
++      - --network
++      - host
++      - --env-file
++      - "/home/{{ b2_copy_user }}/.config/b2/{{ b2_copy_target.machine }}.env"
++      - "{{ b2_copy_aws_image }}"
++      - --endpoint-url
++      - "{{ b2_copy_endpoint }}"
++      - --region
++      - "{{ b2_copy_region }}"
++      - s3api
++      - list-object-versions
++      - --bucket
++      - "{{ b2_copy_bucket }}"
++      - --prefix
++      - "{{ b2_copy_lock_prefix }}"
++  become: true
++  become_user: "{{ b2_copy_user }}"
++  environment: *b2_copy_verify_environment
++  register: b2_copy_locks_after
++  changed_when: false
++
++- name: "B2 copy verify | Compare kept and hidden locks for {{ b2_copy_target.machine }}"
++  ansible.builtin.set_fact:
++    b2_copy_kept_keys: "{{ (b2_copy_locks_after.stdout | from_json).get('Versions', []) | map(attribute='Key') | unique | list }}"
++    b2_copy_hidden_keys: >-
++      {{ (b2_copy_locks_after.stdout | from_json).get('DeleteMarkers', [])
++         | selectattr('IsLatest', 'equalto', true) | map(attribute='Key') | unique | list }}
++    b2_copy_old_hidden_keys: >-
++      {{ (b2_copy_locks_before.stdout | from_json).get('DeleteMarkers', [])
++         | selectattr('IsLatest', 'equalto', true) | map(attribute='Key') | unique | list }}
++
++- name: "B2 copy verify | Require a new hidden lock and no deleted versions for {{ b2_copy_target.machine }}"
++  ansible.builtin.assert:
++    that:
++      - b2_copy_kept_keys | length > 0
++      - (b2_copy_kept_keys | difference(b2_copy_hidden_keys)) | length == 0
++      - (b2_copy_hidden_keys | difference(b2_copy_kept_keys)) | length == 0
++      - (b2_copy_hidden_keys | difference(b2_copy_old_hidden_keys)) | length > 0
++    fail_msg: "B2 deleted the copy's lock file instead of hiding it"
++    quiet: true
+diff --git a/ansible/roles/b2_copy/templates/b2-copy-run@.service.j2 b/ansible/roles/b2_copy/templates/b2-copy-run@.service.j2
+new file mode 100644
+index 0000000..5fbf0dc
+--- /dev/null
++++ b/ansible/roles/b2_copy/templates/b2-copy-run@.service.j2
+@@ -0,0 +1,14 @@
++# Managed by Ansible (roles/b2_copy). Edits here are overwritten.
++[Unit]
++Description=Copy the hub repository for %i to B2
++
++[Service]
++Type=oneshot
++TimeoutStartSec={{ b2_copy_timeout }}
++ExecStart=/usr/bin/podman run --rm --network host --security-opt label=disable \
++  --env-file /home/{{ b2_copy_user }}/.config/b2/%i.env \
++  --volume {{ b2_copy_repository_root }}/%i:/source:rw \
++  --volume /home/{{ b2_copy_user }}/.config/b2-copy/%i:/passwords:ro \
++  {{ b2_copy_restic_image }} --password-file /passwords/b2-password \
++  copy --from-repo /source --from-password-file /passwords/hub-password \
++  --retry-lock {{ b2_copy_lock_wait }}
+diff --git a/ansible/roles/b2_copy/templates/b2-copy@.service.j2 b/ansible/roles/b2_copy/templates/b2-copy@.service.j2
+new file mode 100644
+index 0000000..caa2d72
+--- /dev/null
++++ b/ansible/roles/b2_copy/templates/b2-copy@.service.j2
+@@ -0,0 +1,8 @@
++# Managed by Ansible (roles/b2_copy). Edits here are overwritten.
++[Unit]
++Description=Start and wait for B2 copy for %i
++
++[Service]
++Type=oneshot
++TimeoutStartSec={{ b2_copy_timeout | int + 300 }}
++ExecStart=/usr/bin/systemctl --user --machine={{ b2_copy_user }}@ start --wait b2-copy-run@%i.service
+diff --git a/ansible/roles/b2_copy/templates/b2-copy@.timer.j2 b/ansible/roles/b2_copy/templates/b2-copy@.timer.j2
+new file mode 100644
+index 0000000..879566b
+--- /dev/null
++++ b/ansible/roles/b2_copy/templates/b2-copy@.timer.j2
+@@ -0,0 +1,11 @@
++# Managed by Ansible (roles/b2_copy). Edits here are overwritten.
++[Unit]
++Description=Nightly B2 copy for %i
++
++[Timer]
++OnCalendar={{ b2_copy_schedule }}
++Persistent=true
++Unit=b2-copy@%i.service
++
++[Install]
++WantedBy=timers.target
+diff --git a/ansible/roles/backup_server/defaults/main.yml b/ansible/roles/backup_server/defaults/main.yml
+index 2578d73..a20b1a7 100644
+--- a/ansible/roles/backup_server/defaults/main.yml
++++ b/ansible/roles/backup_server/defaults/main.yml
+@@ -1,5 +1,4 @@
+ ---
+ # rclone v1.75.2
+ backup_server_image: docker.io/rclone/rclone@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5
+-# restic v0.19.1
+-backup_server_restic_image: docker.io/restic/restic@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510
++backup_server_restic_image: "{{ restic_image }}"
+diff --git a/ansible/roles/vaultwarden_backup/defaults/main.yml b/ansible/roles/vaultwarden_backup/defaults/main.yml
+new file mode 100644
+index 0000000..44ffe2e
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/defaults/main.yml
+@@ -0,0 +1,6 @@
++---
++vaultwarden_backup_restic_image: "{{ restic_image }}"
++vaultwarden_backup_schedule: "*-*-* 02:30:00"
++vaultwarden_backup_lock_wait: 10m
++vaultwarden_backup_restore_port: 8090
++vaultwarden_backup_timeout: 1800
+diff --git a/ansible/roles/vaultwarden_backup/files/verify-restore.py b/ansible/roles/vaultwarden_backup/files/verify-restore.py
+new file mode 100755
+index 0000000..25aecbb
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/files/verify-restore.py
+@@ -0,0 +1,116 @@
++#!/usr/bin/env python3
++"""Check the public restore artifacts against Vaultwarden's live files."""
++
++import filecmp
++import json
++import re
++import sqlite3
++import sys
++from pathlib import Path
++
++EXCLUDED = {"db.sqlite3", "db.sqlite3-wal", "db.sqlite3-shm"}
++EXCLUDED_DIRS = {"icon_cache", "tmp"}
++COPY_NAME = re.compile(r"db_\d{8}_\d{6}\.sqlite3\Z")
++
++
++def counts(path):
++    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
++        return {
++            table: db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
++            for table in ("users", "ciphers", "attachments")
++        }
++
++
++def files(folder):
++    return {p.relative_to(folder): p for p in folder.rglob("*") if p.is_file()}
++
++
++def compare(live_data, restored_data, live_quadlet, restored_quadlet, expected):
++    copies = [p for p in restored_data.iterdir() if COPY_NAME.fullmatch(p.name)]
++    if len(copies) != 1:
++        raise ValueError(
++            f"counts check failed: expected one database copy, found {len(copies)}"
++        )
++    actual = counts(copies[0])
++    if actual != expected:
++        raise ValueError(
++            f"counts check failed: live counts {expected}, restored counts {actual}; "
++            "the vault may have changed between checks, so rerun the play"
++        )
++
++    restored = files(restored_data)
++    if any(
++        p.name in EXCLUDED or any(part in EXCLUDED_DIRS for part in p.parts)
++        for p in restored
++    ):
++        raise ValueError(
++            "attachments and files check failed: an excluded path was restored"
++        )
++    restored.pop(copies[0].relative_to(restored_data))
++    live = {
++        relative: path
++        for relative, path in files(live_data).items()
++        if relative.name not in EXCLUDED
++        and not COPY_NAME.fullmatch(relative.name)
++        and not any(part in EXCLUDED_DIRS for part in relative.parts)
++    }
++    if live.keys() != restored.keys():
++        missing = sorted(str(p) for p in live.keys() - restored.keys())
++        extra = sorted(str(p) for p in restored.keys() - live.keys())
++        raise ValueError(
++            f"attachments and files check failed: missing {missing}, extra {extra}"
++        )
++    for relative, live_path in live.items():
++        if not filecmp.cmp(live_path, restored[relative], shallow=False):
++            raise ValueError(f"attachments and files check failed: {relative} differs")
++    if not filecmp.cmp(live_quadlet, restored_quadlet, shallow=False):
++        raise ValueError("attachments and files check failed: Quadlet differs")
++
++
++def image(quadlet):
++    values = [
++        line.removeprefix("Image=").strip()
++        for line in quadlet.read_text().splitlines()
++        if line.startswith("Image=")
++    ]
++    if len(values) != 1 or not values[0]:
++        raise ValueError(
++            "restored server check failed: Quadlet has no single Image= line"
++        )
++    return values[0]
++
++
++def prepare(restored_data):
++    copies = [p for p in restored_data.iterdir() if COPY_NAME.fullmatch(p.name)]
++    if len(copies) != 1:
++        raise ValueError("restored server check failed: expected one database copy")
++    copies[0].rename(restored_data / "db.sqlite3")
++
++
++def main(argv):
++    try:
++        if argv[0] == "counts":
++            print(json.dumps(counts(Path(argv[1])), sort_keys=True))
++        elif argv[0] == "compare":
++            compare(
++                Path(argv[1]),
++                Path(argv[2]),
++                Path(argv[3]),
++                Path(argv[4]),
++                json.loads(argv[5]),
++            )
++            print("restore files and counts match")
++        elif argv[0] == "image":
++            print(image(Path(argv[1])))
++        elif argv[0] == "prepare":
++            prepare(Path(argv[1]))
++        else:
++            raise ValueError("expected counts, compare, image or prepare")
++    except (OSError, sqlite3.Error, ValueError) as error:
++        print(error, file=sys.stderr)
++        return 1
++    return 0
++
++
++if __name__ == "__main__":  # pragma: no branch - importing does not run the CLI
++    sys.exit(main(sys.argv[1:]))
+diff --git a/ansible/roles/vaultwarden_backup/handlers/main.yml b/ansible/roles/vaultwarden_backup/handlers/main.yml
+new file mode 100644
+index 0000000..ddbb7fa
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/handlers/main.yml
+@@ -0,0 +1,15 @@
++---
++- name: Reload Vaultwarden backup user manager
++  ansible.builtin.systemd_service:
++    daemon_reload: true
++    scope: user
++  become: true
++  become_user: "{{ vaultwarden_backup_user }}"
++  environment:
++    XDG_RUNTIME_DIR: "/run/user/{{ vaultwarden_backup_uid.stdout }}"
++  when: not ansible_check_mode
++
++- name: Reload Vaultwarden backup system manager
++  ansible.builtin.systemd_service:
++    daemon_reload: true
++  when: not ansible_check_mode
+diff --git a/ansible/roles/vaultwarden_backup/meta/argument_specs.yml b/ansible/roles/vaultwarden_backup/meta/argument_specs.yml
+new file mode 100644
+index 0000000..c46fd4d
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/meta/argument_specs.yml
+@@ -0,0 +1,31 @@
++---
++argument_specs:
++  main:
++    short_description: Back up and verify the local Vaultwarden instance
++    options:
++      vaultwarden_backup_user:
++        type: str
++        required: true
++      vaultwarden_backup_data_dir:
++        type: path
++        required: true
++      vaultwarden_backup_quadlet:
++        type: path
++        required: true
++      vaultwarden_backup_container:
++        type: str
++        required: true
++      vaultwarden_backup_repository:
++        type: str
++        required: true
++      vaultwarden_backup_login:
++        type: str
++        required: true
++      vaultwarden_backup_password:
++        type: str
++        required: true
++        no_log: true
++      vaultwarden_backup_restic_password:
++        type: str
++        required: true
++        no_log: true
+diff --git a/ansible/roles/vaultwarden_backup/tasks/main.yml b/ansible/roles/vaultwarden_backup/tasks/main.yml
+new file mode 100644
+index 0000000..0eaaca7
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/tasks/main.yml
+@@ -0,0 +1,108 @@
++---
++- name: Vaultwarden backup | Read the account UID
++  ansible.builtin.command:
++    argv:
++      - id
++      - -u
++      - "{{ vaultwarden_backup_user }}"
++  register: vaultwarden_backup_uid
++  changed_when: false
++  check_mode: false
++
++- name: Vaultwarden backup | Check baseline account lingering
++  ansible.builtin.stat:
++    path: "/var/lib/systemd/linger/{{ vaultwarden_backup_user }}"
++  register: vaultwarden_backup_linger
++
++- name: Vaultwarden backup | Require baseline account lingering
++  ansible.builtin.assert:
++    that: vaultwarden_backup_linger.stat.exists
++    fail_msg: "Account lingering is required; run the baseline role first."
++    quiet: true
++
++- name: Vaultwarden backup | Check shared account folders
++  ansible.builtin.stat:
++    path: "/home/{{ vaultwarden_backup_user }}/{{ item }}"
++  loop:
++    - .config/systemd/user
++    - .local/libexec
++  register: vaultwarden_backup_shared_folders
++
++- name: Vaultwarden backup | Create missing shared account folders
++  ansible.builtin.file:
++    path: "/home/{{ vaultwarden_backup_user }}/{{ item.item }}"
++    state: directory
++    owner: "{{ vaultwarden_backup_user }}"
++    group: "{{ vaultwarden_backup_user }}"
++    mode: "0700"
++  loop: "{{ vaultwarden_backup_shared_folders.results }}"
++  when: not item.stat.exists
++
++- name: Vaultwarden backup | Create private account folder
++  ansible.builtin.file:
++    path: "/home/{{ vaultwarden_backup_user }}/.config/vaultwarden-backup"
++    state: directory
++    owner: "{{ vaultwarden_backup_user }}"
++    group: "{{ vaultwarden_backup_user }}"
++    mode: "0700"
++
++- name: Vaultwarden backup | Write the private restic environment
++  ansible.builtin.template:
++    src: restic.env.j2
++    dest: "/home/{{ vaultwarden_backup_user }}/.config/vaultwarden-backup/restic.env"
++    owner: "{{ vaultwarden_backup_user }}"
++    group: "{{ vaultwarden_backup_user }}"
++    mode: "0600"
++  no_log: true
++  diff: false
++
++- name: Vaultwarden backup | Install the restore verifier
++  ansible.builtin.copy:
++    src: verify-restore.py
++    dest: "/home/{{ vaultwarden_backup_user }}/.local/libexec/vaultwarden-backup-verify"
++    owner: "{{ vaultwarden_backup_user }}"
++    group: "{{ vaultwarden_backup_user }}"
++    mode: "0755"
++
++- name: Vaultwarden backup | Write the account's run unit
++  ansible.builtin.template:
++    src: vaultwarden-backup-run.service.j2
++    dest: "/home/{{ vaultwarden_backup_user }}/.config/systemd/user/vaultwarden-backup-run.service"
++    owner: "{{ vaultwarden_backup_user }}"
++    group: "{{ vaultwarden_backup_user }}"
++    mode: "0644"
++  notify: Reload Vaultwarden backup user manager
++
++- name: Vaultwarden backup | Write system units
++  ansible.builtin.template:
++    src: "{{ item }}.j2"
++    dest: "/etc/systemd/system/{{ item }}"
++    owner: root
++    group: root
++    mode: "0644"
++  loop:
++    - vaultwarden-backup.service
++    - vaultwarden-backup.timer
++  notify: Reload Vaultwarden backup system manager
++
++- name: Vaultwarden backup | Pull the pinned restic image
++  containers.podman.podman_image:
++    name: "{{ vaultwarden_backup_restic_image }}"
++  become: true
++  become_user: "{{ vaultwarden_backup_user }}"
++  environment:
++    XDG_RUNTIME_DIR: "/run/user/{{ vaultwarden_backup_uid.stdout }}"
++  when: not ansible_check_mode
++
++- name: Vaultwarden backup | Apply manager reloads before enabling the timer
++  ansible.builtin.meta: flush_handlers
++
++- name: Vaultwarden backup | Enable and start the system timer
++  ansible.builtin.systemd_service:
++    name: vaultwarden-backup.timer
++    enabled: true
++    state: started
++  when: not ansible_check_mode
++
++- name: Verify the Vaultwarden backup
++  ansible.builtin.import_tasks: verify.yml
+diff --git a/ansible/roles/vaultwarden_backup/tasks/verify.yml b/ansible/roles/vaultwarden_backup/tasks/verify.yml
+new file mode 100644
+index 0000000..9d811f0
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/tasks/verify.yml
+@@ -0,0 +1,228 @@
++---
++- name: Vaultwarden backup verify | Run only on a real play
++  when: not ansible_check_mode
++  block:
++    - name: Vaultwarden backup verify | Read the account UID
++      ansible.builtin.command:
++        argv:
++          - id
++          - -u
++          - "{{ vaultwarden_backup_user }}"
++      register: vaultwarden_backup_verify_uid
++      changed_when: false
++
++    - name: Vaultwarden backup verify | Check repository availability
++      ansible.builtin.command:
++        argv:
++          - podman
++          - run
++          - --rm
++          - --network
++          - host
++          - --security-opt
++          - label=disable
++          - --env-file
++          - "/home/{{ vaultwarden_backup_user }}/.config/vaultwarden-backup/restic.env"
++          - "{{ vaultwarden_backup_restic_image }}"
++          - snapshots
++          - --json
++      become: true
++      become_user: "{{ vaultwarden_backup_user }}"
++      environment: &vaultwarden_backup_user_environment
++        XDG_RUNTIME_DIR: "/run/user/{{ vaultwarden_backup_verify_uid.stdout }}"
++      register: vaultwarden_backup_repository_probe
++      changed_when: false
++      failed_when: false
++
++    - name: Vaultwarden backup verify | Require available or absent repository
++      ansible.builtin.assert:
++        that: vaultwarden_backup_repository_probe.rc in [0, 10]
++        fail_msg: "{{ vaultwarden_backup_repository_probe.stderr }}"
++        quiet: true
++
++    - name: Vaultwarden backup verify | Initialize the repository once
++      ansible.builtin.command:
++        argv:
++          - podman
++          - run
++          - --rm
++          - --network
++          - host
++          - --security-opt
++          - label=disable
++          - --env-file
++          - "/home/{{ vaultwarden_backup_user }}/.config/vaultwarden-backup/restic.env"
++          - "{{ vaultwarden_backup_restic_image }}"
++          - init
++      become: true
++      become_user: "{{ vaultwarden_backup_user }}"
++      environment: *vaultwarden_backup_user_environment
++      when: vaultwarden_backup_repository_probe.rc == 10
++      changed_when: false
++
++    - name: Vaultwarden backup verify | Read live database counts
++      ansible.builtin.command:
++        argv:
++          - python3
++          - "/home/{{ vaultwarden_backup_user }}/.local/libexec/vaultwarden-backup-verify"
++          - counts
++          - "{{ vaultwarden_backup_data_dir }}/db.sqlite3"
++      become: true
++      become_user: "{{ vaultwarden_backup_user }}"
++      environment: *vaultwarden_backup_user_environment
++      register: vaultwarden_backup_live_counts
++      changed_when: false
++
++    - name: Vaultwarden backup verify | Start the same system service as the timer
++      ansible.builtin.command:
++        argv:
++          - systemctl
++          - start
++          - vaultwarden-backup.service
++      changed_when: false
++
++    - name: Vaultwarden backup verify | Create a temporary restore folder
++      ansible.builtin.tempfile:
++        state: directory
++        prefix: vaultwarden-restore-
++      become: true
++      become_user: "{{ vaultwarden_backup_user }}"
++      environment: *vaultwarden_backup_user_environment
++      register: vaultwarden_backup_restore_dir
++      changed_when: false
++
++    - name: Vaultwarden backup verify | Restore and inspect the newest snapshot
++      become: true
++      become_user: "{{ vaultwarden_backup_user }}"
++      environment: *vaultwarden_backup_user_environment
++      block:
++        - name: Vaultwarden backup verify | Restore the newest snapshot
++          ansible.builtin.command:
++            argv:
++              - podman
++              - run
++              - --rm
++              - --network
++              - host
++              - --security-opt
++              - label=disable
++              - --env-file
++              - "/home/{{ vaultwarden_backup_user }}/.config/vaultwarden-backup/restic.env"
++              - --volume
++              - "{{ vaultwarden_backup_restore_dir.path }}:/restore:rw"
++              - "{{ vaultwarden_backup_restic_image }}"
++              - restore
++              - latest
++              - --retry-lock
++              - "{{ vaultwarden_backup_lock_wait }}"
++              - --exclude-xattr
++              - "*"
++              - --target
++              - /restore
++          become: true
++          become_user: "{{ vaultwarden_backup_user }}"
++          environment: *vaultwarden_backup_user_environment
++          changed_when: false
++
++        - name: Vaultwarden backup verify | Compare database counts and all files
++          ansible.builtin.command:
++            argv:
++              - python3
++              - "/home/{{ vaultwarden_backup_user }}/.local/libexec/vaultwarden-backup-verify"
++              - compare
++              - "{{ vaultwarden_backup_data_dir }}"
++              - "{{ vaultwarden_backup_restore_dir.path }}/backup/data"
++              - "{{ vaultwarden_backup_quadlet }}"
++              - "{{ vaultwarden_backup_restore_dir.path }}/backup/vaultwarden.container"
++              - "{{ vaultwarden_backup_live_counts.stdout }}"
++          become: true
++          become_user: "{{ vaultwarden_backup_user }}"
++          environment: *vaultwarden_backup_user_environment
++          register: vaultwarden_backup_comparison
++          changed_when: false
++          failed_when: false
++
++        - name: Vaultwarden backup verify | Require matching counts and files
++          ansible.builtin.assert:
++            that: vaultwarden_backup_comparison.rc == 0
++            fail_msg: "{{ vaultwarden_backup_comparison.stderr }}"
++            quiet: true
++
++        - name: Vaultwarden backup verify | Read the live Quadlet image
++          ansible.builtin.command:
++            argv:
++              - python3
++              - "/home/{{ vaultwarden_backup_user }}/.local/libexec/vaultwarden-backup-verify"
++              - image
++              - "{{ vaultwarden_backup_quadlet }}"
++          register: vaultwarden_backup_live_image
++          changed_when: false
++
++        - name: Vaultwarden backup verify | Rename the restored database copy
++          ansible.builtin.command:
++            argv:
++              - python3
++              - "/home/{{ vaultwarden_backup_user }}/.local/libexec/vaultwarden-backup-verify"
++              - prepare
++              - "{{ vaultwarden_backup_restore_dir.path }}/backup/data"
++          changed_when: false
++
++        - name: Vaultwarden backup verify | Start the restored server
++          ansible.builtin.command:
++            argv:
++              - podman
++              - run
++              - -d
++              - --rm
++              - --name
++              - vaultwarden-backup-restore
++              - --publish
++              - "127.0.0.1:{{ vaultwarden_backup_restore_port }}:80"
++              - --volume
++              - "{{ vaultwarden_backup_restore_dir.path }}/backup/data:/data:Z"
++              - "{{ vaultwarden_backup_live_image.stdout }}"
++          register: vaultwarden_backup_restored_server
++          changed_when: false
++
++          failed_when: false
++
++        - name: Vaultwarden backup verify | Require the restored server to start
++          ansible.builtin.assert:
++            that: vaultwarden_backup_restored_server.rc == 0
++            fail_msg: "restored server check failed: {{ vaultwarden_backup_restored_server.stderr }}"
++            quiet: true
++
++        - name: Vaultwarden backup verify | Wait for restored server health
++          ansible.builtin.uri:
++            url: "http://127.0.0.1:{{ vaultwarden_backup_restore_port }}/alive"
++            method: GET
++            status_code: 200
++            use_proxy: false
++          register: vaultwarden_backup_restored_health
++          retries: 30
++          delay: 1
++          until: vaultwarden_backup_restored_health.status | default(0) == 200
++          changed_when: false
++          failed_when: false
++
++        - name: Vaultwarden backup verify | Require restored server health
++          ansible.builtin.assert:
++            that: vaultwarden_backup_restored_health.status | default(0) == 200
++            fail_msg: restored server check failed; /alive did not answer HTTP 200.
++            quiet: true
++      always:
++        - name: Vaultwarden backup verify | Remove the throwaway container
++          ansible.builtin.command:
++            argv:
++              - podman
++              - rm
++              - -f
++              - vaultwarden-backup-restore
++          failed_when: false
++          changed_when: false
++
++        - name: Vaultwarden backup verify | Remove the temporary restore folder
++          ansible.builtin.file:
++            path: "{{ vaultwarden_backup_restore_dir.path }}"
++            state: absent
++          changed_when: false
+diff --git a/ansible/roles/vaultwarden_backup/templates/restic.env.j2 b/ansible/roles/vaultwarden_backup/templates/restic.env.j2
+new file mode 100644
+index 0000000..2bfe597
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/templates/restic.env.j2
+@@ -0,0 +1,4 @@
++RESTIC_REPOSITORY={{ vaultwarden_backup_repository }}
++RESTIC_REST_USERNAME={{ vaultwarden_backup_login }}
++RESTIC_REST_PASSWORD={{ vaultwarden_backup_password }}
++RESTIC_PASSWORD={{ vaultwarden_backup_restic_password }}
+diff --git a/ansible/roles/vaultwarden_backup/templates/vaultwarden-backup-run.service.j2 b/ansible/roles/vaultwarden_backup/templates/vaultwarden-backup-run.service.j2
+new file mode 100644
+index 0000000..7cd8f81
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/templates/vaultwarden-backup-run.service.j2
+@@ -0,0 +1,21 @@
++# Managed by Ansible (roles/vaultwarden_backup). Edits here are overwritten.
++[Unit]
++Description=Back up the local Vaultwarden data and Quadlet
++
++[Service]
++Type=oneshot
++TimeoutStartSec={{ vaultwarden_backup_timeout }}
++ExecStartPre=/usr/bin/find {{ vaultwarden_backup_data_dir }} -maxdepth 1 -type f -name db_*.sqlite3 -delete
++ExecStartPre=/usr/bin/podman exec {{ vaultwarden_backup_container }} /vaultwarden backup
++ExecStart=/usr/bin/podman run --rm --network host --security-opt label=disable \
++  --env-file /home/{{ vaultwarden_backup_user }}/.config/vaultwarden-backup/restic.env \
++  --volume {{ vaultwarden_backup_data_dir }}:/backup/data:ro \
++  --volume {{ vaultwarden_backup_quadlet }}:/backup/vaultwarden.container:ro \
++  {{ vaultwarden_backup_restic_image }} backup --retry-lock {{ vaultwarden_backup_lock_wait }} \
++  --exclude=/backup/data/db.sqlite3 \
++  --exclude=/backup/data/db.sqlite3-wal \
++  --exclude=/backup/data/db.sqlite3-shm \
++  --exclude=/backup/data/icon_cache \
++  --exclude=/backup/data/tmp \
++  /backup/data /backup/vaultwarden.container
++ExecStopPost=/usr/bin/find {{ vaultwarden_backup_data_dir }} -maxdepth 1 -type f -name db_*.sqlite3 -delete
+diff --git a/ansible/roles/vaultwarden_backup/templates/vaultwarden-backup.service.j2 b/ansible/roles/vaultwarden_backup/templates/vaultwarden-backup.service.j2
+new file mode 100644
+index 0000000..abb41e0
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/templates/vaultwarden-backup.service.j2
+@@ -0,0 +1,8 @@
++# Managed by Ansible (roles/vaultwarden_backup). Edits here are overwritten.
++[Unit]
++Description=Start and wait for the Vaultwarden account backup
++
++[Service]
++Type=oneshot
++TimeoutStartSec={{ vaultwarden_backup_timeout | int + 300 }}
++ExecStart=/usr/bin/systemctl --user --machine={{ vaultwarden_backup_user }}@ start --wait vaultwarden-backup-run.service
+diff --git a/ansible/roles/vaultwarden_backup/templates/vaultwarden-backup.timer.j2 b/ansible/roles/vaultwarden_backup/templates/vaultwarden-backup.timer.j2
+new file mode 100644
+index 0000000..4966d75
+--- /dev/null
++++ b/ansible/roles/vaultwarden_backup/templates/vaultwarden-backup.timer.j2
+@@ -0,0 +1,11 @@
++# Managed by Ansible (roles/vaultwarden_backup). Edits here are overwritten.
++[Unit]
++Description=Nightly Vaultwarden backup
++
++[Timer]
++OnCalendar={{ vaultwarden_backup_schedule }}
++Persistent=true
++Unit=vaultwarden-backup.service
++
++[Install]
++WantedBy=timers.target
+diff --git a/ansible/tests/b2_copy/backup-server.yml b/ansible/tests/b2_copy/backup-server.yml
+new file mode 100644
+index 0000000..f76ad75
+--- /dev/null
++++ b/ansible/tests/b2_copy/backup-server.yml
+@@ -0,0 +1,20 @@
++---
++- name: Prepare the local backup server for B2 copy tests
++  hosts: localhost
++  connection: local
++  gather_facts: false
++  become: true
++  vars:
++    restic_image: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_IMAGE') }}"
++    backup_server_user: bstest
++    backup_server_port: 8082
++    backup_server_mount_point: "{{ lookup('ansible.builtin.env', 'TEST_MOUNT') }}"
++    backup_server_logins:
++      - name: testhost
++        bcrypt: "{{ lookup('ansible.builtin.env', 'TEST_BCRYPT') }}"
++      - name: verify
++        bcrypt: "{{ lookup('ansible.builtin.env', 'TEST_VERIFY_BCRYPT') }}"
++    backup_server_verify_password: "{{ lookup('ansible.builtin.env', 'TEST_VERIFY_PASSWORD') }}"
++    backup_server_verify_restic_password: "{{ lookup('ansible.builtin.env', 'TEST_VERIFY_RESTIC_PASSWORD') }}"
++  roles:
++    - backup_server
+diff --git a/ansible/tests/b2_copy/copy.yml b/ansible/tests/b2_copy/copy.yml
+new file mode 100644
+index 0000000..25c3362
+--- /dev/null
++++ b/ansible/tests/b2_copy/copy.yml
+@@ -0,0 +1,26 @@
++---
++- name: Test the B2 copy role locally
++  hosts: localhost
++  connection: local
++  gather_facts: false
++  become: true
++  vars:
++    b2_buckets:
++      - machine: testhost
++        name: b2copy-locked
++    b2_copy_user: bstest
++    b2_copy_repository_root: "{{ lookup('ansible.builtin.env', 'TEST_MOUNT') }}/restic"
++    b2_copy_restic_image: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_IMAGE') }}"
++    b2_copy_aws_image: "{{ lookup('ansible.builtin.env', 'TEST_AWS_IMAGE') }}"
++    b2_copy_passwords:
++      testhost:
++        hub: "{{ lookup('ansible.builtin.env', 'TEST_HUB_PASSWORD') }}"
++        b2: "{{ lookup('ansible.builtin.env', 'TEST_B2_PASSWORD') }}"
++    b2_copy_timeout: 60
++  roles:
++    - b2_copy
++  tasks:
++    - name: Fail after B2 copy for driver cleanup test
++      ansible.builtin.fail:
++        msg: Deliberate failure after B2 copy
++      when: lookup('ansible.builtin.env', 'TEST_FAIL_AFTER_COPY_ROLE') == '1'
+diff --git a/ansible/tests/b2_copy/missing-password.yml b/ansible/tests/b2_copy/missing-password.yml
+new file mode 100644
+index 0000000..68e4dcf
+--- /dev/null
++++ b/ansible/tests/b2_copy/missing-password.yml
+@@ -0,0 +1,7 @@
++---
++- name: Test missing B2 copy password
++  ansible.builtin.import_playbook: copy.yml
++  vars:
++    b2_copy_passwords:
++      testhost:
++        hub: "{{ lookup('ansible.builtin.env', 'TEST_HUB_PASSWORD') }}"
+diff --git a/ansible/tests/b2_copy/run.sh b/ansible/tests/b2_copy/run.sh
+new file mode 100644
+index 0000000..892a0c8
+--- /dev/null
++++ b/ansible/tests/b2_copy/run.sh
+@@ -0,0 +1,307 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++fail() { printf 'ASSERTION FAILED: %s\n' "$*" >&2; exit 1; }
++if id -u bstest >/dev/null 2>&1; then fail 'bstest already exists'; fi
++if [[ -e /etc/systemd/system/b2-copy@.timer || -e /etc/systemd/system/b2-copy@.service ]]; then
++  fail 'b2-copy units already exist'
++fi
++if grep -Eq '(^|[[:space:]])s3\.us-east-1\.seaweedfs\.test([[:space:]]|$)' /etc/hosts; then
++  fail 's3.us-east-1.seaweedfs.test is already in /etc/hosts'
++fi
++
++source tests/lib/undo.sh
++source tests/lib/runner.sh
++work=$(mktemp -d)
++point=$work/backup
++manager_xdg=
++bs_uid=
++weed_name=b2-copy-weed
++restic_image=$(python3 -c 'import yaml; print(yaml.safe_load(open("group_vars/all.yml"))["restic_image"])')
++aws_image=$(python3 -c 'import yaml; print(yaml.safe_load(open("group_vars/all.yml"))["aws_cli_image"])')
++weed_image=docker.io/chrislusf/seaweedfs@sha256:57877e32bb90073b37dc109b438ba66e84fd5ed9ced5f5c04f56444ef243ce59
++export TEST_RESTIC_IMAGE=$restic_image TEST_AWS_IMAGE=$aws_image TEST_MOUNT=$point
++export TEST_HUB_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
++export TEST_B2_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
++export AWS_ACCESS_KEY_ID=$(python3 -c 'import secrets; print(secrets.token_hex(12))')
++export AWS_SECRET_ACCESS_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
++export TEST_BCRYPT=$(printf '%s\n' "$TEST_HUB_PASSWORD" | htpasswd -niB testhost | cut -d: -f2-)
++export TEST_VERIFY_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
++export TEST_VERIFY_RESTIC_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
++export TEST_VERIFY_BCRYPT=$(printf '%s\n' "$TEST_VERIFY_PASSWORD" | htpasswd -niB verify | cut -d: -f2-)
++cred=/home/bstest/.config/b2/testhost.env
++hub_password=/home/bstest/.config/b2-copy/testhost/hub-password
++b2_password=/home/bstest/.config/b2-copy/testhost/b2-password
++run_unit=/home/bstest/.config/systemd/user/b2-copy-run@.service
++timer=/etc/systemd/system/b2-copy@.timer
++service=/etc/systemd/system/b2-copy@.service
++repository=s3:http://s3.us-east-1.seaweedfs.test:8333/b2copy-locked/restic
++
++as_bs() {
++  (cd "$work" && HOME=/home/bstest USER=bstest LOGNAME=bstest \
++    XDG_RUNTIME_DIR="/run/user/$bs_uid" XDG_CONFIG_HOME=/home/bstest/.config \
++    runuser -u bstest -- "$@")
++}
++restic_hub() {
++  as_bs podman run --rm --network host --security-opt label=disable \
++    --volume "$point/restic/testhost:/repo:rw" \
++    --volume "$work/hub-password:/password:ro" "$restic_image" \
++    --repo /repo --password-file /password "$@"
++}
++restic_b2() {
++  as_bs podman run --rm --network host --security-opt label=disable \
++    --env-file "$cred" --volume "$work/b2-password:/password:ro" "$restic_image" \
++    --password-file /password "$@"
++}
++aws_cli() {
++  as_bs podman run --rm --network host --env-file "$cred" \
++    --volume "$work:$work:ro" \
++    "$aws_image" --endpoint-url http://s3.us-east-1.seaweedfs.test:8333 \
++    --region us-east-1 "$@"
++}
++aws() { aws_cli s3api "$@"; }
++play() {
++  local log=$1
++  shift
++  if ! ansible-playbook -i localhost, tests/b2_copy/copy.yml "$@" >"$log" 2>&1; then
++    tail -35 "$log"
++    as_bs systemctl --user status b2-copy-run@testhost.service --no-pager --full || :
++    journalctl -u b2-copy@testhost.service -n 25 --no-pager || :
++    fail 'b2_copy role play must pass'
++  fi
++  grep -Eq 'localhost[[:space:]]+:.*failed=0' "$log" || fail 'role play recap must report failed=0'
++}
++no_role_files() {
++  [[ ! -e /home/bstest/.config/b2-copy && ! -e $timer && ! -e $service && ! -e $run_unit ]] ||
++    fail 'preflight or check mode created role files'
++}
++undo_scratch() { rm -rf --one-file-system -- "$work"; }
++undo_mount() { if mountpoint -q "$point"; then umount "$point"; fi; }
++undo_bstest() { runner_undo_account bstest; }
++undo_hosts() { cp -p -- "$work/hosts" /etc/hosts; }
++undo_weed() { if podman container exists "$weed_name"; then podman rm -f "$weed_name"; fi; }
++undo_listener() { if [[ -n \${listener:-} ]] && kill -0 "$listener" 2>/dev/null; then kill "$listener"; fi; }
++undo_units() {
++  if systemctl is-enabled --quiet b2-copy@testhost.timer; then
++    systemctl disable --now b2-copy@testhost.timer
++  fi
++  for unit in b2-copy@testhost.timer b2-copy@testhost.service; do
++    if systemctl is-active --quiet "$unit"; then systemctl stop "$unit"; fi
++    if systemctl is-failed --quiet "$unit"; then systemctl reset-failed "$unit"; fi
++  done
++  rm -f "$timer" "$service"
++  systemctl daemon-reload
++}
++
++undo_install
++undo_add 'remove scratch folder' undo_scratch
++runner_save_environment
++mkdir -p "$point"
++chmod 0755 "$work"
++truncate -s 512M "$work/backup.img"
++mkfs.xfs -f -q "$work/backup.img"
++mount -o loop "$work/backup.img" "$point"
++undo_add 'unmount backup image' undo_mount
++undo_add 'remove bstest account' undo_bstest
++ansible-playbook -i localhost, tests/b2_copy/backup-server.yml >"$work/server.log" 2>&1 ||
++  { tail -35 "$work/server.log"; fail 'backup server role must pass'; }
++bs_uid=$(id -u bstest)
++undo_add 'remove B2 copy system units' undo_units
++loginctl enable-linger bstest
++systemctl start "user@$bs_uid.service"
++install -d -o bstest -g bstest -m 0700 /home/bstest/.config/b2
++printf '%s' "$TEST_HUB_PASSWORD" >"$work/hub-password"
++printf '%s' "$TEST_B2_PASSWORD" >"$work/b2-password"
++chown bstest:bstest "$work/hub-password" "$work/b2-password"
++chmod 0600 "$work/hub-password" "$work/b2-password"
++install -d -o bstest -g bstest -m 0700 "$point/restic/testhost"
++restic_hub init >"$work/hub-init.log"
++printf 'first snapshot\n' >"$work/source"
++chown bstest:bstest "$work/source"
++as_bs podman run --rm --network host --security-opt label=disable \
++  --volume "$point/restic/testhost:/repo:rw" --volume "$work/hub-password:/password:ro" \
++  --volume "$work/source:/source:ro" "$restic_image" \
++  --repo /repo --password-file /password backup /source >"$work/hub-backup.log"
++
++podman run -d --name "$weed_name" --network host \
++  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
++  "$weed_image" mini >"$work/weed-id"
++undo_add 'remove SeaweedFS container' undo_weed
++for ((attempt=0; attempt<60; attempt++)); do
++  if [[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/) != 000 ]]; then break; fi
++  sleep 1
++done
++[[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8333/) != 000 ]] ||
++  fail 'SeaweedFS must answer'
++cp -p -- /etc/hosts "$work/hosts"
++undo_add 'restore /etc/hosts' undo_hosts
++printf '127.0.0.1 s3.us-east-1.seaweedfs.test\n' >>/etc/hosts
++printf 'AWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\nRESTIC_REPOSITORY=%s\n' \
++  "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$repository" >"$cred"
++chown bstest:bstest "$cred"
++chmod 0600 "$cred"
++aws create-bucket --bucket b2copy-locked --object-lock-enabled-for-bucket >"$work/bucket.json"
++aws put-object-lock-configuration --bucket b2copy-locked \
++  --object-lock-configuration '{"ObjectLockEnabled":"Enabled","Rule":{"DefaultRetention":{"Mode":"COMPLIANCE","Days":1}}}'
++
++if ansible-playbook -i localhost, tests/b2_copy/missing-password.yml >"$work/missing-password.log" 2>&1; then
++  fail 'missing password must fail'
++fi
++grep -Fq 'b2_copy_passwords has no hub and b2 password for testhost' "$work/missing-password.log" ||
++  { tail -30 "$work/missing-password.log"; fail 'missing password failure must be exact'; }
++no_role_files
++mv "$cred" "$work/credential"
++if ansible-playbook -i localhost, tests/b2_copy/copy.yml >"$work/missing-credential.log" 2>&1; then
++  fail 'missing credential must fail'
++fi
++grep -Fq 'B2 credentials for testhost are missing; run playbooks/b2.yml first.' "$work/missing-credential.log" ||
++  { tail -30 "$work/missing-credential.log"; fail 'missing credential failure must be exact'; }
++no_role_files
++mv "$work/credential" "$cred"
++printf 'PASS preflight refuses missing passwords and credentials before changes\n'
++
++play "$work/check-fresh.log" --check --diff
++grep -Eq 'localhost[[:space:]]+:.*changed=[1-9]' "$work/check-fresh.log" || fail 'fresh check mode must plan changes'
++for file in "$hub_password" "$b2_password" "$timer" "$service" "$run_unit"; do
++  grep -Fq "$file" "$work/check-fresh.log" || fail "check mode must name $file"
++done
++no_role_files
++aws list-objects-v2 --bucket b2copy-locked --prefix restic/ >"$work/check-objects.json"
++python3 - "$work/check-objects.json" <<'PY' || fail 'check mode must not create B2 repository'
++import json, sys
++assert not json.load(open(sys.argv[1])).get('Contents')
++PY
++printf 'PASS fresh check mode plans files without changing state\n'
++
++play "$work/first.log"
++for file in "$hub_password" "$b2_password"; do
++  [[ $(stat -c '%a:%U' "$file") == 600:bstest ]] || fail "$file must be private to bstest"
++done
++[[ $(systemctl show b2-copy@testhost.timer -p UnitFileState --value) == enabled ]] || fail 'timer must be enabled'
++[[ $(systemctl show b2-copy@testhost.timer -p ActiveState --value) == active ]] || fail 'timer must be active'
++[[ $(systemctl show b2-copy@testhost.timer -p Persistent --value) == yes ]] || fail 'timer must be persistent'
++systemctl show b2-copy@testhost.timer -p TimersCalendar --value | grep -Fq '03:30:00' || fail 'timer must run at 03:30'
++restic_hub cat config >"$work/hub-config.json"
++restic_b2 cat config >"$work/b2-config.json"
++python3 - "$work/hub-config.json" "$work/b2-config.json" <<'PY' || fail 'chunker polynomial must match'
++import json, sys
++assert json.load(open(sys.argv[1]))['chunker_polynomial'] == json.load(open(sys.argv[2]))['chunker_polynomial']
++PY
++restic_hub snapshots --json >"$work/hub-snapshots.json"
++restic_b2 snapshots --json >"$work/b2-snapshots.json"
++python3 - "$work/hub-snapshots.json" "$work/b2-snapshots.json" <<'PY' || fail 'first hub snapshot must be copied exactly once'
++import json, sys
++hub = json.load(open(sys.argv[1]))
++b2 = json.load(open(sys.argv[2]))
++assert len(hub) == len(b2) == 1
++assert [s['id'] for s in hub] == [s['original'] for s in b2]
++PY
++printf 'PASS first role run copies snapshot and starts timer\n'
++
++play "$work/check-existing.log" --check --diff
++grep -Eq 'localhost[[:space:]]+:.*changed=0.*failed=0' "$work/check-existing.log" ||
++  fail 'existing check mode must report changed=0 failed=0'
++play "$work/second.log"
++grep -Eq 'localhost[[:space:]]+:.*changed=0.*failed=0' "$work/second.log" ||
++  fail 'second run must report changed=0 failed=0'
++restic_b2 snapshots --json >"$work/b2-second.json"
++python3 - "$work/b2-second.json" <<'PY' || fail 'second run must keep one snapshot'
++import json, sys
++assert len(json.load(open(sys.argv[1]))) == 1
++PY
++printf 'PASS second role run and check mode are unchanged\n'
++
++printf 'second snapshot\n' >"$work/source"
++as_bs podman run --rm --network host --security-opt label=disable \
++  --volume "$point/restic/testhost:/repo:rw" --volume "$work/hub-password:/password:ro" \
++  --volume "$work/source:/source:ro" "$restic_image" \
++  --repo /repo --password-file /password backup /source >"$work/hub-second.log"
++systemctl start b2-copy@testhost.service || fail 'system service must copy second snapshot'
++[[ $(systemctl show b2-copy@testhost.service -p Result --value) == success ]] || fail 'system service must succeed'
++restic_hub snapshots --json >"$work/hub-two.json"
++restic_b2 snapshots --json >"$work/b2-two.json"
++python3 - "$work/hub-two.json" "$work/b2-two.json" <<'PY' || fail 'system service must copy two originals'
++import json, sys
++hub = json.load(open(sys.argv[1]))
++b2 = json.load(open(sys.argv[2]))
++assert len(hub) == len(b2) == 2
++assert sorted(s['id'] for s in hub) == sorted(s['original'] for s in b2)
++PY
++aws list-object-versions --bucket b2copy-locked --prefix restic/locks/ >"$work/locks.json"
++python3 - "$work/locks.json" <<'PY' || fail 'each lock must have a kept version and latest delete marker'
++import json, sys
++data = json.load(open(sys.argv[1]))
++versions = {v['Key'] for v in data.get('Versions', [])}
++markers = {v['Key'] for v in data.get('DeleteMarkers', []) if v['IsLatest']}
++assert versions and versions == markers
++PY
++printf 'PASS system service copies second snapshot and hides locks\n'
++
++mkdir "$work/fixtures"
++for ((n=0; n<1001; n++)); do
++  printf 'fixture\n' >"$work/fixtures/$(printf '0000%04d' "$n")"
++done
++aws_cli s3 cp "$work/fixtures" s3://b2copy-locked/restic/locks/ --recursive >"$work/fixture-upload.log"
++aws_cli s3 rm s3://b2copy-locked/restic/locks/0000 --recursive >"$work/fixture-hide.log"
++aws list-object-versions --bucket b2copy-locked --prefix restic/locks/0000 >"$work/fixture-versions.json"
++python3 - "$work/fixture-versions.json" <<'PY' || fail 'pagination fixture must retain and hide exactly 1001 keys'
++import json, sys
++data = json.load(open(sys.argv[1]))
++expected = {f'restic/locks/0000{n:04d}' for n in range(1001)}
++versions = {entry['Key'] for entry in data.get('Versions', [])}
++markers = {entry['Key'] for entry in data.get('DeleteMarkers', []) if entry['IsLatest']}
++assert versions == markers == expected
++PY
++play "$work/paged.log"
++printf 'PASS lock verification reads past the first 1000 entries\n'
++
++aws create-bucket --bucket b2copy-plain >"$work/plain.json"
++sed -i 's@b2copy-locked/restic@b2copy-plain/restic@' "$cred"
++if ansible-playbook -i localhost, tests/b2_copy/copy.yml >"$work/plain.log" 2>&1; then
++  fail 'unlocked bucket must fail lock verification'
++fi
++grep -Fq "B2 deleted the copy's lock file instead of hiding it" "$work/plain.log" ||
++  fail 'plain bucket failure must name missing hidden lock'
++sed -i 's@b2copy-plain/restic@b2copy-locked/restic@' "$cred"
++printf 'PASS unlocked bucket fails the hidden-lock check\n'
++
++correct_password=$TEST_B2_PASSWORD
++export TEST_B2_PASSWORD=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
++if ansible-playbook -i localhost, tests/b2_copy/copy.yml >"$work/wrong-password.log" 2>&1; then
++  fail 'wrong B2 password must fail'
++fi
++grep -Fq 'wrong password or no key found' "$work/wrong-password.log" ||
++  fail 'wrong B2 password must show restic error'
++export TEST_B2_PASSWORD=$correct_password
++restic_b2 snapshots --json >"$work/b2-after-wrong.json"
++python3 - "$work/b2-after-wrong.json" <<'PY' || fail 'wrong password must preserve snapshots'
++import json, sys
++assert len(json.load(open(sys.argv[1]))) == 2
++PY
++printf 'PASS wrong password fails without changing B2 snapshots\n'
++
++python3 - "$work/listener-ready" <<'PY' &
++import pathlib, socket, sys, time
++server = socket.socket()
++server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
++server.bind(('127.0.0.1', 18333))
++server.listen()
++pathlib.Path(sys.argv[1]).touch()
++while True:
++    connection, _ = server.accept()
++    time.sleep(120)
++    connection.close()
++PY
++listener=$!
++undo_add 'stop hanging listener' undo_listener
++for ((attempt=0; attempt<40; attempt++)); do [[ -e $work/listener-ready ]] && break; sleep 0.25; done
++[[ -e $work/listener-ready ]] || fail 'hanging listener must start'
++sed -i 's@:8333/b2copy-locked@:18333/b2copy-locked@' "$cred"
++if systemctl start b2-copy@testhost.service; then fail 'hanging S3 run must time out'; fi
++[[ $(as_bs systemctl --user show b2-copy-run@testhost.service -p Result --value) == timeout ]] ||
++  fail 'run unit must report timeout'
++[[ $(systemctl show b2-copy@testhost.service -p Result --value) == exit-code ]] ||
++  fail 'system service must report exit-code'
++printf 'PASS hanging S3 run times out in the user unit\n'
++
++printf 'PASS all B2 copy role cases\n'
+diff --git a/ansible/tests/backup_server/run.sh b/ansible/tests/backup_server/run.sh
+index 5f32882..96ffe5f 100644
+--- a/ansible/tests/backup_server/run.sh
++++ b/ansible/tests/backup_server/run.sh
+@@ -8,7 +8,7 @@ device=
+ uid=
+ user=bstest
+ quadlet=/home/$user/.config/containers/systemd/backup-server.container
+-restic_image=docker.io/restic/restic@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510
++restic_image=$(python3 -c 'import yaml; print(yaml.safe_load(open("group_vars/all.yml"))["restic_image"])')
+ fail() { printf 'ASSERTION FAILED: %s\n' "$*" >&2; exit 1; }
+ as_user() {
+   (
+@@ -37,6 +37,7 @@ sed -i '/^XDG_CONFIG_HOME=/d; /^XDG_RUNTIME_DIR=/d' /etc/environment
+ unset XDG_CONFIG_HOME XDG_RUNTIME_DIR
+ systemctl unset-environment XDG_RUNTIME_DIR
+ export TEST_MOUNT="$point"
++export TEST_RESTIC_IMAGE="$restic_image"
+ export TEST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+ export TEST_RESTIC_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+ export TEST_BCRYPT="$(htpasswd -nbB verify "$TEST_PASSWORD" | cut -d: -f2-)"
+diff --git a/ansible/tests/backup_server/server.yml b/ansible/tests/backup_server/server.yml
+index 3209bbe..65a5b6c 100644
+--- a/ansible/tests/backup_server/server.yml
++++ b/ansible/tests/backup_server/server.yml
+@@ -5,6 +5,7 @@
+   gather_facts: false
+   become: true
+   vars:
++    restic_image: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_IMAGE') }}"
+     backup_server_user: bstest
+     backup_server_port: 8082
+     backup_server_mount_point: "{{ lookup('ansible.builtin.env', 'TEST_MOUNT') }}"
+diff --git a/ansible/tests/backup_server/verify.yml b/ansible/tests/backup_server/verify.yml
+index 5c8b31d..faefba9 100644
+--- a/ansible/tests/backup_server/verify.yml
++++ b/ansible/tests/backup_server/verify.yml
+@@ -5,6 +5,7 @@
+   gather_facts: false
+   become: true
+   vars:
++    restic_image: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_IMAGE') }}"
+     backup_server_user: bstest
+     backup_server_port: 8082
+     backup_server_mount_point: "{{ lookup('ansible.builtin.env', 'TEST_MOUNT') }}"
+diff --git a/ansible/tests/expected_vault_render.json b/ansible/tests/expected_vault_render.json
+index d4d2762..c87f595 100644
+--- a/ansible/tests/expected_vault_render.json
++++ b/ansible/tests/expected_vault_render.json
+@@ -33,16 +33,18 @@
+     ],
+     "podman_exporter_basic_auth_password": [
+       "fixture-password-2"
+-    ]
++    ],
++    "vaultwarden_backup_password": ["fixture-password-14"],
++    "vaultwarden_backup_restic_password": ["fixture-restic-14"]
+   },
+   "host_vars/hub.yml": {
+     "backup_server_logins": [
+-      [{"name": "verify", "bcrypt": "fixture-bcrypt-13"}]
++      [{"name": "verify", "bcrypt": "fixture-bcrypt-13"}, {"name": "vaultserv", "bcrypt": "fixture-bcrypt-14"}]
+     ],
+     "backup_server_verify_password": ["fixture-password-13"],
+     "backup_server_verify_restic_password": ["fixture-restic-13"],
+-    "b2_master_key_id": ["fixture-user-14"],
+-    "b2_master_key": ["fixture-password-14"]
++    "b2_master_key_id": ["fixture-user-15"],
++    "b2_master_key": ["fixture-password-15"]
+   },
+   "roles/hub/tasks/alertmanager-verify.yml": {
+     "url_password": [
+diff --git a/ansible/tests/lib/runner.sh b/ansible/tests/lib/runner.sh
+new file mode 100644
+index 0000000..231894f
+--- /dev/null
++++ b/ansible/tests/lib/runner.sh
+@@ -0,0 +1,38 @@
++#!/usr/bin/env bash
++
++runner_undo_account() {
++  local account=$1 uid attempt
++  if ! id -u "$account" >/dev/null 2>&1; then return 0; fi
++  uid=$(id -u "$account")
++  if [[ -e /var/lib/systemd/linger/$account ]]; then loginctl disable-linger "$account"; fi
++  systemctl stop "user@$uid.service"
++  for ((attempt=0; attempt<40; attempt++)); do
++    if ! pgrep -u "$uid" >/dev/null; then break; fi
++    pkill -KILL -u "$uid"
++    sleep 0.25
++  done
++  if pgrep -u "$uid" >/dev/null; then
++    printf 'Processes remain for %s\n' "$account" >&2
++    return 1
++  fi
++  userdel -r "$account"
++}
++
++runner_save_environment() {
++  cp -p -- /etc/environment "$work/environment"
++  manager_xdg=$(systemctl show-environment | sed -n '/^XDG_RUNTIME_DIR=/p')
++  undo_add 'restore /etc/environment' runner_undo_environment
++  undo_add 'restore system manager environment' runner_undo_manager_environment
++  sed -i '/^XDG_CONFIG_HOME=/d; /^XDG_RUNTIME_DIR=/d' /etc/environment
++  unset XDG_CONFIG_HOME XDG_RUNTIME_DIR
++  systemctl unset-environment XDG_RUNTIME_DIR
++}
++
++runner_undo_environment() { cp -p -- "$work/environment" /etc/environment; }
++runner_undo_manager_environment() {
++  if [[ -n $manager_xdg ]]; then
++    systemctl set-environment "$manager_xdg"
++  else
++    systemctl unset-environment XDG_RUNTIME_DIR
++  fi
++}
+diff --git a/ansible/tests/lib/undo.sh b/ansible/tests/lib/undo.sh
+new file mode 100644
+index 0000000..871b445
+--- /dev/null
++++ b/ansible/tests/lib/undo.sh
+@@ -0,0 +1,31 @@
++#!/usr/bin/env bash
++
++undo_labels=()
++undo_actions=()
++
++undo_add() {
++  undo_labels+=("$1")
++  undo_actions+=("$2")
++}
++
++undo_on_exit() {
++  local status=$? result index
++  trap - EXIT INT TERM HUP
++  set +e
++  for ((index=${#undo_actions[@]}-1; index>=0; index--)); do
++    ( set -e; "${undo_actions[index]}" )
++    result=$?
++    if ((result != 0)); then
++      printf 'CLEANUP FAILED: %s (exit %s)\n' "${undo_labels[index]}" "$result" >&2
++      status=1
++    fi
++  done
++  exit "$status"
++}
++
++undo_install() {
++  trap undo_on_exit EXIT
++  trap 'exit 130' INT
++  trap 'exit 143' TERM
++  trap 'exit 129' HUP
++}
+diff --git a/ansible/tests/test_vault_secret.py b/ansible/tests/test_vault_secret.py
+index 3351d98..7cb50ad 100644
+--- a/ansible/tests/test_vault_secret.py
++++ b/ansible/tests/test_vault_secret.py
+@@ -436,6 +436,8 @@ VAULT_VALUES = {
+         "node_exporter_basic_auth_hash",
+         "podman_exporter_basic_auth_password",
+         "podman_exporter_basic_auth_hash",
++        "vaultwarden_backup_password",
++        "vaultwarden_backup_restic_password",
+     ],
+     "host_vars/hub.yml": [
+         "backup_server_logins",
+@@ -480,6 +482,7 @@ def fixture_items():
+         "ntfy laptop (hub)",
+         "ntfy alpha (hub)",
+         "rclone verify (hub)",
++        "rclone vaultserv (hub)",
+         "Backblaze master key",
+     ]
+     return {
+diff --git a/ansible/tests/test_vaultwarden_backup_verify.py b/ansible/tests/test_vaultwarden_backup_verify.py
+new file mode 100644
+index 0000000..c288c06
+--- /dev/null
++++ b/ansible/tests/test_vaultwarden_backup_verify.py
+@@ -0,0 +1,264 @@
++"""Exercise the restore verifier through its command-line interface."""
++
++import io
++import json
++import os
++import sqlite3
++import subprocess
++import sys
++from contextlib import redirect_stderr, redirect_stdout
++from pathlib import Path
++
++import pytest
++from load_source import load_source
++
++verifier = load_source("ansible/roles/vaultwarden_backup/files/verify-restore.py")
++SCRIPT = (
++    Path(__file__).resolve().parents[1]
++    / "roles/vaultwarden_backup/files/verify-restore.py"
++)
++
++
++def run(*args: object) -> tuple[int, str, str]:
++    output = io.StringIO()
++    errors = io.StringIO()
++    with redirect_stdout(output), redirect_stderr(errors):
++        status = verifier.main([str(arg) for arg in args])
++    return status, output.getvalue(), errors.getvalue()
++
++
++def database(path: Path, *, items: int = 2) -> None:
++    with sqlite3.connect(path) as db:
++        for name in ("users", "ciphers", "attachments"):
++            db.execute(f"CREATE TABLE {name} (id INTEGER)")
++        db.execute("INSERT INTO users VALUES (1)")
++        db.executemany("INSERT INTO ciphers VALUES (?)", [(i,) for i in range(items)])
++        db.execute("INSERT INTO attachments VALUES (1)")
++
++
++@pytest.fixture
++def restore(tmp_path: Path) -> tuple[Path, Path, Path, Path, dict[str, int]]:
++    live = tmp_path / "live"
++    restored = tmp_path / "restored"
++    live.mkdir()
++    restored.mkdir()
++    database(live / "db.sqlite3")
++    database(restored / "db_20260101_123456.sqlite3")
++    for root in (live, restored):
++        (root / "attachments").mkdir()
++        (root / "attachments" / "file.bin").write_bytes(b"attachment\x00contents")
++        (root / "rsa_key.pem").write_text("key\n")
++    live_quadlet = tmp_path / "live.container"
++    restored_quadlet = tmp_path / "restored.container"
++    live_quadlet.write_text("[Container]\nImage=example@sha256:abc\n")
++    restored_quadlet.write_bytes(live_quadlet.read_bytes())
++    return (
++        live,
++        restored,
++        live_quadlet,
++        restored_quadlet,
++        {"users": 1, "ciphers": 2, "attachments": 1},
++    )
++
++
++def compare(
++    case: tuple[Path, Path, Path, Path, dict[str, int]],
++) -> tuple[int, str, str]:
++    live, restored, live_quadlet, restored_quadlet, expected = case
++    return run(
++        "compare", live, restored, live_quadlet, restored_quadlet, json.dumps(expected)
++    )
++
++
++def test_counts_returns_exact_database_counts(restore) -> None:
++    result = run("counts", restore[0] / "db.sqlite3")
++    assert result == (
++        0,
++        '{"attachments": 1, "ciphers": 2, "users": 1}\n',
++        "",
++    )
++
++
++def test_script_entrypoint_returns_counts(restore) -> None:
++    result = subprocess.run(
++        [sys.executable, str(SCRIPT), "counts", str(restore[0] / "db.sqlite3")],
++        capture_output=True,
++        text=True,
++        check=False,
++    )
++    assert (result.returncode, result.stdout, result.stderr) == (
++        0,
++        '{"attachments": 1, "ciphers": 2, "users": 1}\n',
++        "",
++    )
++
++
++def test_compare_accepts_identical_restore(restore) -> None:
++    result = compare(restore)
++    assert result == (
++        0,
++        "restore files and counts match\n",
++        "",
++    )
++
++
++@pytest.mark.parametrize("copies", [0, 2])
++def test_compare_requires_one_database_copy(restore, copies: int) -> None:
++    restored = restore[1]
++    if copies == 0:
++        (restored / "db_20260101_123456.sqlite3").unlink()
++    else:
++        database(restored / "db_20260102_123456.sqlite3")
++    result = compare(restore)
++    assert result == (
++        1,
++        "",
++        f"counts check failed: expected one database copy, found {copies}\n",
++    )
++
++
++def test_compare_rejects_stale_database_counts(restore) -> None:
++    restore[4]["ciphers"] = 3
++    result = compare(restore)
++    assert result[0] == 1
++    assert result[1] == ""
++    assert result[2] == (
++        "counts check failed: live counts {'users': 1, 'ciphers': 3, 'attachments': 1}, "
++        "restored counts {'users': 1, 'ciphers': 2, 'attachments': 1}; "
++        "the vault may have changed between checks, so rerun the play\n"
++    )
++
++
++@pytest.mark.parametrize("name", ["db.sqlite3", "db.sqlite3-wal", "db.sqlite3-shm"])
++def test_compare_rejects_restored_live_database_files(restore, name: str) -> None:
++    (restore[1] / name).write_bytes(b"excluded")
++    result = compare(restore)
++    assert result == (
++        1,
++        "",
++        "attachments and files check failed: an excluded path was restored\n",
++    )
++
++
++@pytest.mark.parametrize("name", ["icon_cache", "tmp"])
++def test_compare_rejects_restored_excluded_file(restore, name: str) -> None:
++    folder = restore[1] / name
++    folder.mkdir()
++    (folder / "file").write_bytes(b"excluded")
++    result = compare(restore)
++    assert result == (
++        1,
++        "",
++        "attachments and files check failed: an excluded path was restored\n",
++    )
++
++
++@pytest.mark.parametrize(
++    "change, expected",
++    [
++        (
++            "missing",
++            "attachments and files check failed: missing ['attachments/file.bin'], extra []\n",
++        ),
++        (
++            "extra",
++            "attachments and files check failed: missing [], extra ['extra.txt']\n",
++        ),
++    ],
++)
++def test_compare_rejects_missing_or_extra_file(
++    restore, change: str, expected: str
++) -> None:
++    path = restore[1] / ("attachments/file.bin" if change == "missing" else "extra.txt")
++    if change == "missing":
++        path.unlink()
++    else:
++        path.write_text("extra")
++    result = compare(restore)
++    assert result == (1, "", expected)
++
++
++def test_compare_rejects_attachment_byte_difference(restore) -> None:
++    live = restore[0] / "attachments/file.bin"
++    changed = restore[1] / "attachments/file.bin"
++    changed.write_bytes(b"attachment\x00contentX")
++    source_stat = live.stat()
++    os.utime(changed, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
++    result = compare(restore)
++    assert result == (
++        1,
++        "",
++        "attachments and files check failed: attachments/file.bin differs\n",
++    )
++
++
++def test_compare_rejects_quadlet_byte_difference(restore) -> None:
++    restore[3].write_text("[Container]\nImage=example@sha256:abd\n")
++    source_stat = restore[2].stat()
++    os.utime(restore[3], ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
++    result = compare(restore)
++    assert result == (
++        1,
++        "",
++        "attachments and files check failed: Quadlet differs\n",
++    )
++
++
++@pytest.mark.parametrize(
++    "contents,expected",
++    [
++        ("Image=example@sha256:abc\n", "example@sha256:abc\n"),
++        (
++            "[Container]\n",
++            "restored server check failed: Quadlet has no single Image= line\n",
++        ),
++        (
++            "Image=\n",
++            "restored server check failed: Quadlet has no single Image= line\n",
++        ),
++        (
++            "Image=one\nImage=two\n",
++            "restored server check failed: Quadlet has no single Image= line\n",
++        ),
++    ],
++)
++def test_image_reports_one_image_or_error(
++    tmp_path: Path, contents: str, expected: str
++) -> None:
++    quadlet = tmp_path / "vaultwarden.container"
++    quadlet.write_text(contents)
++    result = run("image", quadlet)
++    if contents == "Image=example@sha256:abc\n":
++        assert result == (0, expected, "")
++    else:
++        assert result == (1, "", expected)
++
++
++def test_prepare_renames_database_copy(restore) -> None:
++    result = run("prepare", restore[1])
++    assert result == (0, "", "")
++    assert (restore[1] / "db.sqlite3").exists()
++    assert not (restore[1] / "db_20260101_123456.sqlite3").exists()
++
++
++@pytest.mark.parametrize("copies", [0, 2])
++def test_prepare_requires_one_database_copy(restore, copies: int) -> None:
++    if copies == 0:
++        (restore[1] / "db_20260101_123456.sqlite3").unlink()
++    else:
++        database(restore[1] / "db_20260102_123456.sqlite3")
++    result = run("prepare", restore[1])
++    assert result == (
++        1,
++        "",
++        "restored server check failed: expected one database copy\n",
++    )
++
++
++def test_unknown_command_reports_error() -> None:
++    result = run("invalid")
++    assert result == (
++        1,
++        "",
++        "expected counts, compare, image or prepare\n",
++    )
+diff --git a/ansible/tests/vaultwarden_backup/api.py b/ansible/tests/vaultwarden_backup/api.py
+new file mode 100644
+index 0000000..9b3f68c
+--- /dev/null
++++ b/ansible/tests/vaultwarden_backup/api.py
+@@ -0,0 +1,113 @@
++#!/usr/bin/env python3
++"""Create test data through Vaultwarden 1.37.2's HTTP API."""
++
++import json
++import os
++import sys
++import urllib.error
++import urllib.parse
++import urllib.request
++import uuid
++
++BASE = "http://127.0.0.1:8080"
++
++
++def request(path, data, *, token=None, content_type="application/json"):
++    body = json.dumps(data).encode() if content_type == "application/json" else data
++    headers = {"Content-Type": content_type}
++    if token:
++        headers["Authorization"] = f"Bearer {token}"
++    req = urllib.request.Request(BASE + path, data=body, headers=headers)
++    try:
++        with urllib.request.urlopen(req, timeout=30) as response:
++            raw = response.read()
++            return json.loads(raw) if raw else {}
++    except urllib.error.HTTPError as error:
++        raise RuntimeError(
++            f"Vaultwarden API {path} returned HTTP {error.code}: {error.read().decode()}"
++        ) from error
++
++
++def login():
++    body = urllib.parse.urlencode(
++        {
++            "grant_type": "password",
++            "client_id": "web",
++            "scope": "api offline_access",
++            "username": os.environ["TEST_EMAIL"],
++            "password": os.environ["TEST_VAULT_PASSWORD"],
++            "device_identifier": str(uuid.uuid4()),
++            "device_name": "CI",
++            "device_type": "10",
++        }
++    ).encode()
++    result = request(
++        "/identity/connect/token",
++        body,
++        content_type="application/x-www-form-urlencoded",
++    )
++    return result["access_token"]
++
++
++def create_cipher(token, number):
++    result = request(
++        "/api/ciphers",
++        {
++            "type": 2,
++            "name": f"encrypted-test-item-{number}",
++            "secureNote": {"type": 0},
++        },
++        token=token,
++    )
++    return result["id"]
++
++
++def seed():
++    request(
++        "/identity/accounts/register",
++        {
++            "email": os.environ["TEST_EMAIL"],
++            "name": "CI vault",
++            "masterPasswordHash": os.environ["TEST_VAULT_PASSWORD"],
++            "key": os.environ["TEST_VAULT_KEY"],
++            "kdf": 0,
++            "kdfIterations": 600000,
++        },
++    )
++    token = login()
++    first = create_cipher(token, 1)
++    create_cipher(token, 2)
++    content = b"harmless Vaultwarden backup attachment\n"
++    info = request(
++        f"/api/ciphers/{first}/attachment/v2",
++        {
++            "fileName": "proof.txt",
++            "fileSize": len(content),
++            "key": "test-attachment-key",
++        },
++        token=token,
++    )
++    boundary = "vaultwarden-backup-test"
++    payload = (
++        (
++            f'--{boundary}\r\nContent-Disposition: form-data; name="data"; filename="proof.txt"\r\n'
++            "Content-Type: application/octet-stream\r\n\r\n"
++        ).encode()
++        + content
++        + f"\r\n--{boundary}--\r\n".encode()
++    )
++    request(
++        info["url"].replace("/ciphers/", "/api/ciphers/", 1),
++        payload,
++        token=token,
++        content_type=f"multipart/form-data; boundary={boundary}",
++    )
++
++
++if __name__ == "__main__":
++    if sys.argv[1] == "seed":
++        seed()
++    elif sys.argv[1] == "third":
++        create_cipher(login(), 3)
++    else:
++        raise SystemExit("expected seed or third")
+diff --git a/ansible/tests/vaultwarden_backup/backup-server.yml b/ansible/tests/vaultwarden_backup/backup-server.yml
+new file mode 100644
+index 0000000..c2d36fe
+--- /dev/null
++++ b/ansible/tests/vaultwarden_backup/backup-server.yml
+@@ -0,0 +1,25 @@
++---
++- name: Run the local backup server for the vault test
++  hosts: localhost
++  connection: local
++  gather_facts: false
++  become: true
++  vars:
++    restic_image: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_IMAGE') }}"
++    backup_server_user: bstest
++    backup_server_port: 8082
++    backup_server_mount_point: "{{ lookup('ansible.builtin.env', 'TEST_MOUNT') }}"
++    backup_server_logins:
++      - name: vwbackup
++        bcrypt: "{{ lookup('ansible.builtin.env', 'TEST_BCRYPT') }}"
++      - name: verify
++        bcrypt: "{{ lookup('ansible.builtin.env', 'TEST_VERIFY_BCRYPT') }}"
++    backup_server_verify_password: "{{ lookup('ansible.builtin.env', 'TEST_VERIFY_PASSWORD') }}"
++    backup_server_verify_restic_password: "{{ lookup('ansible.builtin.env', 'TEST_VERIFY_RESTIC_PASSWORD') }}"
++  roles:
++    - backup_server
++  tasks:
++    - name: Fail after backup server for driver cleanup test
++      ansible.builtin.fail:
++        msg: Deliberate failure after backup server setup
++      when: lookup('ansible.builtin.env', 'TEST_FAIL_AFTER_BACKUP_SERVER') == '1'
+diff --git a/ansible/tests/vaultwarden_backup/missing-repository.yml b/ansible/tests/vaultwarden_backup/missing-repository.yml
+new file mode 100644
+index 0000000..c7262a4
+--- /dev/null
++++ b/ansible/tests/vaultwarden_backup/missing-repository.yml
+@@ -0,0 +1,16 @@
++---
++- name: Reject a missing repository before making changes
++  hosts: localhost
++  connection: local
++  gather_facts: false
++  become: true
++  vars:
++    vaultwarden_backup_user: vwtest
++    vaultwarden_backup_data_dir: "{{ lookup('ansible.builtin.env', 'TEST_DATA') }}"
++    vaultwarden_backup_quadlet: /home/vwtest/.config/containers/systemd/vaultwarden.container
++    vaultwarden_backup_container: vaultwarden
++    vaultwarden_backup_login: vwbackup
++    vaultwarden_backup_password: "{{ lookup('ansible.builtin.env', 'TEST_PASSWORD') }}"
++    vaultwarden_backup_restic_password: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_PASSWORD') }}"
++  roles:
++    - vaultwarden_backup
+diff --git a/ansible/tests/vaultwarden_backup/run.sh b/ansible/tests/vaultwarden_backup/run.sh
+new file mode 100644
+index 0000000..f0fda9d
+--- /dev/null
++++ b/ansible/tests/vaultwarden_backup/run.sh
+@@ -0,0 +1,354 @@
++#!/usr/bin/env bash
++set -euo pipefail
++
++for account in bstest vwtest; do
++  if id -u "$account" >/dev/null 2>&1; then
++    printf 'ASSERTION FAILED: %s already exists\n' "$account" >&2
++    exit 1
++  fi
++done
++if [[ -e /etc/systemd/system/vaultwarden-backup.timer || -e /etc/systemd/system/vaultwarden-backup.service ]]; then
++  printf 'ASSERTION FAILED: vaultwarden-backup units already exist\n' >&2
++  exit 1
++fi
++
++work=$(mktemp -d)
++point=$work/backup
++bs_uid=
++vw_uid=
++manager_xdg=
++source tests/lib/undo.sh
++image=docker.io/vaultwarden/server@sha256:5d326778c22f063d093d6b0c9c766a28249561632266776f2c93132ab0ad3a80
++restic_image=$(python3 -c 'import yaml; print(yaml.safe_load(open("group_vars/all.yml"))["restic_image"])')
++run_unit=/home/vwtest/.config/systemd/user/vaultwarden-backup-run.service
++env_file=/home/vwtest/.config/vaultwarden-backup/restic.env
++quadlet=/home/vwtest/.config/containers/systemd/vaultwarden.container
++fail() { printf 'ASSERTION FAILED: %s\n' "$*" >&2; exit 1; }
++as_user() {
++  local name=$1 uid=$2
++  shift 2
++  (cd "$work" && HOME="/home/$name" USER="$name" LOGNAME="$name" \
++    XDG_RUNTIME_DIR="/run/user/$uid" XDG_CONFIG_HOME="/home/$name/.config" \
++    runuser -u "$name" -- "$@")
++}
++as_bs() { as_user bstest "$bs_uid" "$@"; }
++as_vw() { as_user vwtest "$vw_uid" "$@"; }
++undo_scratch() { rm -rf --one-file-system -- "$work"; }
++undo_environment() { cp -p -- "$work/environment" /etc/environment; }
++undo_manager_environment() {
++  if [[ -n $manager_xdg ]]; then
++    systemctl set-environment "$manager_xdg"
++  else
++    systemctl unset-environment XDG_RUNTIME_DIR
++  fi
++}
++undo_mount() {
++  if mountpoint -q "$point"; then umount "$point"; fi
++}
++undo_account() {
++  local account=$1 uid attempt
++  if ! id -u "$account" >/dev/null 2>&1; then return 0; fi
++  uid=$(id -u "$account")
++  if [[ -e /var/lib/systemd/linger/$account ]]; then loginctl disable-linger "$account"; fi
++  systemctl stop "user@$uid.service"
++  for ((attempt=0; attempt<40; attempt++)); do
++    if ! pgrep -u "$uid" >/dev/null; then break; fi
++    pkill -KILL -u "$uid"
++    sleep 0.25
++  done
++  if pgrep -u "$uid" >/dev/null; then
++    printf 'Processes remain for %s\n' "$account" >&2
++    return 1
++  fi
++  userdel -r "$account"
++}
++undo_bstest() { undo_account bstest; }
++undo_vwtest() { undo_account vwtest; }
++undo_vaultwarden_units() {
++  if [[ -e /etc/systemd/system/vaultwarden-backup.timer ]]; then
++    systemctl disable --now vaultwarden-backup.timer
++  fi
++  if [[ -e /etc/systemd/system/vaultwarden-backup.service ]]; then
++    systemctl stop vaultwarden-backup.service
++    if systemctl is-failed --quiet vaultwarden-backup.service; then
++      systemctl reset-failed vaultwarden-backup.service
++    fi
++  fi
++  rm -f /etc/systemd/system/vaultwarden-backup.timer /etc/systemd/system/vaultwarden-backup.service
++  systemctl daemon-reload
++}
++undo_listener() {
++  if [[ -n ${listener:-} ]] && kill -0 "$listener" 2>/dev/null; then kill "$listener"; fi
++}
++
++undo_install
++undo_add 'remove scratch folder' undo_scratch
++
++# GitHub's image leaks the runner's XDG paths through PAM into fresh user managers.
++cp -p -- /etc/environment "$work/environment"
++undo_add 'restore /etc/environment' undo_environment
++manager_xdg=$(systemctl show-environment | sed -n '/^XDG_RUNTIME_DIR=/p')
++undo_add 'restore system manager environment' undo_manager_environment
++sed -i '/^XDG_CONFIG_HOME=/d; /^XDG_RUNTIME_DIR=/d' /etc/environment
++unset XDG_CONFIG_HOME XDG_RUNTIME_DIR
++systemctl unset-environment XDG_RUNTIME_DIR
++
++export TEST_MOUNT="$point" TEST_DATA="$work/data"
++export TEST_RESTIC_IMAGE="$restic_image"
++export TEST_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
++export TEST_RESTIC_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
++export TEST_VERIFY_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
++export TEST_VERIFY_RESTIC_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
++export TEST_VAULT_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
++export TEST_VAULT_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
++export TEST_EMAIL="backup-$(python3 -c 'import secrets; print(secrets.token_hex(6))')@example.test"
++export TEST_BCRYPT="$(htpasswd -nbB vwbackup "$TEST_PASSWORD" | cut -d: -f2-)"
++export TEST_VERIFY_BCRYPT="$(htpasswd -nbB verify "$TEST_VERIFY_PASSWORD" | cut -d: -f2-)"
++
++mkdir -p "$point" "$TEST_DATA"
++chmod 0755 "$work"
++truncate -s 512M "$work/backup.img"
++mkfs.xfs -f -q "$work/backup.img"
++mount -o loop "$work/backup.img" "$point"
++undo_add 'unmount backup image' undo_mount
++
++undo_add 'remove bstest account' undo_bstest
++if ! ansible-playbook -i localhost, tests/vaultwarden_backup/backup-server.yml >"$work/server.log" 2>&1; then
++  tail -30 "$work/server.log"
++  fail 'backup server role must pass'
++fi
++bs_uid=$(id -u bstest)
++useradd -m vwtest
++undo_add 'remove vwtest account' undo_vwtest
++undo_add 'remove Vaultwarden backup system units' undo_vaultwarden_units
++vw_uid=$(id -u vwtest)
++if ansible-playbook -i localhost, tests/vaultwarden_backup/missing-repository.yml >"$work/missing.log" 2>&1; then
++  fail 'missing repository must fail argument validation'
++fi
++grep -Fq "missing required arguments: vaultwarden_backup_repository" "$work/missing.log" || fail 'missing repository must fail at argument validation'
++grep -Fq "Validating arguments against arg spec 'main'" "$work/missing.log" || fail 'argument validation task name must be shown'
++[[ ! -e $env_file && ! -e $run_unit && ! -e /etc/systemd/system/vaultwarden-backup.timer && ! -e /etc/systemd/system/vaultwarden-backup.service ]] || fail 'missing repository must create no role files'
++printf 'PASS missing repository rejected before changes\n'
++
++loginctl enable-linger vwtest
++systemctl start "user@$vw_uid.service"
++install -d -o vwtest -g vwtest -m 0700 /home/vwtest/.config/containers/systemd
++chown vwtest:vwtest "$TEST_DATA"
++cat >"$quadlet" <<EOF
++[Unit]
++Description=Test Vaultwarden
++[Container]
++ContainerName=vaultwarden
++Image=$image
++PublishPort=127.0.0.1:8080:80
++Volume=$TEST_DATA:/data:Z
++Environment=SIGNUPS_ALLOWED=true
++[Install]
++WantedBy=default.target
++EOF
++chown vwtest:vwtest "$quadlet"
++as_vw systemctl --user daemon-reload
++as_vw systemctl --user start vaultwarden.service
++ready=false
++for ((attempt=0; attempt<40; attempt++)); do
++  if [[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/alive) == 200 ]]; then ready=true; break; fi
++  sleep 1
++done
++[[ $ready == true ]] || fail 'Vaultwarden must become healthy'
++python3 tests/vaultwarden_backup/api.py seed || fail 'API must create one user, two items and one attachment'
++printf 'PASS Vaultwarden API seed\n'
++
++loginctl disable-linger vwtest
++if ansible-playbook -i localhost, tests/vaultwarden_backup/vaultwarden.yml >"$work/linger.log" 2>&1; then fail 'role must require baseline lingering'; fi
++grep -Fq '"msg": "Account lingering is required; run the baseline role first."' "$work/linger.log" || fail 'lingering failure must show the exact baseline message'
++[[ ! -e $env_file && ! -e $run_unit && ! -e /etc/systemd/system/vaultwarden-backup.timer && ! -e /etc/systemd/system/vaultwarden-backup.service ]] || fail 'missing lingering must create no role files'
++[[ ! -e /var/lib/systemd/linger/vwtest ]] || fail 'role must not enable lingering'
++loginctl enable-linger vwtest
++systemctl start "user@$vw_uid.service"
++as_vw systemctl --user start vaultwarden.service
++printf 'PASS role requires baseline lingering before changes\n'
++
++if ! ansible-playbook -i localhost, tests/vaultwarden_backup/vaultwarden.yml --check --diff >"$work/check.log" 2>&1; then
++  tail -30 "$work/check.log"
++  fail 'fresh Vaultwarden backup check mode must pass'
++fi
++grep -Eq 'localhost[[:space:]]+:.*failed=0' "$work/check.log" || fail 'check mode recap must report failed=0'
++[[ ! -e $env_file && ! -e $run_unit && ! -e /etc/systemd/system/vaultwarden-backup.timer && ! -e /etc/systemd/system/vaultwarden-backup.service ]] || fail 'check mode must leave no role files'
++[[ ! -e $point/restic/vwbackup/config ]] || fail 'check mode must leave no repository snapshot'
++printf 'PASS fresh check mode leaves no state\n'
++
++play() {
++  local log=$1
++  shift
++  if ! ansible-playbook -i localhost, tests/vaultwarden_backup/vaultwarden.yml "$@" >"$log" 2>&1; then
++    tail -35 "$log"
++    fail 'Vaultwarden backup role play must pass'
++  fi
++  grep -Eq 'localhost[[:space:]]+:.*failed=0' "$log" || fail 'Vaultwarden backup play recap must report failed=0'
++}
++restic() {
++  as_vw podman run --rm --network host --security-opt label=disable \
++    --env-file "$env_file" --volume "$work:$work:rw" "$restic_image" "$@"
++}
++install -d -o vwtest -g vwtest -m 0755 /home/vwtest/.local
++install -d -o vwtest -g root -m 0755 /home/vwtest/.config/systemd/user
++for folder in /home/vwtest/.config /home/vwtest/.local /home/vwtest/.config/systemd /home/vwtest/.config/systemd/user; do
++  chown vwtest "$folder"
++  chgrp root "$folder"
++  chmod 0755 "$folder"
++done
++[[ ! -e /home/vwtest/.local/libexec ]] || fail 'libexec must be absent before the first run'
++as_vw mkdir -p "$TEST_DATA/icon_cache" "$TEST_DATA/tmp"
++as_vw sh -c 'printf cache > "$TEST_DATA/icon_cache/seed"; printf temp > "$TEST_DATA/tmp/seed"'
++snapshot_count() { restic snapshots --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'; }
++assert_no_restore_state() {
++  [[ $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/alive) == 000 ]] || fail 'restore port 8090 must be closed'
++  [[ -z $(as_vw podman ps --filter name=vaultwarden-backup-restore --format '{{.Names}}') ]] || fail 'throwaway restore container must be removed'
++  [[ -z $(find /tmp -maxdepth 1 -name 'vaultwarden-restore-*' -print -quit) ]] || fail 'restore folder must be removed'
++}
++
++if [[ ${TEST_FAIL_AT_IMAGE_PULL:-} == 1 ]]; then
++  export TEST_RESTIC_IMAGE="localhost/vaultwarden-backup-unpullable@sha256:$(printf '0%.0s' {1..64})"
++fi
++play "$work/first.log"
++for folder in /home/vwtest/.config /home/vwtest/.local /home/vwtest/.config/systemd /home/vwtest/.config/systemd/user; do
++  [[ $(stat -c '%a:%U:%G' "$folder") == 755:vwtest:root ]] || fail "role must preserve shared folder mode, owner and group: $folder"
++done
++[[ $(stat -c '%a:%U:%G' /home/vwtest/.local/libexec) == 700:vwtest:vwtest ]] || fail 'role must create private libexec folder'
++[[ $(stat -c '%a:%U' /home/vwtest/.config/vaultwarden-backup) == 700:vwtest ]] || fail 'role must own its private folder'
++[[ $(systemctl show vaultwarden-backup.timer -p UnitFileState --value) == enabled ]] || fail 'backup timer must be enabled'
++[[ $(systemctl show vaultwarden-backup.timer -p ActiveState --value) == active ]] || fail 'backup timer must be active'
++[[ $(systemctl show vaultwarden-backup.timer -p Persistent --value) == yes ]] || fail 'backup timer must be persistent'
++[[ $(snapshot_count) == 1 ]] || fail 'first verified role run must create exactly one snapshot'
++assert_no_restore_state
++[[ $(stat -c '%a:%U' "$env_file") == 600:vwtest ]] || fail 'restic environment file must be private to vwtest'
++for file in "$work/first.log" "$run_unit" /etc/systemd/system/vaultwarden-backup.timer /etc/systemd/system/vaultwarden-backup.service; do
++  ! grep -Fq "$TEST_PASSWORD" "$file" || fail "login password leaked into $file"
++  ! grep -Fq "$TEST_RESTIC_PASSWORD" "$file" || fail "restic password leaked into $file"
++done
++printf 'PASS first role run, private credentials, timer and cleanup\n'
++
++restic ls latest --json >"$work/ls.json"
++python3 - "$work/ls.json" <<'PY' || fail 'first snapshot must hold exactly the consistent copy, key, attachment and Quadlet'
++import json, re, sys
++records = [json.loads(line) for line in open(sys.argv[1])]
++entries = [record for record in records if 'path' in record]
++paths = [entry['path'] for entry in entries]
++files = [entry['path'] for entry in entries if entry.get('type') == 'file']
++assert len([p for p in files if re.search(r'/db_\d{8}_\d{6}\.sqlite3$', p)]) == 1, files
++assert any(p.endswith('/rsa_key.pem') for p in files), files
++assert any('/attachments/' in p for p in files), files
++assert any(p.endswith('/vaultwarden.container') for p in files), files
++assert not any(p.endswith(('/db.sqlite3', '/db.sqlite3-wal', '/db.sqlite3-shm')) or any(p == f'/backup/data/{name}' or p.startswith(f'/backup/data/{name}/') for name in ('icon_cache', 'tmp')) for p in paths), paths
++PY
++[[ -z $(find "$TEST_DATA" -maxdepth 1 -name 'db_*.sqlite3' -print -quit) ]] || fail 'successful backup must delete the database copy'
++printf 'PASS first snapshot contents and database copy cleanup\n'
++
++install -d -o vwtest -g vwtest "$work/old"
++restic restore latest --exclude-xattr '*' --target "$work/old" >/dev/null
++old_copy=$(find "$work/old/backup/data" -maxdepth 1 -name 'db_*.sqlite3' -print -quit)
++[[ -n $old_copy ]] || fail 'first snapshot must restore a database copy'
++play "$work/second.log"
++grep -Eq 'localhost[[:space:]]+:.*changed=0' "$work/second.log" || fail 'second role run must report changed=0'
++[[ $(snapshot_count) == 2 ]] || fail 'second verified role run must create two snapshots'
++printf 'PASS second role run changed=0 and two snapshots\n'
++
++python3 tests/vaultwarden_backup/api.py third || fail 'API must create third item'
++systemctl start vaultwarden-backup.service || fail 'system service must succeed after third item'
++[[ $(systemctl show vaultwarden-backup.service -p Result --value) == success ]] || fail 'system service must end with Result=success'
++install -d -o vwtest -g vwtest "$work/third"
++restic restore latest --exclude-xattr '*' --target "$work/third" >/dev/null
++new_copy=$(find "$work/third/backup/data" -maxdepth 1 -name 'db_*.sqlite3' -print -quit)
++python3 - "$new_copy" <<'PY' || fail 'newest restored copy must contain three ciphers'
++import sqlite3, sys
++db = sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True)
++assert db.execute('select count(*) from ciphers').fetchone()[0] == 3
++PY
++printf 'PASS direct system service run captures third item\n'
++
++before=$(snapshot_count)
++as_bs systemctl --user stop backup-server.service
++if systemctl start vaultwarden-backup.service; then fail 'system service must fail when backup server is stopped'; fi
++[[ $(systemctl is-failed vaultwarden-backup.service) == failed ]] || fail 'system service must report failed when backup server is stopped'
++[[ -z $(find "$TEST_DATA" -maxdepth 1 -name 'db_*.sqlite3' -print -quit) ]] || fail 'failed restic run must delete database copy'
++as_bs systemctl --user start backup-server.service
++[[ $(snapshot_count) == "$before" ]] || fail 'backup server outage must create no snapshot'
++printf 'PASS backup server outage propagates failure and cleans copy\n'
++
++as_vw systemctl --user stop vaultwarden.service
++if systemctl start vaultwarden-backup.service; then fail 'system service must fail when Vaultwarden is stopped'; fi
++[[ $(systemctl is-failed vaultwarden-backup.service) == failed ]] || fail 'system service must report failed when Vaultwarden is stopped'
++[[ $(snapshot_count) == "$before" ]] || fail 'Vaultwarden outage must create no snapshot'
++as_vw systemctl --user start vaultwarden.service
++printf 'PASS Vaultwarden outage propagates failure\n'
++
++as_vw cp "$old_copy" "$TEST_DATA/db_20200101_000000.sqlite3"
++systemctl start vaultwarden-backup.service || fail 'system service must succeed after stale copy'
++[[ ! -e $TEST_DATA/db_20200101_000000.sqlite3 ]] || fail 'stale database copy must be removed'
++restic ls latest --json >"$work/stale-ls.json"
++python3 - "$work/stale-ls.json" <<'PY' || fail 'new snapshot must contain only the fresh database copy'
++import json, re, sys
++paths = [json.loads(line)['path'] for line in open(sys.argv[1]) if json.loads(line).get('type') == 'file']
++copies = [p for p in paths if re.search(r'/db_.*\.sqlite3$', p)]
++assert len(copies) == 1 and not copies[0].endswith('/db_20200101_000000.sqlite3'), copies
++PY
++printf 'PASS stale database copy removed before backup\n'
++
++cp "$run_unit" "$work/original-run.service"
++sed -i 's@--exclude=/backup/data/tmp@--exclude=/backup/data/tmp --exclude=/backup/data/attachments@' "$run_unit"
++as_vw systemctl --user daemon-reload
++if ansible-playbook -i localhost, tests/vaultwarden_backup/verify.yml >"$work/attachments.log" 2>&1; then fail 'verify must detect omitted attachments'; fi
++grep -Fq 'attachments and files check failed' "$work/attachments.log" || { tail -25 "$work/attachments.log"; fail 'verify must name attachments and files check'; }
++cp "$work/original-run.service" "$run_unit"
++as_vw systemctl --user daemon-reload
++printf 'PASS verify detects missing attachments\n'
++
++sed -i "s@/usr/bin/podman exec vaultwarden /vaultwarden backup@/usr/bin/cp $old_copy $TEST_DATA/db_20200101_000001.sqlite3@" "$run_unit"
++as_vw systemctl --user daemon-reload
++if ansible-playbook -i localhost, tests/vaultwarden_backup/verify.yml >"$work/counts.log" 2>&1; then fail 'verify must detect stale database counts'; fi
++grep -Fq 'counts check failed' "$work/counts.log" || { tail -25 "$work/counts.log"; fail 'verify must name counts check'; }
++cp "$work/original-run.service" "$run_unit"
++as_vw systemctl --user daemon-reload
++printf 'PASS verify detects stale database counts\n'
++
++before_wrong_password=$(snapshot_count)
++correct_restic_password=$TEST_RESTIC_PASSWORD
++export TEST_RESTIC_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
++if ansible-playbook -i localhost, tests/vaultwarden_backup/vaultwarden.yml >"$work/wrong-password.log" 2>&1; then fail 'wrong restic password must fail the play'; fi
++grep -Fq 'wrong password' "$work/wrong-password.log" || { tail -25 "$work/wrong-password.log"; fail 'wrong password error must be shown'; }
++! grep -Fq 'repository master key and config already initialized' "$work/wrong-password.log" || fail 'wrong password must not attempt init'
++export TEST_RESTIC_PASSWORD=$correct_restic_password
++play "$work/right-password.log"
++[[ $(snapshot_count) == $((before_wrong_password + 1)) ]] || fail 'correct password must preserve existing snapshots'
++printf 'PASS wrong restic password reports probe error without init\n'
++
++play "$work/timeout-setup.log" -e vaultwarden_backup_timeout=60
++as_bs systemctl --user stop backup-server.service
++python3 - "$work/listener-ready" <<'PY' &
++import pathlib, socket, sys, time
++server = socket.socket()
++server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
++server.bind(('127.0.0.1', 8082))
++server.listen()
++pathlib.Path(sys.argv[1]).touch()
++while True:
++    connection, _ = server.accept()
++    time.sleep(120)
++    connection.close()
++PY
++listener=$!
++undo_add 'stop hanging listener' undo_listener
++for ((attempt=0; attempt<40; attempt++)); do [[ -e $work/listener-ready ]] && break; sleep 0.25; done
++[[ -e $work/listener-ready ]] || fail 'hanging listener must start'
++if systemctl start vaultwarden-backup.service; then fail 'hanging restic run must time out'; fi
++[[ $(as_vw systemctl --user show vaultwarden-backup-run.service -p Result --value) == timeout ]] || fail 'run unit must report timeout'
++[[ $(systemctl show vaultwarden-backup.service -p Result --value) == exit-code ]] || fail 'system service must report run unit failure'
++[[ $(systemctl is-failed vaultwarden-backup.service) == failed ]] || fail 'system service must be failed after timeout'
++[[ -z $(find "$TEST_DATA" -maxdepth 1 -name 'db_*.sqlite3' -print -quit) ]] || fail 'timeout must delete database copy'
++kill "$listener"
++wait "$listener" || true
++listener=
++as_bs systemctl --user start backup-server.service
++printf 'PASS hanging restic run times out in user unit and cleans copy\n'
++
++printf 'PASS all Vaultwarden backup role cases\n'
+diff --git a/ansible/tests/vaultwarden_backup/vaultwarden.yml b/ansible/tests/vaultwarden_backup/vaultwarden.yml
+new file mode 100644
+index 0000000..e12eb94
+--- /dev/null
++++ b/ansible/tests/vaultwarden_backup/vaultwarden.yml
+@@ -0,0 +1,18 @@
++---
++- name: Run Vaultwarden backup against the local test server
++  hosts: localhost
++  connection: local
++  gather_facts: false
++  become: true
++  vars:
++    restic_image: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_IMAGE') }}"
++    vaultwarden_backup_user: vwtest
++    vaultwarden_backup_data_dir: "{{ lookup('ansible.builtin.env', 'TEST_DATA') }}"
++    vaultwarden_backup_quadlet: /home/vwtest/.config/containers/systemd/vaultwarden.container
++    vaultwarden_backup_container: vaultwarden
++    vaultwarden_backup_repository: rest:http://127.0.0.1:8082/vwbackup/
++    vaultwarden_backup_login: vwbackup
++    vaultwarden_backup_password: "{{ lookup('ansible.builtin.env', 'TEST_PASSWORD') }}"
++    vaultwarden_backup_restic_password: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_PASSWORD') }}"
++  roles:
++    - vaultwarden_backup
+diff --git a/ansible/tests/vaultwarden_backup/verify.yml b/ansible/tests/vaultwarden_backup/verify.yml
+new file mode 100644
+index 0000000..1ea26ab
+--- /dev/null
++++ b/ansible/tests/vaultwarden_backup/verify.yml
+@@ -0,0 +1,21 @@
++---
++- name: Verify the Vaultwarden backup without applying setup tasks
++  hosts: localhost
++  connection: local
++  gather_facts: false
++  become: true
++  vars:
++    restic_image: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_IMAGE') }}"
++    vaultwarden_backup_user: vwtest
++    vaultwarden_backup_data_dir: "{{ lookup('ansible.builtin.env', 'TEST_DATA') }}"
++    vaultwarden_backup_quadlet: /home/vwtest/.config/containers/systemd/vaultwarden.container
++    vaultwarden_backup_container: vaultwarden
++    vaultwarden_backup_repository: rest:http://127.0.0.1:8082/vwbackup/
++    vaultwarden_backup_login: vwbackup
++    vaultwarden_backup_password: "{{ lookup('ansible.builtin.env', 'TEST_PASSWORD') }}"
++    vaultwarden_backup_restic_password: "{{ lookup('ansible.builtin.env', 'TEST_RESTIC_PASSWORD') }}"
++  tasks:
++    - name: Run verification
++      ansible.builtin.import_role:
++        name: vaultwarden_backup
++        tasks_from: verify
+diff --git a/pyproject.toml b/pyproject.toml
+index 4ea2891..3e727fa 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,9 +1,9 @@
+ [tool.mutmut]
+-source_paths = ["ansible/filter_plugins", "ansible/lookup_plugins", "ansible/roles/access/files", "ansible/roles/baseline/files", "ansible/roles/hub/files", "ansible/roles/b2_bucket/files"]
++source_paths = ["ansible/filter_plugins", "ansible/lookup_plugins", "ansible/roles/access/files", "ansible/roles/baseline/files", "ansible/roles/hub/files", "ansible/roles/b2_bucket/files", "ansible/roles/vaultwarden_backup/files"]
+ also_copy = ["ansible/tests", "ansible/ansible.cfg", "ansible/group_vars", "ansible/host_vars", "ansible/playbooks", "ansible/roles/hub/tasks", "ansible/roles/hub/templates", "ansible/roles/b2_bucket/tasks", "ansible/roles/b2_bucket/meta", ".github"]
+ cache_invalidation_files = ["ansible/tests/*.py"]
+ on_dependency_change = "rerun"
+-pytest_add_cli_args_test_selection = ["ansible/tests/test_durations.py", "ansible/tests/test_node_exporter_firewall.py", "ansible/tests/test_b2_bucket.py", "ansible/tests/test_b2_verify.py", "ansible/tests/test_sudo_nopasswd_check.py", "ansible/tests/test_repo_gpgcheck_check.py", "ansible/tests/test_journal_pull.py", "ansible/tests/test_journal_pull_edges.py", "ansible/tests/test_journal_resume.py", "ansible/tests/test_vault_secret.py", "-k", "not test_gap_marker_imports_before_source_entry_with_almalinux_10"]
++pytest_add_cli_args_test_selection = ["ansible/tests/test_durations.py", "ansible/tests/test_node_exporter_firewall.py", "ansible/tests/test_b2_bucket.py", "ansible/tests/test_b2_verify.py", "ansible/tests/test_sudo_nopasswd_check.py", "ansible/tests/test_repo_gpgcheck_check.py", "ansible/tests/test_journal_pull.py", "ansible/tests/test_journal_pull_edges.py", "ansible/tests/test_journal_resume.py", "ansible/tests/test_vault_secret.py", "ansible/tests/test_vaultwarden_backup_verify.py", "-k", "not test_gap_marker_imports_before_source_entry_with_almalinux_10"]
+ 
+ [tool.pytest.ini_options]
+ testpaths = ["ansible/tests"]

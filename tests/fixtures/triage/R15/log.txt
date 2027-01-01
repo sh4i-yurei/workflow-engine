@@ -1,0 +1,1083 @@
+python / tests	UNKNOWN STEP	﻿2026-12-09T18:22:34.9541050Z Current runner version: '2.338.2'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9562679Z ##[group]Runner Image Provisioner
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9563441Z Hosted Compute Agent
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9563995Z Version: 20261111.635
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9564528Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9565131Z Build Date: 2026-11-11T01:49:01Z
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9566072Z Worker ID: {3367156a-e342-4107-aa90-0f698bcfd44e}
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9566661Z Region: westus3
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9567144Z Cloud: Azure
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9567607Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9568757Z ##[group]Operating System
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9569327Z Ubuntu
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9569977Z 26.04.1
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9570439Z LTS
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9570912Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9571370Z ##[group]Runner Image
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9571910Z Image: ubuntu-26.04
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9572384Z Version: 20261129.15.1
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9573465Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9574732Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9575541Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9576461Z ##[group]GITHUB_TOKEN Permissions
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9578252Z Contents: read
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9578797Z Metadata: read
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9579269Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9581705Z Secret source: Actions
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9582493Z Cache mode: write
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9583178Z Prepare workflow directory
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9850545Z Prepare all required actions
+python / tests	UNKNOWN STEP	2026-12-09T18:22:34.9907469Z Getting action download info
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.4083159Z Download action repository 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.4886868Z Download action repository 'actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0' (SHA:6d4fd22b20465ccc0f7354476588e8df7c9ca0e0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.6735453Z Uses: sh4i-yurei/ci-workflows/.github/workflows/python.yml@abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.6739108Z ##[group] Inputs
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.6740203Z   coverage_floor: 69
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.6742902Z   install_command: archive="$RUNNER_TEMP/gh_2.97.0_linux_amd64.tar.gz"
+python / tests	UNKNOWN STEP	curl -fsSL https://github.com/cli/cli/releases/download/v2.97.0/gh_2.97.0_linux_amd64.tar.gz -o "$archive"
+python / tests	UNKNOWN STEP	printf '%s  %s\n' a2c9b8497e1f85b1ad0dfcb78b5a622e098801b8e461e459e88e1ee12f018112 "$archive" | sha256sum --check -
+python / tests	UNKNOWN STEP	tar -xzf "$archive" -C "$RUNNER_TEMP"
+python / tests	UNKNOWN STEP	echo "$RUNNER_TEMP/gh_2.97.0_linux_amd64/bin" >> "$GITHUB_PATH"
+python / tests	UNKNOWN STEP	"$RUNNER_TEMP/gh_2.97.0_linux_amd64/bin/gh" --version
+python / tests	UNKNOWN STEP	python -m pip install PyYAML==6.0.3 pytest==9.1.1 pytest-cov==7.1.0 mutmut==3.8.0
+python / tests	UNKNOWN STEP	
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.6745601Z   caller_workflow: .github/workflows/ci.yml
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.6746116Z   caller_job: python
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.6746519Z   system_packages: []
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.6746928Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.6747339Z Complete job name: python / tests
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7485187Z ##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7486100Z with:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7486491Z   fetch-depth: 0
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7486919Z   repository: sh4i-yurei/claude-config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7490638Z   token: ***
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7491032Z   ssh-strict: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7491423Z   ssh-user: git
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7491855Z   persist-credentials: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7492282Z   clean: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7492674Z   sparse-checkout-cone-mode: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7493128Z   fetch-tags: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7493526Z   show-progress: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7493913Z   lfs: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7494275Z   submodules: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7494674Z   set-safe-directory: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7495117Z   allow-unsafe-pr-checkout: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.7495735Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9757595Z Syncing repository: sh4i-yurei/claude-config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9759923Z ##[group]Getting Git version info
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9761747Z Working directory is '/home/runner/work/claude-config/claude-config'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9763676Z [command]/usr/bin/git version
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9773535Z git version 2.56.1
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9791502Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9800179Z Temporarily overriding HOME='/home/runner/work/_temp/fa8928d2-aec0-42a4-a6d8-01d6f194b89d' before making global git config changes
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9802610Z Adding repository directory to the temporary git global config as a safe directory
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9804825Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/claude-config/claude-config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9857696Z Deleting the contents of '/home/runner/work/claude-config/claude-config'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9862215Z ##[group]Determining repository object format
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9864024Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9865378Z ##[group]Initializing the repository
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9867117Z [command]/usr/bin/git init /home/runner/work/claude-config/claude-config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9936861Z hint: Using 'master' as the name for the initial branch. This default branch name
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9939364Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9941877Z hint: to use in all of your new repositories, which will suppress this warning,
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9943684Z hint: call:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9944673Z hint:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9945623Z hint: 	git config --global init.defaultBranch <name>
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9946839Z hint:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9947905Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9952485Z hint: 'development'. The just-created branch can be renamed via this command:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9954112Z hint:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9954822Z hint: 	git branch -m <name>
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9955638Z hint:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9956779Z hint: Disable this message with "git config set advice.defaultBranchName false"
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9959040Z Initialized empty Git repository in /home/runner/work/claude-config/claude-config/.git/
+python / tests	UNKNOWN STEP	2026-12-09T18:22:35.9962813Z [command]/usr/bin/git remote add origin https://github.com/sh4i-yurei/claude-config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.0005973Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.0007246Z ##[group]Disabling automatic garbage collection
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.0010228Z [command]/usr/bin/git config --local gc.auto 0
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.0057243Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.0058963Z ##[group]Setting up auth
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.0060338Z Removing SSH command configuration
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.0061822Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.0116133Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1240599Z Removing HTTP extra header
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1247193Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1277927Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1509694Z Removing includeIf entries pointing to credentials config files
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1515220Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1551655Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1788197Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1821008Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/claude-config/claude-config/.git.path /home/runner/work/_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1849036Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/claude-config/claude-config/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1878630Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1906270Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1931048Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1931888Z ##[group]Fetching the repository
+python / tests	UNKNOWN STEP	2026-12-09T18:22:36.1937627Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/tags/*
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1608979Z From https://github.com/sh4i-yurei/claude-config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1611717Z  * [new branch]      config/build-workflow-rules -> origin/config/build-workflow-rules
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1613951Z  * [new branch]      main       -> origin/main
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1619358Z [command]/usr/bin/git branch --list --remote origin/config/build-workflow-rules
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1647528Z   origin/config/build-workflow-rules
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1657778Z [command]/usr/bin/git rev-parse refs/remotes/origin/config/build-workflow-rules
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1679360Z 41addd6c49dd2b3e19629706e8ddf02064b683cd
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1685773Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1687536Z ##[group]Determining the checkout info
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1689710Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1698432Z [command]/usr/bin/git sparse-checkout disable
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1740080Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1770935Z ##[group]Checking out the ref
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.1774475Z [command]/usr/bin/git checkout --progress --force -B config/build-workflow-rules refs/remotes/origin/config/build-workflow-rules
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2098147Z Switched to a new branch 'config/build-workflow-rules'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2102405Z branch 'config/build-workflow-rules' set up to track 'origin/config/build-workflow-rules'.
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2110929Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2151194Z [command]/usr/bin/git log -1 --format=%H
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2174512Z 41addd6c49dd2b3e19629706e8ddf02064b683cd
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2600692Z ##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2601981Z with:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2602720Z   repository: sh4i-yurei/ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2603740Z   ref: abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2604779Z   path: .ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2612891Z   token: ***
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2613622Z   ssh-strict: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2614364Z   ssh-user: git
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2615123Z   persist-credentials: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2615984Z   clean: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2616753Z   sparse-checkout-cone-mode: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2617651Z   fetch-depth: 1
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2618382Z   fetch-tags: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2619133Z   show-progress: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2619999Z   lfs: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2620703Z   submodules: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2621467Z   set-safe-directory: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2622345Z   allow-unsafe-pr-checkout: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.2623280Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3318439Z Syncing repository: sh4i-yurei/ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3339182Z ##[group]Getting Git version info
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3341498Z Working directory is '/home/runner/work/claude-config/claude-config/.ci-workflows'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3372618Z [command]/usr/bin/git version
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3410046Z git version 2.56.1
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3429642Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3434660Z Temporarily overriding HOME='/home/runner/work/_temp/50dd048d-c4b0-4f1b-9fee-03322379a5e3' before making global git config changes
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3438988Z Adding repository directory to the temporary git global config as a safe directory
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3442541Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/claude-config/claude-config/.ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3472629Z ##[group]Determining repository object format
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3474850Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3476564Z ##[group]Initializing the repository
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3478944Z [command]/usr/bin/git init /home/runner/work/claude-config/claude-config/.ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3521596Z hint: Using 'master' as the name for the initial branch. This default branch name
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3524103Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3526486Z hint: to use in all of your new repositories, which will suppress this warning,
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3528447Z hint: call:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3529775Z hint:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3530712Z hint: 	git config --global init.defaultBranch <name>
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3531839Z hint:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3532965Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3534578Z hint: 'development'. The just-created branch can be renamed via this command:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3535849Z hint:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3536565Z hint: 	git branch -m <name>
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3537371Z hint:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3538487Z hint: Disable this message with "git config set advice.defaultBranchName false"
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3540677Z Initialized empty Git repository in /home/runner/work/claude-config/claude-config/.ci-workflows/.git/
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3545551Z [command]/usr/bin/git remote add origin https://github.com/sh4i-yurei/ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3615582Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3617195Z ##[group]Disabling automatic garbage collection
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3618988Z [command]/usr/bin/git config --local gc.auto 0
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3663206Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3665181Z ##[group]Setting up auth
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3666960Z Removing SSH command configuration
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3668869Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.3705802Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4031944Z Removing HTTP extra header
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4049372Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4123346Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4362854Z Removing includeIf entries pointing to credentials config files
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4368494Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4401192Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4656763Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4689800Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git.path /home/runner/work/_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4715678Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4742615Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.ci-workflows/.git.path /github/runner_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4771000Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.ci-workflows/.git/worktrees/*.path /github/runner_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4797357Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4798378Z ##[group]Fetching the repository
+python / tests	UNKNOWN STEP	2026-12-09T18:22:37.4802611Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0102262Z From https://github.com/sh4i-yurei/ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0103441Z  * branch            abf03158b1efda671529abb6b5b5c6f430d18fc4 -> FETCH_HEAD
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0112160Z [command]/usr/bin/git rev-parse --verify --quiet abf03158b1efda671529abb6b5b5c6f430d18fc4^{object}
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0136125Z abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0140770Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0141892Z ##[group]Determining the checkout info
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0142975Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0143793Z [command]/usr/bin/git sparse-checkout disable
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0181606Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0208951Z ##[group]Checking out the ref
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0212011Z [command]/usr/bin/git checkout --progress --force abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0293236Z Note: switching to 'abf03158b1efda671529abb6b5b5c6f430d18fc4'.
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0293942Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0294823Z You are in 'detached HEAD' state. You can look around, make experimental
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0296167Z changes and commit them, and you can discard any commits you make in this
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0297245Z state without impacting any branches by switching back to a branch.
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0297729Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0298139Z If you want to create a new branch to retain commits you create, you may
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0299250Z do so (now or later) by using -c with the switch command. Example:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0300061Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0300393Z   git switch -c <new-branch-name>
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0300805Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0301154Z Or undo this operation with:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0301542Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0301822Z   git switch -
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0302156Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0302580Z Turn off this advice by setting config variable advice.detachedHead to false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0303300Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0303809Z HEAD is now at abf0315 Run mutation in the shared Python workflow, split into shards (#40)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0305854Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0334315Z [command]/usr/bin/git log -1 --format=%H
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0357148Z abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0567784Z ##[group]Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0568537Z with:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0569086Z   python-version: 3.12
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0569786Z   check-latest: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0572501Z   token: ***
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0573215Z   mirror: https://raw.githubusercontent.com/actions/python-versions/main
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0573964Z   update-environment: true
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0574571Z   allow-prereleases: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0575162Z   freethreaded: false
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.0575727Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1538994Z ##[group]Installed versions
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1611452Z Successfully set up CPython (3.12.16)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1612528Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1803822Z ##[group]Run python -m pip install --constraint .ci-workflows/requirements/ci-lock.txt -e .ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1804966Z ^[[36;1mpython -m pip install --constraint .ci-workflows/requirements/ci-lock.txt -e .ci-workflows^[[0m
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1862141Z shell: /usr/bin/bash -e {0}
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1863063Z env:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1864008Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1865286Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1866783Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1867934Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1869065Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1870102Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.1870888Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.7687394Z Obtaining file:///home/runner/work/claude-config/claude-config/.ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:38.7701712Z   Installing build dependencies: started
+python / tests	UNKNOWN STEP	2026-12-09T18:22:39.3228402Z   Installing build dependencies: finished with status 'done'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:39.3233088Z   Checking if build backend supports build_editable: started
+python / tests	UNKNOWN STEP	2026-12-09T18:22:39.6240322Z   Checking if build backend supports build_editable: finished with status 'done'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:39.6247408Z   Getting requirements to build editable: started
+python / tests	UNKNOWN STEP	2026-12-09T18:22:39.9939088Z   Getting requirements to build editable: finished with status 'done'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:39.9947560Z   Preparing editable metadata (pyproject.toml): started
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.1533901Z   Preparing editable metadata (pyproject.toml): finished with status 'done'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.2044885Z Collecting PyYAML==6.0.3 (from ci-workflows==0.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.2226066Z   Downloading pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.4 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.2396790Z Collecting diff-cover==9.7.2 (from ci-workflows==0.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.2436727Z   Downloading diff_cover-9.7.2-py3-none-any.whl.metadata (18 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.3266453Z Collecting unidiff==0.7.5 (from ci-workflows==0.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.3310787Z   Downloading unidiff-0.7.5-py2.py3-none-any.whl.metadata (4.6 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.5103399Z Collecting jsonyx==2.4.0 (from ci-workflows==0.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.5144991Z   Downloading jsonyx-2.4.0.tar.gz (58 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:40.5397118Z   Installing build dependencies: started
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.2113179Z   Installing build dependencies: finished with status 'done'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.2120640Z   Getting requirements to build wheel: started
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.5065744Z   Getting requirements to build wheel: finished with status 'done'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.5072991Z   Preparing metadata (pyproject.toml): started
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.6623913Z   Preparing metadata (pyproject.toml): finished with status 'done'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.6754278Z Collecting Jinja2>=2.7.1 (from diff-cover==9.7.2->ci-workflows==0.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.6792786Z   Downloading jinja2-3.1.6-py3-none-any.whl.metadata (2.9 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.6916616Z Collecting Pygments<3.0.0,>=2.19.1 (from diff-cover==9.7.2->ci-workflows==0.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.6946161Z   Downloading pygments-2.21.0-py3-none-any.whl.metadata (2.5 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.7336823Z Collecting chardet>=3.0.0 (from diff-cover==9.7.2->ci-workflows==0.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.7371438Z   Downloading chardet-7.7.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (10 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.8300974Z Collecting pluggy<2,>=0.13.1 (from diff-cover==9.7.2->ci-workflows==0.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.8333071Z   Downloading pluggy-1.7.0-py3-none-any.whl.metadata (5.0 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.8740133Z Collecting MarkupSafe>=2.0 (from Jinja2>=2.7.1->diff-cover==9.7.2->ci-workflows==0.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.8775222Z   Downloading markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.7 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.8833375Z Downloading diff_cover-9.7.2-py3-none-any.whl (56 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.8878719Z Downloading pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (807 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.8973631Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 807.9/807.9 kB 99.1 MB/s  0:00:00
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.9003842Z Downloading unidiff-0.7.5-py2.py3-none-any.whl (14 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.9255036Z Downloading pluggy-1.7.0-py3-none-any.whl (27 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.9299909Z Downloading pygments-2.21.0-py3-none-any.whl (1.3 MB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.9631959Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.3/1.3 MB 32.1 MB/s  0:00:00
+python / tests	UNKNOWN STEP	2026-12-09T18:22:41.9675266Z Downloading chardet-7.7.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (1.7 MB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.0175904Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.7/1.7 MB 29.7 MB/s  0:00:00
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.0214448Z Downloading jinja2-3.1.6-py3-none-any.whl (134 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.0261357Z Downloading markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (22 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.0461586Z Building wheels for collected packages: ci-workflows, jsonyx
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.0467674Z   Building editable for ci-workflows (pyproject.toml): started
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2307700Z   Building editable for ci-workflows (pyproject.toml): finished with status 'done'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2314059Z   /tmp/pip-build-env-q8e25t94/overlay/lib/python3.12/site-packages/setuptools/command/editable_wheel.py:351: BuildBackendWarning: Editable installation.
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2314614Z   !!
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2314783Z   
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2314989Z           ********************************************************************************
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2315357Z           Please be careful with folders in your working directory with the same
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2315751Z           name as your package as they may take precedence during imports.
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2316081Z           ********************************************************************************
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2316341Z   
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2316492Z   !!
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2316713Z     with strategy, WheelFile(wheel_path, "w") as wheel_obj:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2318014Z   Created wheel for ci-workflows: filename=ci_workflows-0.1.0-0.editable-py3-none-any.whl size=3135 sha256=0210f856157ea5ab574044486476bf02201cb0f735406463832e3d792a6a5a9c
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2319255Z   Stored in directory: /tmp/pip-ephem-wheel-cache-16i4xay1/wheels/4e/b0/7c/346dce789f5d189f37e782a73f675366e6d35a6ea1626664d3
+python / tests	UNKNOWN STEP	2026-12-09T18:22:42.2336004Z   Building wheel for jsonyx (pyproject.toml): started
+python / tests	UNKNOWN STEP	2026-12-09T18:22:44.0102145Z   Building wheel for jsonyx (pyproject.toml): finished with status 'done'
+python / tests	UNKNOWN STEP	2026-12-09T18:22:44.0107890Z   Created wheel for jsonyx: filename=jsonyx-2.4.0-cp312-cp312-linux_x86_64.whl size=163914 sha256=29931cf55eb72ca73eab821081eb7824e8af986ae627500338b67f672a45bd94
+python / tests	UNKNOWN STEP	2026-12-09T18:22:44.0108984Z   Stored in directory: /home/runner/.cache/pip/wheels/02/7f/ab/0d20b721f6d0b265dedb2385113dee2dc6d342858b80a89b46
+python / tests	UNKNOWN STEP	2026-12-09T18:22:44.0125328Z Successfully built ci-workflows jsonyx
+python / tests	UNKNOWN STEP	2026-12-09T18:22:44.0338485Z Installing collected packages: unidiff, PyYAML, Pygments, pluggy, MarkupSafe, jsonyx, chardet, Jinja2, diff-cover, ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.0364631Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.0377767Z Successfully installed Jinja2-3.1.6 MarkupSafe-3.0.4 PyYAML-6.0.3 Pygments-2.21.0 chardet-7.7.0 ci-workflows-0.1.0 diff-cover-9.7.2 jsonyx-2.4.0 pluggy-1.7.0 unidiff-0.7.5
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1327575Z ##[group]Run bash -e -o pipefail -c "$INSTALL_COMMAND"
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1327918Z ^[[36;1mbash -e -o pipefail -c "$INSTALL_COMMAND"^[[0m
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1357685Z shell: /usr/bin/bash -e {0}
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1357909Z env:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1358142Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1358504Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1358851Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1359176Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1359801Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1360115Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1361615Z   INSTALL_COMMAND: archive="$RUNNER_TEMP/gh_2.97.0_linux_amd64.tar.gz"
+python / tests	UNKNOWN STEP	curl -fsSL https://github.com/cli/cli/releases/download/v2.97.0/gh_2.97.0_linux_amd64.tar.gz -o "$archive"
+python / tests	UNKNOWN STEP	printf '%s  %s\n' a2c9b8497e1f85b1ad0dfcb78b5a622e098801b8e461e459e88e1ee12f018112 "$archive" | sha256sum --check -
+python / tests	UNKNOWN STEP	tar -xzf "$archive" -C "$RUNNER_TEMP"
+python / tests	UNKNOWN STEP	echo "$RUNNER_TEMP/gh_2.97.0_linux_amd64/bin" >> "$GITHUB_PATH"
+python / tests	UNKNOWN STEP	"$RUNNER_TEMP/gh_2.97.0_linux_amd64/bin/gh" --version
+python / tests	UNKNOWN STEP	python -m pip install PyYAML==6.0.3 pytest==9.1.1 pytest-cov==7.1.0 mutmut==3.8.0
+python / tests	UNKNOWN STEP	
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.1363148Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.5590453Z /home/runner/work/_temp/gh_2.97.0_linux_amd64.tar.gz: OK
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.7292652Z gh version 2.97.0 (2026-07-31)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.7300159Z https://github.com/cli/cli/releases/tag/v2.97.0
+python / tests	UNKNOWN STEP	2026-12-09T18:22:45.9965546Z Requirement already satisfied: PyYAML==6.0.3 in /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages (6.0.3)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.0434001Z Collecting pytest==9.1.1
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.0655443Z   Downloading pytest-9.1.1-py3-none-any.whl.metadata (7.6 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.0778334Z Collecting pytest-cov==7.1.0
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.0809349Z   Downloading pytest_cov-7.1.0-py3-none-any.whl.metadata (32 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.0964303Z Collecting mutmut==3.8.0
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.1016622Z   Downloading mutmut-3.8.0-py3-none-any.whl.metadata (23 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.1129307Z Collecting iniconfig>=1.0.1 (from pytest==9.1.1)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.1163678Z   Downloading iniconfig-2.3.1-py3-none-any.whl.metadata (2.8 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.1283018Z Collecting packaging>=22 (from pytest==9.1.1)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.1316790Z   Downloading packaging-26.4-py3-none-any.whl.metadata (3.5 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.1347712Z Requirement already satisfied: pluggy<2,>=1.5 in /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages (from pytest==9.1.1) (1.7.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.1351043Z Requirement already satisfied: pygments>=2.7.2 in /opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages (from pytest==9.1.1) (2.21.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.4695480Z Collecting coverage>=7.10.6 (from coverage[toml]>=7.10.6->pytest-cov==7.1.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.4729773Z   Downloading coverage-7.18.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (8.3 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.4863855Z Collecting click>=8.4.2 (from mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.4899767Z   Downloading click-8.5.1-py3-none-any.whl.metadata (2.6 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.5377003Z Collecting libcst>=1.9.0 (from mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.5414761Z   Downloading libcst-1.9.0-cp312-cp312-manylinux_2_28_x86_64.whl.metadata (15 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.5819662Z Collecting setproctitle>=1.3.7 (from mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.5850026Z   Downloading setproctitle-1.3.8-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (10 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6111203Z Collecting textual>=1.0.0 (from mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6147350Z   Downloading textual-8.2.8-py3-none-any.whl.metadata (9.1 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6305360Z Collecting markdown-it-py>=2.1.0 (from markdown-it-py[linkify]>=2.1.0->textual>=1.0.0->mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6338507Z   Downloading markdown_it_py-4.3.0-py3-none-any.whl.metadata (7.9 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6494567Z Collecting mdit-py-plugins (from textual>=1.0.0->mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6528652Z   Downloading mdit_py_plugins-0.7.0-py3-none-any.whl.metadata (2.9 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6714823Z Collecting platformdirs<5,>=3.6.0 (from textual>=1.0.0->mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6751679Z   Downloading platformdirs-4.14.10-py3-none-any.whl.metadata (5.7 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6967902Z Collecting rich>=14.2.0 (from textual>=1.0.0->mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.6998062Z   Downloading rich-15.0.0-py3-none-any.whl.metadata (18 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7133784Z Collecting typing-extensions<5.0.0,>=4.4.0 (from textual>=1.0.0->mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7163955Z   Downloading typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7258124Z Collecting mdurl~=0.1 (from markdown-it-py>=2.1.0->markdown-it-py[linkify]>=2.1.0->textual>=1.0.0->mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7290880Z   Downloading mdurl-0.1.2-py3-none-any.whl.metadata (1.6 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7409238Z Collecting linkify-it-py<3,>=1 (from markdown-it-py[linkify]>=2.1.0->textual>=1.0.0->mutmut==3.8.0)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7441173Z   Downloading linkify_it_py-2.2.0-py3-none-any.whl.metadata (8.6 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7527884Z Downloading pytest-9.1.1-py3-none-any.whl (386 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7619745Z Downloading pytest_cov-7.1.0-py3-none-any.whl (22 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7667787Z Downloading mutmut-3.8.0-py3-none-any.whl (81 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7714417Z Downloading click-8.5.1-py3-none-any.whl (126 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7762394Z Downloading coverage-7.18.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (266 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7813250Z Downloading iniconfig-2.3.1-py3-none-any.whl (7.6 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.7857213Z Downloading libcst-1.9.0-cp312-cp312-manylinux_2_28_x86_64.whl (2.3 MB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8077793Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 112.2 MB/s  0:00:00
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8111084Z Downloading packaging-26.4-py3-none-any.whl (140 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8168385Z Downloading setproctitle-1.3.8-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (32 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8214387Z Downloading textual-8.2.8-py3-none-any.whl (731 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8274652Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 731.4/731.4 kB 122.5 MB/s  0:00:00
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8307391Z Downloading platformdirs-4.14.10-py3-none-any.whl (94 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8355117Z Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8406137Z Downloading markdown_it_py-4.3.0-py3-none-any.whl (96 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8452563Z Downloading mdurl-0.1.2-py3-none-any.whl (10.0 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8499696Z Downloading linkify_it_py-2.2.0-py3-none-any.whl (21 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8548446Z Downloading rich-15.0.0-py3-none-any.whl (310 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.8714617Z Downloading mdit_py_plugins-0.7.0-py3-none-any.whl (72 kB)
+python / tests	UNKNOWN STEP	2026-12-09T18:22:46.9497483Z Installing collected packages: typing-extensions, setproctitle, platformdirs, packaging, mdurl, linkify-it-py, libcst, iniconfig, coverage, click, pytest, markdown-it-py, rich, pytest-cov, mdit-py-plugins, textual, mutmut
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.8169782Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.8190257Z Successfully installed click-8.5.1 coverage-7.18.0 iniconfig-2.3.1 libcst-1.9.0 linkify-it-py-2.2.0 markdown-it-py-4.3.0 mdit-py-plugins-0.7.0 mdurl-0.1.2 mutmut-3.8.0 packaging-26.4 platformdirs-4.14.10 pytest-9.1.1 pytest-cov-7.1.0 rich-15.0.0 setproctitle-1.3.8 textual-8.2.8 typing-extensions-4.16.0
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9186505Z ##[group]Run bash .ci-workflows/scripts/workflow-glue.sh test-python
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9186924Z ^[[36;1mbash .ci-workflows/scripts/workflow-glue.sh test-python^[[0m
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9216683Z shell: /usr/bin/bash -e {0}
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9216929Z env:
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9217168Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9217545Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9217903Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9218226Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9218539Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9218849Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+python / tests	UNKNOWN STEP	2026-12-09T18:22:48.9219120Z ##[endgroup]
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.4922052Z ============================= test session starts ==============================
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.4922735Z platform linux -- Python 3.12.16, pytest-9.1.1, pluggy-1.7.0
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.4923242Z rootdir: /home/runner/work/claude-config/claude-config
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.4923662Z configfile: pyproject.toml
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.4923961Z testpaths: tests
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.4924162Z plugins: platformdirs-4.14.10, cov-7.1.0
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.4924721Z collected 2288 items
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.4924846Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.7110314Z tests/test_ci_workflow.py ....                                           [  0%]
+python / tests	UNKNOWN STEP	2026-12-09T18:23:44.7174440Z tests/test_correctness_rule.py ....                                      [  0%]
+python / tests	UNKNOWN STEP	2026-12-09T18:24:11.5363846Z tests/test_db_password.py .............................................  [  2%]
+python / tests	UNKNOWN STEP	2026-12-09T18:24:11.7764785Z tests/test_git_credential_bw.py .......                                  [  2%]
+python / tests	UNKNOWN STEP	2026-12-09T18:24:18.2630032Z tests/test_git_guard.py ................................................ [  4%]
+python / tests	UNKNOWN STEP	2026-12-09T18:24:28.0482536Z ........................................................................ [  7%]
+python / tests	UNKNOWN STEP	2026-12-09T18:24:37.9227893Z ........................................................................ [ 11%]
+python / tests	UNKNOWN STEP	2026-12-09T18:24:47.6909748Z ........................................................................ [ 14%]
+python / tests	UNKNOWN STEP	2026-12-09T18:24:57.6751060Z ........................................................................ [ 17%]
+python / tests	UNKNOWN STEP	2026-12-09T18:25:07.8112371Z ........................................................................ [ 20%]
+python / tests	UNKNOWN STEP	2026-12-09T18:25:17.8226262Z ........................................................................ [ 23%]
+python / tests	UNKNOWN STEP	2026-12-09T18:25:27.7260630Z ........................................................................ [ 26%]
+python / tests	UNKNOWN STEP	2026-12-09T18:25:37.6800155Z ........................................................................ [ 29%]
+python / tests	UNKNOWN STEP	2026-12-09T18:25:47.6148224Z ........................................................................ [ 33%]
+python / tests	UNKNOWN STEP	2026-12-09T18:25:57.5681592Z ........................................................................ [ 36%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:07.5478825Z ........................................................................ [ 39%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:17.5046682Z ........................................................................ [ 42%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:27.4482352Z ........................................................................ [ 45%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:32.0087604Z .................................                                        [ 47%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:35.5019340Z tests/test_git_guard_round3.py .                                         [ 47%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:35.7764542Z tests/test_handoff_check.py ............................................ [ 49%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:35.9916726Z ...................................                                      [ 50%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:36.0529860Z tests/test_handoff_cost.py ..............                                [ 51%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:38.8258330Z tests/test_handoff_send.py ....................                          [ 52%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:49.6733284Z tests/test_herdr_session_name.py ..........                              [ 52%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:49.6869729Z tests/test_infra_scope_labels.py ..                                      [ 52%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:49.7049836Z tests/test_isolation.py ....                                             [ 52%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:55.3037326Z tests/test_issue_debt.py ............................................... [ 54%]
+python / tests	UNKNOWN STEP	2026-12-09T18:26:57.2680220Z ....................                                                     [ 55%]
+python / tests	UNKNOWN STEP	2026-12-09T18:27:11.3555330Z tests/test_issue_open.py ............................................... [ 57%]
+python / tests	UNKNOWN STEP	2026-12-09T18:27:13.2875723Z ................                                                         [ 58%]
+python / tests	UNKNOWN STEP	2026-12-09T18:27:24.5470836Z tests/test_issue_ready.py .............................................. [ 60%]
+python / tests	UNKNOWN STEP	2026-12-09T18:27:36.8253496Z .......................................                                  [ 62%]
+python / tests	UNKNOWN STEP	2026-12-09T18:28:00.1987958Z tests/test_issue_upstream.py ........................................... [ 64%]
+python / tests	UNKNOWN STEP	2026-12-09T18:28:00.6463074Z ........                                                                 [ 64%]
+python / tests	UNKNOWN STEP	2026-12-09T18:28:59.8529831Z tests/test_label_sync.py ...........                                     [ 64%]
+python / tests	UNKNOWN STEP	2026-12-09T18:28:59.8665269Z tests/test_markers.py ...                                                [ 64%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:11.8018212Z tests/test_mutmut_settings.py .......                                    [ 65%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:11.8203611Z tests/test_platform_tickets_config.py ...                                [ 65%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:12.8037836Z tests/test_research.py ................................................. [ 67%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:12.8045795Z                                                                          [ 67%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:13.0205373Z tests/test_research_common.py ..............                             [ 68%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:13.2644047Z tests/test_research_gate.py ............................................ [ 70%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:13.2835139Z ...                                                                      [ 70%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:17.9403767Z tests/test_research_gateway.py ......................................... [ 72%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:24.1069721Z ........................................................................ [ 75%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:24.1381768Z ...                                                                      [ 75%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:24.1571142Z tests/test_research_log_hook.py ...                                      [ 75%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:24.4177938Z tests/test_research_lookup.py .......................................... [ 77%]
+python / tests	UNKNOWN STEP	2026-12-09T18:29:24.7274440Z ...............................................                          [ 79%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:20.1737568Z tests/test_secret_load.py .............................................. [ 81%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:28.5627141Z ...............                                                          [ 81%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:29.0495733Z tests/test_setup.py ...................................                  [ 83%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:29.0980077Z tests/test_testing_rule.py FF.....                                       [ 83%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:29.2858524Z tests/test_token_usage_claude.py ..........                              [ 84%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:29.4560581Z tests/test_token_usage_claude_window.py ...............                  [ 84%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:29.7102716Z tests/test_token_usage_codex.py ..........................               [ 86%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:30.0932962Z tests/test_token_usage_meter.py ........................................ [ 87%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:30.1536589Z .......                                                                  [ 88%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:35.0730316Z tests/test_vault_commit.py ............................................. [ 90%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:37.2828621Z ................................                                         [ 91%]
+python / tests	UNKNOWN STEP	2026-12-09T18:30:37.5474576Z tests/test_vault_env.py .........                                        [ 91%]
+python / tests	UNKNOWN STEP	2026-12-09T18:31:17.6656756Z tests/test_vault_guard.py .............................................. [ 93%]
+python / tests	UNKNOWN STEP	2026-12-09T18:31:19.3992152Z ..........................................                               [ 95%]
+python / tests	UNKNOWN STEP	2026-12-09T18:31:20.0530298Z tests/test_vault_item.py ............                                    [ 96%]
+python / tests	UNKNOWN STEP	2026-12-09T18:31:22.7542749Z tests/test_vault_item_create.py ...............                          [ 96%]
+python / tests	UNKNOWN STEP	2026-12-09T18:31:23.7215877Z tests/test_vault_run.py ..........................                       [ 98%]
+python / tests	UNKNOWN STEP	2026-12-09T18:31:24.0235384Z tests/test_writing_style_gate.py ....................................... [ 99%]
+python / tests	UNKNOWN STEP	2026-12-09T18:31:24.0605492Z .....                                                                    [ 99%]
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1667743Z tests/test_writing_style_rule.py .                                       [100%]
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1668181Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1668367Z =================================== FAILURES ===================================
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1668919Z __________ test_always_loaded_testing_rule_covers_build_and_evidence ___________
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1669259Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1669595Z     def test_always_loaded_testing_rule_covers_build_and_evidence():
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1669985Z         assert (ROOT / "rules/testing.md").is_file()
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1670617Z         rule = (ROOT / "rules/testing.md").read_text()
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1670998Z         prose = " ".join(rule.split())
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1671295Z         assert len(rule.splitlines()) <= 35
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1671537Z         for expected in (
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1671767Z             "Every change ships with its tests",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1672012Z             "WHEN and THEN",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1672273Z             "real inputs",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1672574Z             "fails on an assertion",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1672854Z             "existing behaviour",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1673069Z             "kills mutants",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1673260Z             "decision 11",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1673471Z             "never weakened to pass",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1673713Z             "behaviour, not implementation",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1674031Z             "finished every mutant",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1674371Z             "current code and tests",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1674710Z             "cache invalidation",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1674980Z             "timestamps",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1675196Z             "no test of behaviour could kill it",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1675476Z             "only a test pinning an internal detail could kill",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1675763Z             "_Templates/handoff-codex-build.md",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1676065Z             "pre-handoff checklist",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1676404Z             "verification gate",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1676634Z             "fail without the change",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1676866Z             "read-only pre-flight",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1677113Z             "40_Reference/testing-standard.md",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1677475Z             "60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md",
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1677886Z         ):
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1678086Z >           assert expected in prose
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1679077Z E           AssertionError: assert '_Templates/handoff-codex-build.md' in '# Testing This loads every session because a build can start outside a slice, and the testing bar must still apply. E... run gates the merge. That manual and `~/Documents/Second_Brain/40_Reference/testing-standard.md` are the authorities.'
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1680163Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1680310Z tests/test_testing_rule.py:36: AssertionError
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1680827Z _____ test_testing_rule_explains_why_it_loads_and_gives_a_concrete_example _____
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1681072Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1681241Z     def test_testing_rule_explains_why_it_loads_and_gives_a_concrete_example():
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1681577Z         rule = (ROOT / "rules/testing.md").read_text()
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1681935Z         prose = " ".join(rule.split())
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1682497Z >       assert (
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1682795Z             "This loads every session because a build can start outside a handoff, and the "
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1683209Z             "testing bar must still apply."
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1683544Z         ) in prose
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1684623Z E       AssertionError: assert 'This loads every session because a build can start outside a handoff, and the testing bar must still apply.' in '# Testing This loads every session because a build can start outside a slice, and the testing bar must still apply. E... run gates the merge. That manual and `~/Documents/Second_Brain/40_Reference/testing-standard.md` are the authorities.'
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1685662Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1685774Z tests/test_testing_rule.py:42: AssertionError
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1686186Z ================================ tests coverage ================================
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1686573Z _______________ coverage: platform linux, python 3.12.16-final-0 _______________
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1686802Z 
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1686904Z Coverage XML written to file coverage.xml
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1687175Z =========================== short test summary info ============================
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1688590Z FAILED tests/test_testing_rule.py::test_always_loaded_testing_rule_covers_build_and_evidence - AssertionError: assert '_Templates/handoff-codex-build.md' in '# Testing This loads every session because a build can start outside a slice, and the testing bar must still apply. E... run gates the merge. That manual and `~/Documents/Second_Brain/40_Reference/testing-standard.md` are the authorities.'
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1691589Z FAILED tests/test_testing_rule.py::test_testing_rule_explains_why_it_loads_and_gives_a_concrete_example - AssertionError: assert 'This loads every session because a build can start outside a handoff, and the testing bar must still apply.' in '# Testing This loads every session because a build can start outside a slice, and the testing bar must still apply. E... run gates the merge. That manual and `~/Documents/Second_Brain/40_Reference/testing-standard.md` are the authorities.'
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.1693218Z ================== 2 failed, 2286 passed in 516.43s (0:08:36) ==================
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.3703973Z ##[error]Process completed with exit code 1.
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.4602266Z Post job cleanup.
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5335424Z [command]/usr/bin/git version
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5377022Z git version 2.56.1
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5423189Z Temporarily overriding HOME='/home/runner/work/_temp/c039b4c4-91a1-4e1d-86c4-2be599fb7e7d' before making global git config changes
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5427094Z Adding repository directory to the temporary git global config as a safe directory
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5430475Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/claude-config/claude-config/.ci-workflows
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5455484Z Removing SSH command configuration
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5461784Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5498312Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5852607Z Removing HTTP extra header
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5857392Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.5921761Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6230156Z Removing includeIf entries pointing to credentials config files
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6235983Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6261460Z includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6262202Z includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git/worktrees/*.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6262933Z includeif.gitdir:/github/workspace/.ci-workflows/.git.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6263492Z includeif.gitdir:/github/workspace/.ci-workflows/.git/worktrees/*.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6269917Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6291075Z /home/runner/work/_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6299104Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-5c598e85\-9ce6\-4ccf\-b7b1\-75882b322d28\.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6332749Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git/worktrees/*.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6362454Z /home/runner/work/_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6370399Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-5c598e85\-9ce6\-4ccf\-b7b1\-75882b322d28\.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6401101Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.ci-workflows/.git.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6422087Z /github/runner_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6427702Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.ci-workflows/.git.path \/github\/runner_temp\/git\-credentials\-5c598e85\-9ce6\-4ccf\-b7b1\-75882b322d28\.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6457899Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.ci-workflows/.git/worktrees/*.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6478382Z /github/runner_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6485096Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.ci-workflows/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-5c598e85\-9ce6\-4ccf\-b7b1\-75882b322d28\.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6516724Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6754497Z Removing credentials config '/home/runner/work/_temp/git-credentials-5c598e85-9ce6-4ccf-b7b1-75882b322d28.config'
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.6941789Z Post job cleanup.
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.7724824Z [command]/usr/bin/git version
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.7776032Z git version 2.56.1
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.7808161Z Temporarily overriding HOME='/home/runner/work/_temp/0c9fb44a-26a7-49d3-aa47-d5df484ab352' before making global git config changes
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.7809185Z Adding repository directory to the temporary git global config as a safe directory
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.7813677Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/claude-config/claude-config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.7847845Z Removing SSH command configuration
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.7855088Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.7892011Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8169315Z Removing HTTP extra header
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8175804Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8220506Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8503844Z Removing includeIf entries pointing to credentials config files
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8509532Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8536836Z includeif.gitdir:/home/runner/work/claude-config/claude-config/.git.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8537693Z includeif.gitdir:/home/runner/work/claude-config/claude-config/.git/worktrees/*.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8538506Z includeif.gitdir:/github/workspace/.git.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8539117Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8562310Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/claude-config/claude-config/.git.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8579286Z /home/runner/work/_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8588698Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/claude-config/claude-config/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-7c55a90f\-77c7\-4955\-89c6\-e834248272c3\.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8623074Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/claude-config/claude-config/.git/worktrees/*.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8652537Z /home/runner/work/_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8661375Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/claude-config/claude-config/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-7c55a90f\-77c7\-4955\-89c6\-e834248272c3\.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8692459Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8715904Z /github/runner_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8722087Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-7c55a90f\-77c7\-4955\-89c6\-e834248272c3\.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8756478Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8783019Z /github/runner_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8788865Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-7c55a90f\-77c7\-4955\-89c6\-e834248272c3\.config
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.8831837Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.9086068Z Removing credentials config '/home/runner/work/_temp/git-credentials-7c55a90f-77c7-4955-89c6-e834248272c3.config'
+python / tests	UNKNOWN STEP	2026-12-09T18:31:26.9251483Z Cleaning up orphan processes
+python / checks	UNKNOWN STEP	﻿2026-12-09T18:31:33.8800259Z Current runner version: '2.338.2'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8818476Z ##[group]Runner Image Provisioner
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8819211Z Hosted Compute Agent
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8819618Z Version: 20261111.635
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8820078Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8820593Z Build Date: 2026-11-11T01:49:01Z
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8821059Z Worker ID: {2b568d2f-949c-42e4-a0df-043a0957a9c1}
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8821649Z Region: us-west-2
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8822042Z Cloud: AWS
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8822583Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8823482Z ##[group]Operating System
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8823926Z Ubuntu
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8824332Z 26.04.1
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8824691Z LTS
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8825053Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8825443Z ##[group]Runner Image
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8825863Z Image: ubuntu-26.04
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8826280Z Version: 20261129.15.1
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8827443Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261129.15/images/ubuntu/Ubuntu2604-Readme.md
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8828545Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261129.15
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8829233Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8830031Z ##[group]GITHUB_TOKEN Permissions
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8831760Z Contents: read
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8832179Z Metadata: read
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8832565Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8834127Z Secret source: Actions
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8834798Z Cache mode: write
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.8835260Z Prepare workflow directory
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.9063028Z Prepare all required actions
+python / checks	UNKNOWN STEP	2026-12-09T18:31:33.9113646Z Getting action download info
+python / checks	UNKNOWN STEP	2026-12-09T18:31:34.4078097Z Download action repository 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' (SHA:3d3c42e5aac5ba805825da76410c181273ba90b1)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:35.8782305Z Download action repository 'actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0' (SHA:6d4fd22b20465ccc0f7354476588e8df7c9ca0e0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.1012131Z Download action repository 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333' (SHA:9000827ccba6bdab643e8b6fd33ac0654aef8333)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6217062Z Uses: sh4i-yurei/ci-workflows/.github/workflows/python.yml@abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6219945Z ##[group] Inputs
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6220639Z   coverage_floor: 69
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6222173Z   install_command: archive="$RUNNER_TEMP/gh_2.97.0_linux_amd64.tar.gz"
+python / checks	UNKNOWN STEP	curl -fsSL https://github.com/cli/cli/releases/download/v2.97.0/gh_2.97.0_linux_amd64.tar.gz -o "$archive"
+python / checks	UNKNOWN STEP	printf '%s  %s\n' a2c9b8497e1f85b1ad0dfcb78b5a622e098801b8e461e459e88e1ee12f018112 "$archive" | sha256sum --check -
+python / checks	UNKNOWN STEP	tar -xzf "$archive" -C "$RUNNER_TEMP"
+python / checks	UNKNOWN STEP	echo "$RUNNER_TEMP/gh_2.97.0_linux_amd64/bin" >> "$GITHUB_PATH"
+python / checks	UNKNOWN STEP	"$RUNNER_TEMP/gh_2.97.0_linux_amd64/bin/gh" --version
+python / checks	UNKNOWN STEP	python -m pip install PyYAML==6.0.3 pytest==9.1.1 pytest-cov==7.1.0 mutmut==3.8.0
+python / checks	UNKNOWN STEP	
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6223635Z   caller_workflow: .github/workflows/ci.yml
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6223996Z   caller_job: python
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6224270Z   system_packages: []
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6224604Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6224889Z Complete job name: python / checks
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6801091Z ##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6801948Z with:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6802229Z   repository: sh4i-yurei/claude-config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6804402Z   token: ***
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6804678Z   ssh-strict: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6804934Z   ssh-user: git
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6805205Z   persist-credentials: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6805478Z   clean: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6805730Z   sparse-checkout-cone-mode: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6806040Z   fetch-depth: 1
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6806303Z   fetch-tags: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6806556Z   show-progress: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6807110Z   lfs: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6807376Z   submodules: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6807671Z   set-safe-directory: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6807956Z   allow-unsafe-pr-checkout: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:36.6808580Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2345553Z Syncing repository: sh4i-yurei/claude-config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2347869Z ##[group]Getting Git version info
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2348651Z Working directory is '/home/runner/work/claude-config/claude-config'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2349546Z [command]/usr/bin/git version
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2355607Z git version 2.56.1
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2369839Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2377829Z Temporarily overriding HOME='/home/runner/work/_temp/a3984647-4369-4099-9d1e-8c2dd97828de' before making global git config changes
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2378759Z Adding repository directory to the temporary git global config as a safe directory
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2381283Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/claude-config/claude-config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2459558Z Deleting the contents of '/home/runner/work/claude-config/claude-config'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2461452Z ##[group]Determining repository object format
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2462263Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2462910Z ##[group]Initializing the repository
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2465320Z [command]/usr/bin/git init /home/runner/work/claude-config/claude-config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2913283Z hint: Using 'master' as the name for the initial branch. This default branch name
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2914382Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2915281Z hint: to use in all of your new repositories, which will suppress this warning,
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2915935Z hint: call:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2917293Z hint:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2917758Z hint: 	git config --global init.defaultBranch <name>
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2918063Z hint:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2918381Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2918837Z hint: 'development'. The just-created branch can be renamed via this command:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2919169Z hint:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2919410Z hint: 	git branch -m <name>
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2919673Z hint:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2920027Z hint: Disable this message with "git config set advice.defaultBranchName false"
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2933808Z Initialized empty Git repository in /home/runner/work/claude-config/claude-config/.git/
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.2942622Z [command]/usr/bin/git remote add origin https://github.com/sh4i-yurei/claude-config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.3009011Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.3009808Z ##[group]Disabling automatic garbage collection
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.3011555Z [command]/usr/bin/git config --local gc.auto 0
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.3034885Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.3035675Z ##[group]Setting up auth
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.3036276Z Removing SSH command configuration
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.3040116Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.3070065Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8250451Z Removing HTTP extra header
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8256221Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8279370Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8453148Z Removing includeIf entries pointing to credentials config files
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8456995Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8482063Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8658008Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8684078Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/claude-config/claude-config/.git.path /home/runner/work/_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8704470Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/claude-config/claude-config/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8728624Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git.path /github/runner_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8750523Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.git/worktrees/*.path /github/runner_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8767945Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8768424Z ##[group]Fetching the repository
+python / checks	UNKNOWN STEP	2026-12-09T18:31:41.8773395Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +41addd6c49dd2b3e19629706e8ddf02064b683cd:refs/remotes/origin/config/build-workflow-rules
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4799192Z From https://github.com/sh4i-yurei/claude-config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4799941Z  * [new ref]         41addd6c49dd2b3e19629706e8ddf02064b683cd -> origin/config/build-workflow-rules
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4807578Z [command]/usr/bin/git branch --list --remote origin/config/build-workflow-rules
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4840786Z   origin/config/build-workflow-rules
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4845954Z [command]/usr/bin/git rev-parse refs/remotes/origin/config/build-workflow-rules
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4864713Z 41addd6c49dd2b3e19629706e8ddf02064b683cd
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4866953Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4867514Z ##[group]Determining the checkout info
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4868156Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4871506Z [command]/usr/bin/git sparse-checkout disable
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4919105Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4939664Z ##[group]Checking out the ref
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.4942881Z [command]/usr/bin/git checkout --progress --force -B config/build-workflow-rules refs/remotes/origin/config/build-workflow-rules
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5193060Z Switched to a new branch 'config/build-workflow-rules'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5201993Z branch 'config/build-workflow-rules' set up to track 'origin/config/build-workflow-rules'.
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5205251Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5244346Z [command]/usr/bin/git log -1 --format=%H
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5261962Z 41addd6c49dd2b3e19629706e8ddf02064b683cd
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5469973Z ##[group]Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5470319Z with:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5470618Z   repository: sh4i-yurei/ci-workflows
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5470902Z   ref: abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5471161Z   path: .ci-workflows
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5473153Z   token: ***
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5473390Z   ssh-strict: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5473608Z   ssh-user: git
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5473827Z   persist-credentials: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5474050Z   clean: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5474291Z   sparse-checkout-cone-mode: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5474577Z   fetch-depth: 1
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5474793Z   fetch-tags: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5475006Z   show-progress: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5475195Z   lfs: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5475592Z   submodules: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5475824Z   set-safe-directory: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5476072Z   allow-unsafe-pr-checkout: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.5476401Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6111321Z Syncing repository: sh4i-yurei/ci-workflows
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6112163Z ##[group]Getting Git version info
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6112693Z Working directory is '/home/runner/work/claude-config/claude-config/.ci-workflows'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6166055Z [command]/usr/bin/git version
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6194970Z git version 2.56.1
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6207733Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6215608Z Temporarily overriding HOME='/home/runner/work/_temp/e3f9605c-d9dd-446f-90b4-fe1b8139b4bb' before making global git config changes
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6216493Z Adding repository directory to the temporary git global config as a safe directory
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6219614Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/claude-config/claude-config/.ci-workflows
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6245135Z ##[group]Determining repository object format
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6246479Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6247392Z ##[group]Initializing the repository
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6250270Z [command]/usr/bin/git init /home/runner/work/claude-config/claude-config/.ci-workflows
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6275671Z hint: Using 'master' as the name for the initial branch. This default branch name
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6276447Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6277362Z hint: to use in all of your new repositories, which will suppress this warning,
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6277818Z hint: call:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6278122Z hint:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6278490Z hint: 	git config --global init.defaultBranch <name>
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6278834Z hint:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6279172Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6279654Z hint: 'development'. The just-created branch can be renamed via this command:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6280045Z hint:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6280347Z hint: 	git branch -m <name>
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6280666Z hint:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6281028Z hint: Disable this message with "git config set advice.defaultBranchName false"
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6281625Z Initialized empty Git repository in /home/runner/work/claude-config/claude-config/.ci-workflows/.git/
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6285051Z [command]/usr/bin/git remote add origin https://github.com/sh4i-yurei/ci-workflows
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6310055Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6310573Z ##[group]Disabling automatic garbage collection
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6312616Z [command]/usr/bin/git config --local gc.auto 0
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6333845Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6334237Z ##[group]Setting up auth
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6334524Z Removing SSH command configuration
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6338284Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6360571Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6548016Z Removing HTTP extra header
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6552081Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6577888Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6760484Z Removing includeIf entries pointing to credentials config files
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6764489Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6796332Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6973542Z [command]/usr/bin/git config --file /home/runner/work/_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config http.https://github.com/.extraheader AUTHORIZATION: basic ***
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.6998480Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git.path /home/runner/work/_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.7018412Z [command]/usr/bin/git config --local includeIf.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git/worktrees/*.path /home/runner/work/_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.7040202Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.ci-workflows/.git.path /github/runner_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.7060084Z [command]/usr/bin/git config --local includeIf.gitdir:/github/workspace/.ci-workflows/.git/worktrees/*.path /github/runner_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.7080338Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.7080719Z ##[group]Fetching the repository
+python / checks	UNKNOWN STEP	2026-12-09T18:31:42.7084997Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0621915Z From https://github.com/sh4i-yurei/ci-workflows
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0622508Z  * branch            abf03158b1efda671529abb6b5b5c6f430d18fc4 -> FETCH_HEAD
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0629941Z [command]/usr/bin/git rev-parse --verify --quiet abf03158b1efda671529abb6b5b5c6f430d18fc4^{object}
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0652352Z abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0654584Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0655086Z ##[group]Determining the checkout info
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0655694Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0659257Z [command]/usr/bin/git sparse-checkout disable
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0686259Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0707235Z ##[group]Checking out the ref
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0709794Z [command]/usr/bin/git checkout --progress --force abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0768774Z Note: switching to 'abf03158b1efda671529abb6b5b5c6f430d18fc4'.
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0769247Z 
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0769744Z You are in 'detached HEAD' state. You can look around, make experimental
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0770758Z changes and commit them, and you can discard any commits you make in this
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0771448Z state without impacting any branches by switching back to a branch.
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0771951Z 
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0772265Z If you want to create a new branch to retain commits you create, you may
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0772966Z do so (now or later) by using -c with the switch command. Example:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0773344Z 
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0773591Z   git switch -c <new-branch-name>
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0773882Z 
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0774146Z Or undo this operation with:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0774459Z 
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0774658Z   git switch -
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0774951Z 
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0775310Z Turn off this advice by setting config variable advice.detachedHead to false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0775992Z 
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0776392Z HEAD is now at abf0315 Run mutation in the shared Python workflow, split into shards (#40)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0778397Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0797205Z [command]/usr/bin/git log -1 --format=%H
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0813150Z abf03158b1efda671529abb6b5b5c6f430d18fc4
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0965812Z ##[group]Run actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0966166Z with:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0966382Z   python-version: 3.12
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0966619Z   check-latest: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0968903Z   token: ***
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0969230Z   mirror: https://raw.githubusercontent.com/actions/python-versions/main
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0969683Z   update-environment: true
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0969943Z   allow-prereleases: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0970188Z   freethreaded: false
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.0970432Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.1832135Z ##[group]Installed versions
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5047024Z Successfully set up CPython (3.12.16)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5048133Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5142761Z ##[group]Run python -m pip install --constraint .ci-workflows/requirements/ci-lock.txt -e '.ci-workflows[mutation]'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5143503Z ^[[36;1mpython -m pip install --constraint .ci-workflows/requirements/ci-lock.txt -e '.ci-workflows[mutation]'^[[0m
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5541202Z shell: /usr/bin/bash -e {0}
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5541663Z env:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5542064Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5542519Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5542902Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5543248Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5543577Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5543987Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+python / checks	UNKNOWN STEP	2026-12-09T18:31:43.5544279Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:31:48.9515573Z Obtaining file:///home/runner/work/claude-config/claude-config/.ci-workflows
+python / checks	UNKNOWN STEP	2026-12-09T18:31:48.9524596Z   Installing build dependencies: started
+python / checks	UNKNOWN STEP	2026-12-09T18:31:50.4320193Z   Installing build dependencies: finished with status 'done'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:50.4324790Z   Checking if build backend supports build_editable: started
+python / checks	UNKNOWN STEP	2026-12-09T18:31:50.9416587Z   Checking if build backend supports build_editable: finished with status 'done'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:50.9422619Z   Getting requirements to build editable: started
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.1708876Z   Getting requirements to build editable: finished with status 'done'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.1715032Z   Preparing editable metadata (pyproject.toml): started
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.3072025Z   Preparing editable metadata (pyproject.toml): finished with status 'done'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.3677424Z Collecting PyYAML==6.0.3 (from ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.3998525Z   Downloading pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.4 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.4185021Z Collecting diff-cover==9.7.2 (from ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.4277836Z   Downloading diff_cover-9.7.2-py3-none-any.whl.metadata (18 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.4419861Z Collecting unidiff==0.7.5 (from ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.4517561Z   Downloading unidiff-0.7.5-py2.py3-none-any.whl.metadata (4.6 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.4670735Z Collecting jsonyx==2.4.0 (from ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.4782328Z   Downloading jsonyx-2.4.0.tar.gz (58 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:51.4938005Z   Installing build dependencies: started
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.4283097Z   Installing build dependencies: finished with status 'done'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.4287976Z   Getting requirements to build wheel: started
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.7100357Z   Getting requirements to build wheel: finished with status 'done'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.7106476Z   Preparing metadata (pyproject.toml): started
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.8408815Z   Preparing metadata (pyproject.toml): finished with status 'done'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.8550222Z Collecting mutmut==3.8.0 (from ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.8643294Z   Downloading mutmut-3.8.0-py3-none-any.whl.metadata (23 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.8806541Z Collecting tomlkit==0.15.2 (from ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.8885969Z   Downloading tomlkit-0.15.2-py3-none-any.whl.metadata (3.4 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.9031258Z Collecting Jinja2>=2.7.1 (from diff-cover==9.7.2->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.9107332Z   Downloading jinja2-3.1.6-py3-none-any.whl.metadata (2.9 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.9266231Z Collecting Pygments<3.0.0,>=2.19.1 (from diff-cover==9.7.2->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.9350550Z   Downloading pygments-2.21.0-py3-none-any.whl.metadata (2.5 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.9751499Z Collecting chardet>=3.0.0 (from diff-cover==9.7.2->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.9829550Z   Downloading chardet-7.7.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (10 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:52.9979453Z Collecting pluggy<2,>=0.13.1 (from diff-cover==9.7.2->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.0061651Z   Downloading pluggy-1.7.0-py3-none-any.whl.metadata (5.0 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.0213493Z Collecting click>=8.4.2 (from mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.0295170Z   Downloading click-8.5.0-py3-none-any.whl.metadata (2.6 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.2927447Z Collecting coverage>=7.3.0 (from mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.3042812Z   Downloading coverage-7.17.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (8.1 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.3442714Z Collecting libcst>=1.9.0 (from mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.3533868Z   Downloading libcst-1.9.0-cp312-cp312-manylinux_2_28_x86_64.whl.metadata (15 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.3743559Z Collecting pytest>=6.2.5 (from mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.3841732Z   Downloading pytest-9.1.1-py3-none-any.whl.metadata (7.6 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.4176162Z Collecting setproctitle>=1.3.7 (from mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.4258069Z   Downloading setproctitle-1.3.8-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (10 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.4495746Z Collecting textual>=1.0.0 (from mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.4576306Z   Downloading textual-8.2.8-py3-none-any.whl.metadata (9.1 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.5137022Z Collecting MarkupSafe>=2.0 (from Jinja2>=2.7.1->diff-cover==9.7.2->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.5239573Z   Downloading markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.7 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.5370574Z Collecting iniconfig>=1.0.1 (from pytest>=6.2.5->mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.5473089Z   Downloading iniconfig-2.3.1-py3-none-any.whl.metadata (2.8 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.5621955Z Collecting packaging>=22 (from pytest>=6.2.5->mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.5712760Z   Downloading packaging-26.3-py3-none-any.whl.metadata (3.5 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.5867547Z Collecting markdown-it-py>=2.1.0 (from markdown-it-py[linkify]>=2.1.0->textual>=1.0.0->mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.5947887Z   Downloading markdown_it_py-4.2.0-py3-none-any.whl.metadata (7.4 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.6093514Z Collecting mdit-py-plugins (from textual>=1.0.0->mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.6189296Z   Downloading mdit_py_plugins-0.6.1-py3-none-any.whl.metadata (2.9 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.6367787Z Collecting platformdirs<5,>=3.6.0 (from textual>=1.0.0->mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.6445624Z   Downloading platformdirs-4.13.5-py3-none-any.whl.metadata (5.5 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.6657923Z Collecting rich>=14.2.0 (from textual>=1.0.0->mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.6738351Z   Downloading rich-15.0.0-py3-none-any.whl.metadata (18 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.6913364Z Collecting typing-extensions<5.0.0,>=4.4.0 (from textual>=1.0.0->mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.7000535Z   Downloading typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.7131514Z Collecting mdurl~=0.1 (from markdown-it-py>=2.1.0->markdown-it-py[linkify]>=2.1.0->textual>=1.0.0->mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.7217299Z   Downloading mdurl-0.1.2-py3-none-any.whl.metadata (1.6 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.7358112Z Collecting linkify-it-py<3,>=1 (from markdown-it-py[linkify]>=2.1.0->textual>=1.0.0->mutmut==3.8.0->ci-workflows==0.1.0)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.7440332Z   Downloading linkify_it_py-2.2.0-py3-none-any.whl.metadata (8.6 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.7568049Z Downloading diff_cover-9.7.2-py3-none-any.whl (56 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.7667351Z Downloading mutmut-3.8.0-py3-none-any.whl (81 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.7778595Z Downloading pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (807 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8014427Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 807.9/807.9 kB 42.1 MB/s  0:00:00
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8094750Z Downloading tomlkit-0.15.2-py3-none-any.whl (52 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8186946Z Downloading unidiff-0.7.5-py2.py3-none-any.whl (14 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8279056Z Downloading pluggy-1.7.0-py3-none-any.whl (27 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8375334Z Downloading pygments-2.21.0-py3-none-any.whl (1.3 MB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8474125Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.3/1.3 MB 120.6 MB/s  0:00:00
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8567998Z Downloading chardet-7.7.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (1.7 MB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8644455Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.7/1.7 MB 235.4 MB/s  0:00:00
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8783373Z Downloading click-8.5.0-py3-none-any.whl (125 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.8891483Z Downloading coverage-7.17.0-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (261 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9091616Z Downloading jinja2-3.1.6-py3-none-any.whl (134 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9190501Z Downloading libcst-1.9.0-cp312-cp312-manylinux_2_28_x86_64.whl (2.3 MB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9328013Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.3/2.3 MB 180.8 MB/s  0:00:00
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9413762Z Downloading markupsafe-3.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (22 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9513303Z Downloading pytest-9.1.1-py3-none-any.whl (386 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9622995Z Downloading iniconfig-2.3.1-py3-none-any.whl (7.6 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9715032Z Downloading packaging-26.3-py3-none-any.whl (129 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9823091Z Downloading setproctitle-1.3.8-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (32 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9915327Z Downloading textual-8.2.8-py3-none-any.whl (731 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:53.9953871Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 731.4/731.4 kB 202.5 MB/s  0:00:00
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.0039674Z Downloading platformdirs-4.13.5-py3-none-any.whl (32 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.0134304Z Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.0232309Z Downloading markdown_it_py-4.2.0-py3-none-any.whl (91 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.0342863Z Downloading mdurl-0.1.2-py3-none-any.whl (10.0 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.0442338Z Downloading linkify_it_py-2.2.0-py3-none-any.whl (21 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.0564824Z Downloading rich-15.0.0-py3-none-any.whl (310 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.0688549Z Downloading mdit_py_plugins-0.6.1-py3-none-any.whl (66 kB)
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.1152154Z Building wheels for collected packages: ci-workflows, jsonyx
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.1157269Z   Building editable for ci-workflows (pyproject.toml): started
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2668605Z   Building editable for ci-workflows (pyproject.toml): finished with status 'done'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2674139Z   /tmp/pip-build-env-i31grv9q/overlay/lib/python3.12/site-packages/setuptools/command/editable_wheel.py:351: BuildBackendWarning: Editable installation.
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2674983Z   !!
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2675400Z   
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2675758Z           ********************************************************************************
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2676395Z           Please be careful with folders in your working directory with the same
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2677263Z           name as your package as they may take precedence during imports.
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2677747Z           ********************************************************************************
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2678133Z   
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2678387Z   !!
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2678738Z     with strategy, WheelFile(wheel_path, "w") as wheel_obj:
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2679617Z   Created wheel for ci-workflows: filename=ci_workflows-0.1.0-0.editable-py3-none-any.whl size=3135 sha256=65461e71d3426bb88caee111e78b6302916d3c9b66b0e6da080a3f616a055e5f
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2680796Z   Stored in directory: /tmp/pip-ephem-wheel-cache-y6s87ers/wheels/4e/b0/7c/346dce789f5d189f37e782a73f675366e6d35a6ea1626664d3
+python / checks	UNKNOWN STEP	2026-12-09T18:31:54.2693599Z   Building wheel for jsonyx (pyproject.toml): started
+python / checks	UNKNOWN STEP	2026-12-09T18:31:59.1287201Z   Building wheel for jsonyx (pyproject.toml): finished with status 'done'
+python / checks	UNKNOWN STEP	2026-12-09T18:31:59.1292033Z   Created wheel for jsonyx: filename=jsonyx-2.4.0-cp312-cp312-linux_x86_64.whl size=163918 sha256=86daaaa506d98899f30f1e988b6fa9118518c97fdf180faf2de9d9e2d28296da
+python / checks	UNKNOWN STEP	2026-12-09T18:31:59.1293167Z   Stored in directory: /home/runner/.cache/pip/wheels/02/7f/ab/0d20b721f6d0b265dedb2385113dee2dc6d342858b80a89b46
+python / checks	UNKNOWN STEP	2026-12-09T18:31:59.1307143Z Successfully built ci-workflows jsonyx
+python / checks	UNKNOWN STEP	2026-12-09T18:31:59.1664925Z Installing collected packages: unidiff, typing-extensions, tomlkit, setproctitle, PyYAML, Pygments, pluggy, platformdirs, packaging, mdurl, MarkupSafe, linkify-it-py, jsonyx, iniconfig, coverage, click, chardet, pytest, markdown-it-py, libcst, Jinja2, rich, mdit-py-plugins, diff-cover, textual, ci-workflows, mutmut
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.2332582Z 
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.2350695Z Successfully installed Jinja2-3.1.6 MarkupSafe-3.0.4 PyYAML-6.0.3 Pygments-2.21.0 chardet-7.7.0 ci-workflows-0.1.0 click-8.5.0 coverage-7.17.0 diff-cover-9.7.2 iniconfig-2.3.1 jsonyx-2.4.0 libcst-1.9.0 linkify-it-py-2.2.0 markdown-it-py-4.2.0 mdit-py-plugins-0.6.1 mdurl-0.1.2 mutmut-3.8.0 packaging-26.3 platformdirs-4.13.5 pluggy-1.7.0 pytest-9.1.1 rich-15.0.0 setproctitle-1.3.8 textual-8.2.8 tomlkit-0.15.2 typing-extensions-4.16.0 unidiff-0.7.5
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3307586Z ##[group]Run bash .ci-workflows/scripts/workflow-glue.sh checks-python
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3308105Z ^[[36;1mbash .ci-workflows/scripts/workflow-glue.sh checks-python^[[0m
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3325579Z shell: /usr/bin/bash -e {0}
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3325839Z env:
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3326104Z   pythonLocation: /opt/hostedtoolcache/Python/3.12.16/x64
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3326492Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib/pkgconfig
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3327082Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3327445Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3327791Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.12.16/x64
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3328161Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.12.16/x64/lib
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3328474Z   TESTS_RESULT: failure
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3328723Z   PLAN_RESULT: success
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3328963Z   MUTATE_RESULT: skipped
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3329309Z   REPOSITORY_PRIVATE: false
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3329975Z   PLAN_SKIPPED: no Python function changed
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.3330270Z ##[endgroup]
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.6421862Z tests job ended failure
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.6564074Z ##[error]Process completed with exit code 1.
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.6655915Z Post job cleanup.
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7291660Z [command]/usr/bin/git version
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7321921Z git version 2.56.1
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7344331Z Temporarily overriding HOME='/home/runner/work/_temp/1d4decdf-eeec-4b07-a996-331b8fad916f' before making global git config changes
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7345463Z Adding repository directory to the temporary git global config as a safe directory
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7349118Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/claude-config/claude-config/.ci-workflows
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7371274Z Removing SSH command configuration
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7376244Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7402038Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7611670Z Removing HTTP extra header
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7615515Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7639891Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7835423Z Removing includeIf entries pointing to credentials config files
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7841334Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7860486Z includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7861474Z includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git/worktrees/*.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7862047Z includeif.gitdir:/github/workspace/.ci-workflows/.git.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7862602Z includeif.gitdir:/github/workspace/.ci-workflows/.git/worktrees/*.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7866526Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7887874Z /home/runner/work/_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7894518Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-5ff7d9ca\-1bff\-4362\-84ec\-2d98d1fb82cd\.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7934390Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git/worktrees/*.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7950810Z /home/runner/work/_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7958096Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/claude-config/claude-config/.ci-workflows/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-5ff7d9ca\-1bff\-4362\-84ec\-2d98d1fb82cd\.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7980830Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.ci-workflows/.git.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7993182Z /github/runner_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.7998443Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.ci-workflows/.git.path \/github\/runner_temp\/git\-credentials\-5ff7d9ca\-1bff\-4362\-84ec\-2d98d1fb82cd\.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.8018530Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.ci-workflows/.git/worktrees/*.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.8032135Z /github/runner_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.8036596Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.ci-workflows/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-5ff7d9ca\-1bff\-4362\-84ec\-2d98d1fb82cd\.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.8059687Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.8231620Z Removing credentials config '/home/runner/work/_temp/git-credentials-5ff7d9ca-1bff-4362-84ec-2d98d1fb82cd.config'
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.8347264Z Post job cleanup.
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9011127Z [command]/usr/bin/git version
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9049285Z git version 2.56.1
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9077335Z Temporarily overriding HOME='/home/runner/work/_temp/3262935d-18b4-4582-8a7b-15ebeecee5f6' before making global git config changes
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9078574Z Adding repository directory to the temporary git global config as a safe directory
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9081592Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/claude-config/claude-config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9116684Z Removing SSH command configuration
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9122534Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9154774Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9448367Z Removing HTTP extra header
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9452098Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9483381Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9747688Z Removing includeIf entries pointing to credentials config files
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9759837Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9777134Z includeif.gitdir:/home/runner/work/claude-config/claude-config/.git.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9777795Z includeif.gitdir:/home/runner/work/claude-config/claude-config/.git/worktrees/*.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9778283Z includeif.gitdir:/github/workspace/.git.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9778718Z includeif.gitdir:/github/workspace/.git/worktrees/*.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9785794Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/claude-config/claude-config/.git.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9807263Z /home/runner/work/_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9836424Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/claude-config/claude-config/.git.path \/home\/runner\/work\/_temp\/git\-credentials\-0218dbb8\-543c\-46da\-b6fc\-460af0e249d8\.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9838541Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/home/runner/work/claude-config/claude-config/.git/worktrees/*.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9853340Z /home/runner/work/_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9859480Z [command]/usr/bin/git config --local --unset includeif.gitdir:/home/runner/work/claude-config/claude-config/.git/worktrees/*.path \/home\/runner\/work\/_temp\/git\-credentials\-0218dbb8\-543c\-46da\-b6fc\-460af0e249d8\.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9881193Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9897215Z /github/runner_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9901589Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git.path \/github\/runner_temp\/git\-credentials\-0218dbb8\-543c\-46da\-b6fc\-460af0e249d8\.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9922982Z [command]/usr/bin/git config --local --get-all includeif.gitdir:/github/workspace/.git/worktrees/*.path
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9938495Z /github/runner_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9943757Z [command]/usr/bin/git config --local --unset includeif.gitdir:/github/workspace/.git/worktrees/*.path \/github\/runner_temp\/git\-credentials\-0218dbb8\-543c\-46da\-b6fc\-460af0e249d8\.config
+python / checks	UNKNOWN STEP	2026-12-09T18:32:01.9966561Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+python / checks	UNKNOWN STEP	2026-12-09T18:32:02.0142577Z Removing credentials config '/home/runner/work/_temp/git-credentials-0218dbb8-543c-46da-b6fc-460af0e249d8.config'
+python / checks	UNKNOWN STEP	2026-12-09T18:32:02.0252198Z Cleaning up orphan processes

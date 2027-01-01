@@ -1,0 +1,23 @@
+{
+ "case": "R15",
+ "repo": "claude-config",
+ "run": "48373028602",
+ "sha": "41addd6c49dd2b3e19629706e8ddf02064b683cd",
+ "branch": "config/build-workflow-rules",
+ "date": "2026-12-09T18:22:31Z",
+ "title": "Bring the engineering and testing rules in line with the build workflow",
+ "failed": [
+  [
+   "python / tests",
+   [
+    "Run tests with branch coverage"
+   ]
+  ],
+  [
+   "python / checks",
+   [
+    "Judge mutation"
+   ]
+  ]
+ ]
+}
