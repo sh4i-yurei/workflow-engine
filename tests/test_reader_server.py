@@ -11,12 +11,13 @@ import runpy
 import shutil
 import signal
 import subprocess
+import tracemalloc
 
 import pytest
 
 from reader_world import MARK, World, fakes, some
 from test_secret_text import archive, real_scanner  # noqa: F401  (fixtures)
-from tools import reader_server, secret_text
+from tools import gatherer, reader_server, secret_text
 
 NAMES = None
 
@@ -949,3 +950,201 @@ def test_the_reason_for_a_bad_pattern_is_cut_to_300_characters(world, server, mo
 def test_a_folder_with_a_secrets_name_is_refused_as_a_secret_when_read(world, server):
     world.write("credentials/how-to.md", "x\n")
     assert "may hold a secret" in refused(server(), "read", path="credentials")
+
+
+# A search that found nothing really looked (context-on-demand slice 09, s1 to s6)
+
+HINT = "; use [0-9], [[:space:]] or ignore_case"
+# Our own refusal of a backslash before a letter, which doesn't rest on what grep says.
+LETTER = (
+    "bad pattern: after a backslash outside [ ] only w, W, s, S, b and B are letters grep is "
+    "sure to know, so \\d may be searched as a d; write [0-9] for a digit and [[:space:]] for a blank"
+)
+NO_FILE = "no file matches the filter"
+
+
+def test_s1_a_leading_ignore_case_flag_ignores_case(world, server):
+    path = world.write("shout.md", "the DECISION stands\n")
+    reader = server()
+    assert ok(reader, "search", pattern="(?i)decision") == f"{path}:1:the DECISION stands"
+    assert list(reader.searches.values()) == ["decision"]
+
+
+@pytest.mark.parametrize("pattern", ["(?<=a)b", "a(?i)b"])
+def test_s2_a_pattern_grep_warns_about_is_refused_with_its_words(world, server, pattern):
+    reader = server()
+    said = refused(reader, "search", pattern=pattern)
+    assert said.startswith("bad pattern: ") and "? at start of expression" in said and said.endswith(HINT)
+    assert reader.searches == {}
+
+
+def test_s2_a_backslash_and_d_is_refused_with_our_words(world, server):
+    reader = server()
+    assert refused(reader, "search", pattern=r"\d+") == LETTER
+    assert reader.searches == {}
+
+
+@pytest.mark.parametrize("glob", ["*.{md,yaml}", "{one,two}.{md,yaml}", "*.{md,{yaml,yml}}"])
+def test_s3_a_filter_with_braces_looks_in_each_choice(world, server, glob):
+    world.write("set/one.md", "zebra\n")
+    world.write("set/two.yaml", "zebra\n")
+    world.write("set/three.py", "zebra\n")
+    said = ok(server(), "search", pattern="zebra", path=str(world.alpha / "set"), glob=glob)
+    assert sorted(said.split("\n")) == [
+        f"{world.alpha / 'set/one.md'}:1:zebra",
+        f"{world.alpha / 'set/two.yaml'}:1:zebra",
+    ]
+
+
+def test_s3_braces_with_one_choice_are_part_of_the_name(world, server):
+    path = world.write("{draft}.md", "zebra\n")
+    assert ok(server(), "search", pattern="zebra", glob="{draft}.md") == f"{path}:1:zebra"
+
+
+@pytest.mark.parametrize("glob", ["*.nothing", "*.{nothing,nowhere}"])
+def test_s4_a_filter_that_no_file_matches_is_said(world, server, glob):
+    reader = server()
+    assert ok(reader, "search", pattern="proxy", glob=glob) == NO_FILE
+    assert reader.searches == {}
+
+
+def test_s4_a_filter_that_matches_files_without_the_words_finds_no_match(world, server):
+    assert ok(server(), "search", pattern="zebra", glob="*.md") == "no match"
+
+
+def test_s5_not_found_is_not_accepted_when_one_of_three_searches_was_refused(world, server):
+    reader = server()
+    for pattern in ("zebra", "giraffe", r"\d+"):
+        reader.call("search", {"pattern": pattern})
+    said = refused(reader, "answer", **reply(found=False, answer="No file says."))
+    assert "2 different" in said
+
+
+@pytest.mark.parametrize("pattern", ["[0-9]+", r"a\.b", r"\bword\b", r"\w+"])
+def test_s6_the_patterns_grep_knows_work_as_before(world, server, pattern):
+    path = world.write("line.md", "a.b word 42\n")
+    reader = server()
+    assert f"{path}:1:a.b word 42" in ok(reader, "search", pattern=pattern).split("\n")
+    assert len(reader.searches) == 1
+
+
+def test_the_search_tool_says_which_patterns_work():
+    [search] = [tool for tool in reader_server.TOOLS if tool["name"] == "search"]
+    for words in ("[0-9]", "[[:space:]]", "(?i)", "{md,yaml}"):
+        assert words in search["description"]
+
+
+def test_the_words_of_a_long_warning_are_cut_to_300_characters(world, server, monkeypatch):
+    def long_warning(args, deadline):
+        return subprocess.CompletedProcess(args, 1, "", "z" * 1000)
+
+    monkeypatch.setattr(reader_server, "grep", long_warning)
+    assert refused(server(), "search", pattern="x") == "bad pattern: " + "z" * 300 + HINT
+
+
+def test_without_a_filter_a_folder_with_nothing_in_it_has_no_match(world, server):
+    (world.alpha / "bare").mkdir()
+    assert ok(server(), "search", pattern="zebra", path=str(world.alpha / "bare")) == "no match"
+
+
+# A backslash inside square brackets, and a filter of many choices (s7 to s9)
+
+
+@pytest.mark.parametrize("pattern", [r"[\w.-]+", r"[^\d]x", r"[\s]", r"[]\d]", r"[[:alpha:]\w]", r"a\\[\d]", r"[\W]"])
+def test_s7_a_letter_or_digit_after_a_backslash_in_brackets_is_refused(world, server, pattern):
+    reader = server()
+    said = refused(reader, "search", pattern=pattern)
+    assert said.startswith("bad pattern: ")
+    for words in ("[[:alnum:]_.-]", "[0-9]", "[[:space:]]"):
+        assert words in said
+    assert reader.searches == {}
+
+
+@pytest.mark.parametrize(("pattern", "line"), [(r"[\]x]", r"back\x] here"), (r"[[:space:]\.]z", "dot .z here")])
+def test_s8_another_backslash_in_brackets_is_searched_as_written(world, server, pattern, line):
+    path = world.write("slash.md", line + "\n")
+    reader = server()
+    assert ok(reader, "search", pattern=pattern) == f"{path}:1:{line}"
+    assert len(reader.searches) == 1
+
+
+def test_s8_an_escaped_bracket_opens_no_brackets_so_the_letter_after_it_is_refused(world, server):
+    assert refused(server(), "search", pattern=r"a\[\d") == LETTER
+
+
+TOO_MANY = "too many choices in the filter"
+
+
+@pytest.mark.parametrize(
+    "glob",
+    ["{a,b}" * 7, "{a,b}" * 16, "*.{" + ",".join(map(str, range(65))) + "}"],
+    ids=["128", "65536", "65 in one"],
+)
+def test_s9_a_filter_that_opens_up_into_more_than_64_is_refused_at_once(world, server, glob):
+    reader = server()
+    assert refused(reader, "search", pattern="proxy", glob=glob) == TOO_MANY
+    assert reader.searches == {}
+
+
+def test_s9_a_filter_of_too_many_choices_is_refused_before_it_is_opened_up():
+    # 65536 names opened up would take several megabytes.
+    tracemalloc.start()
+    try:
+        with pytest.raises(gatherer.Refused, match=TOO_MANY):
+            reader_server.choices("{a,b}" * 16)
+        assert tracemalloc.get_traced_memory()[1] < 200_000
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize(
+    "glob",
+    ["*.{md,md}", "{g,g}{u,u}{i,i}{d,d}{e,e}{.,.}md", "{" + ",".join(["guide.md"] * 64) + "}"],
+    ids=["2", "64 from six groups", "64 in one"],
+)
+def test_s9_a_filter_of_up_to_64_choices_is_searched(world, server, glob):
+    assert "guide.md:2:" in ok(server(), "search", pattern="proxy", glob=glob)
+
+
+# A backslash before a letter, whatever grep says about it (s10 and s11)
+
+
+@pytest.mark.parametrize("grep_warns", [True, False], ids=["with grep's warnings", "with none"])
+@pytest.mark.parametrize("pattern", [r"\d+", r"\D", r"a\[\d", r"\z", r"\X", r"x\\\d"])
+def test_s10_an_unknown_letter_after_a_backslash_is_refused_before_grep_is_asked(
+    world, server, monkeypatch, pattern, grep_warns
+):
+    asked = []
+    real_grep = reader_server.grep
+
+    def stand_in(args, deadline):
+        asked.append(args)
+        done = real_grep(args, deadline)
+        if not grep_warns:
+            done.stderr = ""
+        return done
+
+    monkeypatch.setattr(reader_server, "grep", stand_in)
+    reader = server()
+    assert refused(reader, "search", pattern=pattern) == LETTER
+    assert reader.searches == {} and asked == []
+
+
+@pytest.mark.parametrize(
+    ("pattern", "line"),
+    [
+        (r"\w+", "word"),
+        (r"\W", "a b"),
+        (r"\sx", "a x"),
+        (r"\S", "word"),
+        (r"\bword\b", "a word here"),
+        (r"\Bx", "ax"),
+        (r"(a)\1", "baa"),
+        (r"a\.b", "a.b"),
+        (r"a\\d", r"a\d"),
+    ],
+)
+def test_s11_the_escapes_grep_documents_are_searched(world, server, pattern, line):
+    path = world.write("set/line.md", line + "\n")
+    reader = server()
+    assert ok(reader, "search", pattern=pattern, path=str(path)) == f"{path}:1:{line}"

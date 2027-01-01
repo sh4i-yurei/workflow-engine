@@ -963,6 +963,11 @@ printed so you can judge it. `NOT ANSWERED` means no checked answer, with the re
 non-zero exit. The quoted lines are real, but the words above them are the model's, so check
 that the lines support them.
 
+Patterns are those of GNU `grep -E`. A leading `(?i)` ignores case. A pattern that grep would
+misread, such as one with `\d`, or with `\w` inside square brackets, is refused. A file filter
+that matches no file is reported as that, and one whose braces open into more than 64 is
+refused. None of these counts as a search, so a `NOT FOUND` rests on searches that looked.
+
 The search compares bytes. A `.` doesn't match an accented letter, and ignoring case works for
 plain letters only, so a `NOT FOUND` about a word such as "grün" deserves a second look.
 

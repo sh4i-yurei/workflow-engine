@@ -1952,19 +1952,19 @@
 - mutant: tools.reader_server.xǁReaderǁheld_in__mutmut_9
   reason: >-
     Only the first part of the split is used, however many splits are made.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_63
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_81
   reason: >-
     With names only, the lines of context are never shown.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_65
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_83
   reason: >-
     With names only, the lines of context are never shown.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_94
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_112
   reason: >-
     The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_99
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_117
   reason: >-
     The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
-- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_100
+- mutant: tools.reader_server.xǁReaderǁsearch__mutmut_118
   reason: >-
     The change is to the wording of a message or a label that a model or a person reads. Only a case that repeats the sentence could notice it.
 - mutant: tools.reader_server.xǁReaderǁmatches__mutmut_17

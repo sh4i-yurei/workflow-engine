@@ -32,6 +32,26 @@ SEARCHES_NEEDED = 3
 NOT_RECORDED = "[not recorded: it couldn't be checked]"
 TOO_LARGE = "too large to check for secrets"
 SKIPPED = (".git", "node_modules")
+# Said with a warning of grep's, which takes what it warns about as plain letters.
+PATTERN_HINT = "use [0-9], [[:space:]] or ignore_case"
+# One escaped character, or one bracket expression with what it holds: a ] first in it is
+# itself, and so is everything up to the ] of [:space:] and its kind.
+ESCAPE_OR_BRACKETS = re.compile(
+    r"\\.|\[\^?\]?(?:\[:[a-z]*:\]|\[\.[^]]*\.\]|\[=[^]]*=\]|[^]])*\]", re.DOTALL
+)
+# grep warns about none of these: in brackets the backslash is a character of its own.
+ESCAPE_IN_BRACKETS = (
+    "bad pattern: inside [ ] a backslash is a plain character, so \\w there is a backslash "
+    "or a w; write [[:alnum:]_.-], [0-9] or [[:space:]]"
+)
+# Outside brackets, GNU grep documents \\w, \\s, \\b and their capitals. Another letter there is
+# warned about by some builds of grep and not by others, so it is refused here.
+ESCAPED_LETTER = (
+    "bad pattern: after a backslash outside [ ] only w, W, s, S, b and B are letters grep is "
+    "sure to know, so \\d may be searched as a d; write [0-9] for a digit and [[:space:]] for a blank"
+)
+# The most file filters one with braces may stand for.
+FILTER_CHOICES = 64
 
 
 class Reader:
@@ -117,15 +137,27 @@ class Reader:
         glob=None,
     ):
         deadline = time.monotonic() + SEARCH_SECONDS
+        # Models write this often, and grep would look for the letter i.
+        if pattern.startswith("(?i)"):
+            pattern, ignore_case = pattern.removeprefix("(?i)"), True
         flags = ["-E", "-i"] if ignore_case else ["-E"]
         where = [self.locate(path, folder=True)[1]] if path else self.roots
+        if escapes_a_letter(pattern):
+            raise gatherer.Refused(ESCAPED_LETTER)
         probe = grep([*flags, "-e", pattern, "--", os.devnull], deadline)
         if probe.returncode > 1:
             raise gatherer.Refused(f"bad pattern: {probe.stderr.strip()[:300]}")
+        if probe.stderr:
+            raise gatherer.Refused(f"bad pattern: {probe.stderr.strip()[:300]}; {PATTERN_HINT}")
+        if escapes_in_brackets(pattern):
+            raise gatherer.Refused(ESCAPE_IN_BRACKETS)
         args = ["-rIlZ", *flags, *(f"--exclude-dir={name}" for name in SKIPPED)]
         if glob:
-            args.append(f"--include={glob}")
-        done = grep([*args, "-e", pattern, "--", *map(str, where)], deadline)
+            args += [f"--include={each}" for each in choices(glob)]
+        def listing(wanted):
+            return grep([*args, "-e", wanted, "--", *map(str, where)], deadline)
+
+        done = listing(pattern)
         matched = []
         for name in dict.fromkeys(done.stdout.split("\0")[:-1]):
             try:
@@ -148,8 +180,11 @@ class Reader:
         # file unexamined didn't run to the end.
         if not notes and not path and not glob:
             self.searches.setdefault("".join(pattern.lower().split()), pattern)
-        text = cut("\n".join(result), "narrow the pattern or the path")
-        return "\n".join([text or "no match", *notes]) + held_note(held)
+        text = cut("\n".join(result), "narrow the pattern or the path") or "no match"
+        # The empty pattern lists every file the filter lets through that has a line.
+        if glob and not done.stdout and not listing("").stdout:
+            text = "no file matches the filter"
+        return "\n".join([text, *notes]) + held_note(held)
 
     def matches(self, paths, flags, pattern, around, files_only, deadline):
         """What these files show for the pattern, as they read after the secret check.
@@ -375,6 +410,43 @@ def split_lines(text):
     return text.removesuffix("\n").split("\n") if text else []
 
 
+def escapes_in_brackets(pattern):
+    """Whether a letter or digit follows a backslash inside square brackets."""
+    return any(
+        found[0].startswith("[") and re.search(r"\\[a-zA-Z0-9]", found[0])
+        for found in ESCAPE_OR_BRACKETS.finditer(pattern)
+    )
+
+
+def escapes_a_letter(pattern):
+    """Whether a backslash outside square brackets stands before a letter grep may not know."""
+    return any(
+        re.fullmatch(r"\\[a-zA-Z]", found[0]) and found[0][1] not in "wWsSbB"
+        for found in ESCAPE_OR_BRACKETS.finditer(pattern)
+    )
+
+
+def choices(glob):
+    """The file filters that one with braces stands for, as a shell opens it up.
+
+    One that stands for more than FILTER_CHOICES is refused before it is opened up.
+    """
+    closed, opened = [glob], []
+    while closed:
+        name = closed.pop()
+        braces = re.search(r"\{([^{}]*,[^{}]*)\}", name)
+        if not braces:
+            opened.append(name)
+            continue
+        each = braces[1].split(",")
+        # Every name not yet opened up stands for one filter or more.
+        if len(closed) + len(opened) + len(each) > FILTER_CHOICES:
+            raise gatherer.Refused("too many choices in the filter")
+        before, after = name[: braces.start()], name[braces.end() :]
+        closed += [before + choice + after for choice in each]
+    return opened
+
+
 def stopped():
     return gatherer.Refused(f"the search was stopped after {SEARCH_SECONDS} seconds")
 
@@ -479,7 +551,9 @@ TOOLS = [
         "name": "search",
         "description": "Search file text with an extended regular expression. Returns "
         "path:line:text. With no path and no glob it searches every folder. It skips "
-        ".git and node_modules.",
+        ".git and node_modules. Patterns are GNU grep -E: write [0-9] and [[:space:]], "
+        "not \\d or (?...), except a leading (?i) to ignore case, and no backslash before "
+        "a letter or digit inside [ ]. A glob filters by file name, such as *.{md,yaml}.",
         "inputSchema": {
             "type": "object",
             "properties": {
