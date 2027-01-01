@@ -1004,6 +1004,8 @@ those tools don't stand in your context.
 ```bash
 helper                      # lists the helpers
 helper web-reader "What does https://keepbreath.ing say about how long it has been up?"
+helper install browser      # once: puts the browser in place
+helper browser "Does the contact form work on a phone?" --site https://keepbreath.ing
 ```
 
 `web-reader` reads pages and searches the web through Firecrawl. The answer is printed with its
@@ -1013,6 +1015,26 @@ seconds, at most three run at once, and one call spends at most 20 Firecrawl cre
 twelfth tool call of a run on, the model can only answer, so that it still has turns to do it. A
 run that uses up its 16 turns all the same says so and names the pages it read. The command exits
 0 for an answer, 1 for a failure, 2 for a wrong or refused call and 3 when the time ran out.
+
+`browser` opens a page in a headless browser, uses it and looks at it, and says what a visitor
+meets. It prints the answer, the paths and sizes of the pictures it took (the first ten, kept
+for a day under `/tmp/claude-<uid>/helper-pictures/`), the hosts the page asked for and wasn't
+allowed, and any named site that couldn't be reached.
+
+The browser reaches only the sites that `--site` names, each as `http://host` or `https://host`
+with a port if it isn't the usual one. A page's path goes in the task. Sites of this computer
+and sites on the internet can't stand in one call, private networks are refused, and on this
+computer the ports 22, 53, 631, 4318, 7433, 8499 and 32768 to 60999 are closed, so start a test
+server below 32768.
+
+The browser runs in a sandbox with no network, no home folder and no repository, with 1 GB of
+memory. Its only way out is a gate that connects to the named sites. A picture of a full page is
+taken only up to 8,000 pixels a side. A call ends within 110 seconds and 30 turns; a run that
+used up its turns prints what it had and exits 3. At most two run at once.
+
+`helper install browser` downloads Playwright MCP and Chrome Headless Shell, in the versions
+that `agents/helpers/browser/` names, into `~/.local/share/openrig-helpers/browser/` (about 310
+MB). To undo it, remove that folder.
 
 A task that holds a secret is refused. Each call adds a line to
 `~/.openrig/state/helpers/YYYY-MM-DD.jsonl`, kept for 30 days. Firecrawl's key is the Vaultwarden
