@@ -63,6 +63,7 @@ class Laptop:
 def laptop(tmp_path, monkeypatch):
     from tools import job_pane
 
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGPIPE, signal.SIGXFSZ)}
     made = Laptop(tmp_path)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -79,6 +80,8 @@ def laptop(tmp_path, monkeypatch):
     )
     made.others = []
     yield made
+    for sig, handler in handlers.items():
+        signal.signal(sig, handler)
     for process in made.others:
         process.kill()
         process.wait()
@@ -421,8 +424,8 @@ def test_a_heavy_job_inside_a_heavy_job_starts_at_once(pane, capsys):
     folder.mkdir(parents=True)
     mine = {
         "label": "outer",
-        "pid": os.getppid(),
-        "born": born(os.getppid()),
+        "pid": os.getpid(),
+        "born": born(os.getpid()),
         "asked": 1,
         "started": 2,
     }
