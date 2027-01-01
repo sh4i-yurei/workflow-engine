@@ -2462,6 +2462,8 @@ def test_l2_a_launch_at_the_limit_raises_a_row_and_the_next_seat_is_woken(
     [body] = world.bodies
     assert "It failed with exit code 124." in body
     assert no_answer("launch") in body
+    # Nothing is tried again: the first call may have worked.
+    assert [call[:3] for call in world.calls].count(["launch", "a", "pod.x"]) == 1
 
 
 def test_l3_a_stop_at_the_limit_is_reported_and_the_pass_goes_on(world, capsys, monkeypatch):

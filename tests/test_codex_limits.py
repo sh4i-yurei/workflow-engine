@@ -1954,6 +1954,8 @@ def test_l7_a_move_at_the_limit_is_noted_and_the_next_seat_is_moved(setup, capsy
     out, err = capsys.readouterr()
     assert err == f"Refused {SEAT} to claude-code: {text}\n"
     assert "Moved p-other@r to claude-code" in out
+    # Nothing is tried again: the first call may have worked.
+    assert [call[1:4] for call in rig.calls].count(["seat", "set-runtime", SEAT]) == 1
 
 
 def test_l8_every_call_of_rig_has_a_limit_of_180_seconds(setup):
