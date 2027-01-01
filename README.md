@@ -237,10 +237,13 @@ It follows two rules.
   the tool looks past the stops `rigs-up` records there to the stop before them. A seat
   stopped by hand stays down. A wake that fails is tried once more at the end of the
   pass, 20 seconds after the failure at the earliest. The tool reads the seat first: one
-  that runs by now isn't launched again and only gets the message. When the second try
-  fails too, the tool raises one row for Operator naming the seat, both failed commands
-  with their errors and the cause of the wake. When the seat can't be read, the pass
-  ends with exit 1 and writes no row. The next pass tries again.
+  that runs by now isn't launched again and only gets the message. One that runs but
+  whose start ended as `attention_required` or `failed` gets no message, and the row
+  goes to Operator at once with the first error. A seat that somebody else has stopped
+  since is left alone, with a line in the journal. When the second try fails too, the
+  tool raises one row for Operator naming the seat, both failed commands with their
+  errors and the cause of the wake. When the seat can't be read, the pass ends with
+  exit 1 and writes no row. The next pass tries again.
 
 A Pi seat with parked rows is never stopped. Pi can take its reminders on the queue
 instead of in its pane, so a timer that fires at a stopped Pi seat might never show up as
