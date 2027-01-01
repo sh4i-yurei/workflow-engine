@@ -529,16 +529,35 @@ def packet(info, log):
     return "\n".join(out)
 
 
+def checked_names(info):
+    """The title and the names of the failed jobs and steps, checked for secrets like every other text on the page."""
+    texts = [info["title"]]
+    for job, steps_there in info["failed"]:
+        texts += [job, *steps_there]
+    masked = iter(checked_all(texts))
+    title = next(masked)
+    failed = [
+        [next(masked), [next(masked) for _ in steps_there]]
+        for _, steps_there in info["failed"]
+    ]
+    return {**info, "title": title, "failed": failed}
+
+
 def render(info, log, tree, diff):
     """Build the measured page from individually checked inputs."""
+    info = checked_names(info)
     return page(packet(info, checked(log)), sources(Path(tree)), checked(diff))
 
 
 def gh(*args):
-    result = subprocess.run(["gh", *args], capture_output=True, text=True, check=False)
+    result = subprocess.run(["gh", *args], capture_output=True, check=False)
+    # A log can hold any bytes, and one that isn't UTF-8 must not cost the page.
+    output, error = (
+        raw.decode(errors="replace") for raw in (result.stdout, result.stderr)
+    )
     if result.returncode:
-        raise PageError(result.stderr.strip() or result.stdout.strip() or "gh failed")
-    return result.stdout
+        raise PageError(error.strip() or output.strip() or "gh failed")
+    return output
 
 
 def git(checkout, *args):
@@ -657,7 +676,13 @@ def page_for_run(repo, run, checkout, attempt=None):
         raise PageError(f"run {run} has no log: gh returned no log")
     base = change_base(checkout, commit)
     # The page's rules read git's plain form, whatever the user's own diff settings are.
-    plain = ("--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/")
+    plain = (
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    )
     diff = git(checkout, "diff", *plain, base, commit).decode(errors="replace")
     info = {
         "repo": repo.split("/", 1)[-1],
