@@ -1325,7 +1325,10 @@ def test_two_notes_for_a_pod_are_both_named(world):
     parts = ["project", "standing", "next-items", "charter", "decisions", "buildlogs"]
     assert names(out, "COULD NOT READ: ") == parts
     for name in parts:
-        assert f"{second} and {world.note} both match pod {POD}" in part(out, name)
+        # The brief shortens a part to its limit, and both paths grow with the
+        # temporary folder's, so read each part whole.
+        whole = world.brief("--part", name)
+        assert f"{second} and {world.note} both match pod {POD}" in whole
 
 
 def test_the_charters_titles(world):
