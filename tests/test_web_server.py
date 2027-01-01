@@ -43,13 +43,14 @@ class OverItsLimit(BaseException):
 
 @pytest.fixture(autouse=True)
 def limit():
-    """Each case here ends in seconds; one that goes round for ever fails instead of hanging."""
+    """No case here needs more than a second or two. One that goes round for ever fails after
+    five, well inside the time mutation testing gives it, and fails instead of hanging."""
 
     def over(*_):
         raise OverItsLimit
 
     before = signal.signal(signal.SIGALRM, over)
-    signal.alarm(20)
+    signal.alarm(5)
     yield
     signal.alarm(0)
     signal.signal(signal.SIGALRM, before)
@@ -122,6 +123,9 @@ class Firecrawl:
             return
         if method == "initialize":
             reply = {"result": {"protocolVersion": "2025-06-18", "capabilities": {}}}
+        elif method == "tools/list" and sum(b["method"] == method for _, b in self.seen) > 20:
+            # A caller that doesn't pass the cursor on would ask for the first page for ever.
+            reply = {"error": {"code": -32000, "message": "asked for the list again and again"}}
         elif method == "tools/list":
             start = int(body["params"].get("cursor", 0))
             more = {"nextCursor": str(start + 6)} if start + 6 < len(self.tools) else {}
@@ -1116,3 +1120,25 @@ def test_an_answer_is_read_however_it_is_laid_out(web, firecrawl, sent):
 
     firecrawl.fault = laid_out
     assert ok(web, "firecrawl_map", url=PAGE) == named("laid out")
+
+
+def test_an_answer_that_trickles_in_is_given_up_after_its_time_in_all(web, firecrawl, monkeypatch):
+    monkeypatch.setattr(web_server, "REQUEST_SECONDS", 0.5)
+    web.call("firecrawl_map", {"url": PAGE})
+
+    def trickle(request, body):
+        # Each piece comes well in time for the connection; the whole answer doesn't.
+        message = json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": text_result("late")})
+        request.send_response(200)
+        request.end_headers()
+        for piece in [" "] * 10 + [message]:
+            if firecrawl.over.wait(0.15):
+                return
+            try:
+                request.wfile.write(piece.encode())
+                request.wfile.flush()
+            except OSError:
+                return
+
+    firecrawl.fault = trickle
+    assert refused(web, "firecrawl_map", url=PAGE) == "Firecrawl didn't answer in 0.5 seconds"
