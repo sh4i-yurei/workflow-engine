@@ -11,13 +11,13 @@ import runpy
 import shutil
 import signal
 import subprocess
-import time
+import tracemalloc
 
 import pytest
 
 from reader_world import MARK, World, fakes, some
 from test_secret_text import archive, real_scanner  # noqa: F401  (fixtures)
-from tools import reader_server, secret_text
+from tools import gatherer, reader_server, secret_text
 
 NAMES = None
 
@@ -1042,7 +1042,7 @@ def test_without_a_filter_a_folder_with_nothing_in_it_has_no_match(world, server
 # A backslash inside square brackets, and a filter of many choices (s7 to s9)
 
 
-@pytest.mark.parametrize("pattern", [r"[\w.-]+", r"[^\d]x", r"[\s]", r"[]\d]", r"[[:alpha:]\w]", r"a\\[\d]"])
+@pytest.mark.parametrize("pattern", [r"[\w.-]+", r"[^\d]x", r"[\s]", r"[]\d]", r"[[:alpha:]\w]", r"a\\[\d]", r"[\W]"])
 def test_s7_a_letter_or_digit_after_a_backslash_in_brackets_is_refused(world, server, pattern):
     reader = server()
     said = refused(reader, "search", pattern=pattern)
@@ -1070,15 +1070,24 @@ TOO_MANY = "too many choices in the filter"
 
 @pytest.mark.parametrize(
     "glob",
-    ["{a,b}" * 7, "{a,b}" * 16, "*.{" + ",".join(map(str, range(65))) + "}", "{a,b}" * 40],
-    ids=["128", "65536", "65 in one", "a million million"],
+    ["{a,b}" * 7, "{a,b}" * 16, "*.{" + ",".join(map(str, range(65))) + "}"],
+    ids=["128", "65536", "65 in one"],
 )
 def test_s9_a_filter_that_opens_up_into_more_than_64_is_refused_at_once(world, server, glob):
     reader = server()
-    started = time.monotonic()
     assert refused(reader, "search", pattern="proxy", glob=glob) == TOO_MANY
-    assert time.monotonic() - started < 5
     assert reader.searches == {}
+
+
+def test_s9_a_filter_of_too_many_choices_is_refused_before_it_is_opened_up():
+    # 65536 names opened up would take several megabytes.
+    tracemalloc.start()
+    try:
+        with pytest.raises(gatherer.Refused, match=TOO_MANY):
+            reader_server.choices("{a,b}" * 16)
+        assert tracemalloc.get_traced_memory()[1] < 200_000
+    finally:
+        tracemalloc.stop()
 
 
 @pytest.mark.parametrize(

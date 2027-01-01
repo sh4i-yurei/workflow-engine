@@ -34,6 +34,18 @@ TOO_LARGE = "too large to check for secrets"
 SKIPPED = (".git", "node_modules")
 # Said with a warning of grep's, which takes what it warns about as plain letters.
 PATTERN_HINT = "use [0-9], [[:space:]] or ignore_case"
+# One escaped character, or one bracket expression with what it holds: a ] first in it is
+# itself, and so is everything up to the ] of [:space:] and its kind.
+ESCAPE_OR_BRACKETS = re.compile(
+    r"\\.|\[\^?\]?(?:\[:[a-z]*:\]|\[\.[^]]*\.\]|\[=[^]]*=\]|[^]])*\]", re.DOTALL
+)
+# grep warns about none of these: in brackets the backslash is a character of its own.
+ESCAPE_IN_BRACKETS = (
+    "bad pattern: inside [ ] a backslash is a plain character, so \\w there is a backslash "
+    "or a w; write [[:alnum:]_.-], [0-9] or [[:space:]]"
+)
+# The most file filters one with braces may stand for.
+FILTER_CHOICES = 64
 
 
 class Reader:
@@ -129,6 +141,8 @@ class Reader:
             raise gatherer.Refused(f"bad pattern: {probe.stderr.strip()[:300]}")
         if probe.stderr:
             raise gatherer.Refused(f"bad pattern: {probe.stderr.strip()[:300]}; {PATTERN_HINT}")
+        if escapes_in_brackets(pattern):
+            raise gatherer.Refused(ESCAPE_IN_BRACKETS)
         args = ["-rIlZ", *flags, *(f"--exclude-dir={name}" for name in SKIPPED)]
         if glob:
             args += [f"--include={each}" for each in choices(glob)]
@@ -388,13 +402,33 @@ def split_lines(text):
     return text.removesuffix("\n").split("\n") if text else []
 
 
+def escapes_in_brackets(pattern):
+    """Whether a letter or digit follows a backslash inside square brackets."""
+    return any(
+        found[0].startswith("[") and re.search(r"\\[a-zA-Z0-9]", found[0])
+        for found in ESCAPE_OR_BRACKETS.finditer(pattern)
+    )
+
+
 def choices(glob):
-    """The file filters that one with braces stands for, as a shell opens it up."""
-    braces = re.search(r"\{([^{}]*,[^{}]*)\}", glob)
-    if not braces:
-        return [glob]
-    before, after = glob[: braces.start()], glob[braces.end() :]
-    return [each for choice in braces[1].split(",") for each in choices(before + choice + after)]
+    """The file filters that one with braces stands for, as a shell opens it up.
+
+    One that stands for more than FILTER_CHOICES is refused before it is opened up.
+    """
+    closed, opened = [glob], []
+    while closed:
+        name = closed.pop()
+        braces = re.search(r"\{([^{}]*,[^{}]*)\}", name)
+        if not braces:
+            opened.append(name)
+            continue
+        each = braces[1].split(",")
+        # Every name not yet opened up stands for one filter or more.
+        if len(closed) + len(opened) + len(each) > FILTER_CHOICES:
+            raise gatherer.Refused("too many choices in the filter")
+        before, after = name[: braces.start()], name[braces.end() :]
+        closed += [before + choice + after for choice in each]
+    return opened
 
 
 def stopped():
@@ -502,8 +536,8 @@ TOOLS = [
         "description": "Search file text with an extended regular expression. Returns "
         "path:line:text. With no path and no glob it searches every folder. It skips "
         ".git and node_modules. Patterns are GNU grep -E: write [0-9] and [[:space:]], "
-        "not \\d or (?...), except a leading (?i) to ignore case. A glob filters by file "
-        "name, such as *.{md,yaml}.",
+        "not \\d or (?...), except a leading (?i) to ignore case, and no backslash before "
+        "a letter or digit inside [ ]. A glob filters by file name, such as *.{md,yaml}.",
         "inputSchema": {
             "type": "object",
             "properties": {
