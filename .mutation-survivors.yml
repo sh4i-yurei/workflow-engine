@@ -2049,3 +2049,64 @@
 - mutant: tools.way_out.xǁWayOutǁrelay__mutmut_36
   reason: >-
     It only bounds one read, and one read over TLS gives far less than either number.
+- mutant: tools.helper.x_run_session__mutmut_49
+  reason: >-
+    The two differ only when the monotonic clock reads exactly the deadline, a value no case or
+    caller can set the real clock to; one more turn of the loop then ends within its 0.1
+    seconds.
+- mutant: tools.web_server.x_refusal_in__mutmut_8
+  reason: >-
+    The search ignores case, so the pattern matches the same texts in capitals.
+- mutant: tools.web_server.x_refusal_in__mutmut_16
+  reason: >-
+    The search ignores case, so the pattern matches the same texts in capitals.
+- mutant: tools.web_server.x_read_result__mutmut_69
+  reason: >-
+    json.dumps reads ensure_ascii as true or false only, and None is as false as False.
+- mutant: tools.web_server.x_visible__mutmut_44
+  reason: >-
+    This is the place of a blank. The words looked for never start or end with a blank, and only
+    the first and last place of a match are read.
+- mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_3
+  reason: >-
+    urllib.request.Request writes every header name in its own case, whatever the case it was
+    given, so the same bytes are sent.
+- mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_4
+  reason: >-
+    urllib.request.Request writes every header name in its own case, whatever the case it was
+    given, so the same bytes are sent.
+- mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_6
+  reason: >-
+    urllib.request.Request writes every header name in its own case, whatever the case it was
+    given, so the same bytes are sent.
+- mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_7
+  reason: >-
+    urllib.request.Request writes every header name in its own case, whatever the case it was
+    given, so the same bytes are sent.
+- mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_11
+  reason: >-
+    urllib.request.Request writes every header name in its own case, whatever the case it was
+    given, so the same bytes are sent.
+- mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_12
+  reason: >-
+    urllib.request.Request writes every header name in its own case, whatever the case it was
+    given, so the same bytes are sent.
+- mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_16
+  reason: >-
+    urllib.request.Request writes every header name in its own case, whatever the case it was
+    given, so the same bytes are sent.
+- mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_19
+  reason: >-
+    urllib.request.Request writes the header name in its own case, whatever the case it was
+    given, so the same bytes are sent.
+- mutant: tools.web_server.xǁFirecrawlǁpost__mutmut_36
+  reason: >-
+    The answer's headers are looked up without regard to case.
+- mutant: tools.web_server.x_read_result__mutmut_24
+  reason: >-
+    A count that is not a whole number is read as 0 on the next line, so a default of None counts
+    the same as a default of 0.
+- mutant: tools.web_server.x_read_result__mutmut_26
+  reason: >-
+    A count that is not a whole number is read as 0 on the next line, so a default of None counts
+    the same as a default of 0.
