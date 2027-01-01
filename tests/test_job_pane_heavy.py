@@ -1,11 +1,14 @@
 """Heavy jobs of all seats wait until the laptop has room."""
 
+import io
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -72,7 +75,7 @@ def laptop(tmp_path, monkeypatch):
     monkeypatch.setattr(os, "getloadavg", lambda: (made.load, 99.0, 99.0))
     monkeypatch.setattr(os, "cpu_count", lambda: 12)
     made.cpus = None
-    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: set(range(12)))
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0: set(range(12))}[pid])
     monkeypatch.setattr(
         os,
         "sched_setaffinity",
@@ -115,7 +118,7 @@ def other(laptop, label, asked, started=None):
     return end
 
 
-def turn(laptop, monkeypatch, command=("true",)):
+def turn(laptop, monkeypatch, command=("true",), at_start=lambda: None):
     """Wait for a turn as the pane does. Returns the second the job started at."""
 
     class Became(Exception):
@@ -123,6 +126,7 @@ def turn(laptop, monkeypatch, command=("true",)):
 
     def execvp(file, words):
         laptop.ran = words
+        at_start()
         raise Became
 
     monkeypatch.setattr(os, "execvp", execvp)
@@ -256,7 +260,7 @@ def test_without_room_it_still_needs_some_memory(
     ],
 )
 def test_a_third_of_the_processors_stays_free(laptop, monkeypatch, has, gets):
-    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: has)
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0: has}[pid])
     turn(laptop, monkeypatch)
     assert laptop.cpus == (0, gets)
 
@@ -590,6 +594,18 @@ TESTS_ALONE = "pytest without a file"
         ("python3.12 -W ignore -I -m pytest", TESTS_ALONE),
         ("ci-workflows/scripts/rehearse --caller x", "the CI rehearsal"),
         ("mutmut --debug run", "mutmut run"),
+        ("x=1 pytest", TESTS_ALONE),
+        ("python -u /v/bin/mutmut run", "mutmut run"),
+        ("python -W error /v/bin/mutmut run", "mutmut run"),
+        ("python -X dev -m pytest", TESTS_ALONE),
+        ("python3 -mpytest", TESTS_ALONE),
+        ("python3 -mpytest tests/test_a.py", None),
+        ('mutmut run "tools.x*"', "mutmut run"),
+        ("mutmut \\\nrun", "mutmut run"),
+        (
+            'bash -c "\\"pytest\\" -q"',
+            TESTS_ALONE,
+        ),  # the escaped quotes of a quoted text
         # What a program behind one of them is given is no program.
         ("nice grep pytest x", None),
         ("timeout 5 grep pytest x", None),
@@ -599,6 +615,8 @@ TESTS_ALONE = "pytest without a file"
         ("uv pip install pytest", None),
         ("python3 -W pytest script.py", None),
         ("python3 -c pytest", None),
+        ("uv add pytest", None),
+        ("uv -q", None),
         ("python3", None),
         ("env", None),
         # The shell's own words.
@@ -626,6 +644,9 @@ TESTS_ALONE = "pytest without a file"
         ("vitest run --config vite.config.mjs", "vitest without a file"),
         ("pytest --deselect tests/test_a.py", TESTS_ALONE),
         ("vitest run src/a.spec.tsx", None),
+        ("pytest --ignore-glob 'tests/slow_*.py'", TESTS_ALONE),
+        ("vitest run --exclude src/slow.test.ts", "vitest without a file"),
+        ("pytest --ignore=tests/test_a.py", TESTS_ALONE),
         # Shells.
         ("bash -o pipefail -c pytest", TESTS_ALONE),
         ("bash -eo pipefail -c pytest", TESTS_ALONE),
@@ -660,6 +681,11 @@ def test_the_words_as_the_shell_reads_them(tmp_path, text, why):
         (["bash", "bytes.sh"], TESTS_ALONE),
         (["bash"], None),
         ([], None),
+        (["bash", "--norc", "do.sh"], TESTS_ALONE),
+        (["bash", "-e", "do.sh"], TESTS_ALONE),
+        (["bash", "-o", "pipefail", "do.sh"], TESTS_ALONE),
+        (["bash", "-O", "extglob", "do.sh"], TESTS_ALONE),
+        (["bash", "far.sh"], TESTS_ALONE),
     ],
 )
 def test_the_script_that_is_run(tmp_path, command, why):
@@ -672,6 +698,7 @@ def test_the_script_that_is_run(tmp_path, command, why):
         ("zsh.sh", "#!/usr/bin/zsh\npytest\n"),
         ("bare.sh", "pytest\n"),
         ("late.sh", "#" * 1024**2 + "\npytest\n"),
+        ("far.sh", "#" * 3000 + "\npytest\n"),
     ]:
         (tmp_path / name).write_text(text)
     (tmp_path / "bytes.sh").write_bytes(b"echo \xff\npytest\n")
@@ -877,3 +904,137 @@ def test_a_pane_that_goes_while_its_job_waits(
     ) == (0 if outcome else 1)
     if outcome:
         assert json.loads(capsys.readouterr().out) == {"outcome": outcome}
+
+
+@pytest.mark.parametrize(
+    "load,free,why",
+    [
+        (12.0, 5, "less than 6 GB of memory is free"),  # a load of 12 is not over 12
+        (1, 6 - 1024 / GB, "less than 6 GB of memory is free"),  # one kilobyte short
+    ],
+)
+def test_the_edges_of_the_room(laptop, monkeypatch, capsys, load, free, why):
+    laptop.load = load
+    laptop.free(free)
+    laptop.at[100] = lambda: laptop.free(9)
+    assert turn(laptop, monkeypatch) == 100
+    assert capsys.readouterr().out.startswith(f"job-pane: waits: {why}\n")
+
+
+def test_the_reason_is_said_again_at_ten_minutes(laptop, monkeypatch, capsys):
+    laptop.load = 27
+    laptop.at[601] = lambda: setattr(laptop, "load", 1)
+    assert turn(laptop, monkeypatch) == 605
+    assert capsys.readouterr().out.count("the load is over 12") == 2
+
+
+def test_each_line_is_out_before_the_job_waits_or_starts(laptop, monkeypatch):
+    """The pane's output goes through a pipe, and exec throws away what Python holds."""
+    out = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(out))
+    seen = []
+    laptop.load = 40
+
+    def room():
+        seen.append(out.getvalue())
+        laptop.load = 1
+
+    laptop.at[50] = room
+    turn(laptop, monkeypatch, at_start=lambda: seen.append(out.getvalue()))
+    waits = b"job-pane: waits: the load is over 12\n"
+    assert seen == [waits, waits + b"job-pane: starts after 50 seconds (abc)\n"]
+
+
+def test_queue_shows_a_job_while_it_waits(laptop, monkeypatch, capsys):
+    laptop.load = 40
+
+    def look():
+        capsys.readouterr()
+        assert main("queue") == 0
+        assert capsys.readouterr().out == "waits 0 min  me: 1 tests\n"
+        laptop.load = 1
+
+    laptop.at[50] = look
+    assert turn(laptop, monkeypatch) == 50
+
+
+def test_every_heavy_start_of_a_month_is_logged(laptop, monkeypatch):
+    turn(laptop, monkeypatch)
+    turn(laptop, monkeypatch)
+    assert len(log(laptop)) == 2
+
+
+@pytest.mark.parametrize("last,inside", [(600, True), (700, False)])
+def test_the_outer_job_may_be_any_ancestor(monkeypatch, last, inside):
+    """700 has ended by the time its parent is asked for."""
+    from tools import job_pane
+
+    parents = {os.getpid(): 500, 500: last}
+    if last == 600:
+        parents[600] = 1
+
+    @contextmanager
+    def tickets():
+        yield {"1.json": {"pid": 600}}
+
+    monkeypatch.setattr(job_pane, "_tickets", tickets)
+    monkeypatch.setattr(
+        job_pane,
+        "_process",
+        lambda pid: ("S", parents[pid], 7) if pid in parents else None,
+    )
+    assert job_pane._inside_heavy() is inside
+
+
+def test_the_real_chain_of_parents_is_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    (tmp_path / "job-pane").mkdir()
+    mine = {**GOOD, "label": "outer", "pid": os.getpid(), "started": 2}
+    mine["born"] = born(os.getpid())
+    (tmp_path / "job-pane/1.json").write_text(json.dumps(mine))
+    ask = "from tools import job_pane; print(job_pane._inside_heavy())"
+    said = subprocess.run(
+        # The ``:`` keeps the shell, so the ticket is two parents up.
+        ["sh", "-c", f"{shlex.quote(sys.executable)} -c {shlex.quote(ask)}; :"],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=Path(__file__).parent.parent,
+    )
+    assert said.stdout == "True\n"
+
+
+def test_a_process_may_have_any_name():
+    from tools import job_pane
+
+    code = (
+        "import time; open('/proc/self/comm', 'wb').write(b') 7 \\xff');"
+        "print(flush=True); time.sleep(30)"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", code], stdout=subprocess.PIPE
+    ) as child:
+        try:
+            child.stdout.readline()
+            stat = Path(f"/proc/{child.pid}/stat").read_bytes()
+            started = int(stat.rpartition(b")")[2].split()[19])
+            assert job_pane._process(child.pid)[1:] == (os.getpid(), started)
+        finally:
+            child.kill()
+
+
+@pytest.mark.parametrize("missing", ["--label", "--token", "--why"])
+def test_turn_needs_all_it_is_told(laptop, monkeypatch, missing):
+    def execvp(file, words):
+        raise AssertionError("the job ran")
+
+    monkeypatch.setattr(os, "execvp", execvp)
+    told = {"--label": "x", "--token": "abc", "--why": "the flag"}
+    del told[missing]
+    words = [word for pair in told.items() for word in pair]
+    assert main("turn", *words, "--now", "--", "true") == 2
+
+
+def test_the_help_names_the_reason(capsys):
+    assert main("start", "--help") == 0
+    assert "--light REASON" in capsys.readouterr().out

@@ -77,7 +77,9 @@ UV_VALUES = {
 }
 CONFIGURES = {
     "--ignore",
+    "--ignore-glob",
     "--deselect",
+    "--exclude",
     "-c",
     "--config",
 }  # a file after these isn't one to test
@@ -539,12 +541,14 @@ def _program(words):
     name = os.path.basename(words[0])
     if re.fullmatch(r"python[0-9.]*", name):
         rest = words[1:]
-        while rest and rest[0].startswith("-") and rest[0] not in ("-m", "-c"):
-            rest = rest[2 if rest[0] in ("-W", "-X") else 1 :]
-        if rest[:1] == ["-m"]:
-            return rest[1:]
-        # A tool that is run by its file, as a virtual environment's scripts are.
-        return rest if rest and os.path.basename(rest[0]) in TESTS | MUTATION else words
+        while rest and rest[0].startswith("-") and rest[0] != "-c":
+            option, rest = rest[0], rest[1:]
+            if option in ("-W", "-X"):
+                rest = rest[1:]
+            elif option.startswith("-m") and option != "-m":
+                rest = [option[2:], *rest]  # the module may be joined to its -m
+        # The module, or the file of a tool, as a virtual environment's scripts are run.
+        return rest
     if name == "uv":
         rest = _past_options(words[1:], UV_VALUES)
         return (
@@ -729,12 +733,13 @@ def _available():
 
 
 def _hold(running, first_for, now):
-    """Why the first job in line can't start yet, or None, and whether it starts without room."""
+    """Why the first job in line can't start yet, and None; or None, and whether it starts
+    without room."""
     fresh = [ticket for ticket in running if now - ticket["started"] < GAP]
     if fresh:
         return (
             f"{max(fresh, key=lambda ticket: ticket['started'])['label']} has just started",
-            False,
+            None,
         )
     load, processors, free = os.getloadavg()[0], os.cpu_count(), _available()
     if load <= processors and free >= ROOM:
@@ -743,10 +748,10 @@ def _hold(running, first_for, now):
     if late and free >= FLOOR:
         return None, True
     if load > processors and not late:
-        return f"the load is over {processors}", False
+        return f"the load is over {processors}", None
     return (
         f"less than {(FLOOR if late else ROOM) // 1024**3} GB of memory is free",
-        False,
+        None,
     )
 
 
@@ -774,7 +779,7 @@ def _turn(label, token, why, command):
                 for other, earlier in tickets.items()
             )
             if ahead:
-                first_since, reason, forced = None, f"{ahead} before it", False
+                first_since, reason = None, f"{ahead} before it"
             else:
                 first_since = first_since or now
                 running = [

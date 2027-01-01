@@ -163,7 +163,7 @@ written outside, so they work whatever the job may touch.
 A heavy job, such as a whole test suite, waits in its pane until the laptop has room: `start`
 types `job-pane turn` before the command, outside the limits, and that process becomes the job by
 `exec`, on two thirds of the processors. The tickets of heavy jobs of all seats are files in
-`job-pane/` in the user's runtime folder, each named for its process and that process's start time,
+`job-pane/` in the user's runtime folder. Each names its process and that process's start time,
 so one whose process is gone is removed.
 
 ## How work moves between seats
