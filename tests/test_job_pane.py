@@ -748,6 +748,9 @@ def test_shape_text_and_missing_herdr(fake, capsys, monkeypatch, tmp_path):
     monkeypatch.delenv("FAKE_SHAPE")
     empty = tmp_path / "empty"
     empty.mkdir()
+    # Only herdr is to be missing: the try of the job's limits needs these two.
+    (empty / "bwrap").symlink_to(fake / "bin/bwrap")
+    (empty / "true").symlink_to("/usr/bin/true")
     monkeypatch.setenv("PATH", str(empty))
     assert start() == 1
     assert capsys.readouterr().err == "job-pane: herdr not found on PATH\n"
@@ -2223,7 +2226,8 @@ def test_j2_the_end_line_and_the_exit_code_are_as_without_limits(fake, request, 
         request.getfixturevalue("real")
     done, _ = job(command)
     assert done.returncode == code, done.stderr
-    assert re.fullmatch(rf"AGENT-EXIT-\w+ rc={code}\n", Path("job.log").read_text())
+    # A shell may first say that its job was terminated, with limits and without.
+    assert re.search(rf"(\A|\n)AGENT-EXIT-\w+ rc={code}\n\Z", Path("job.log").read_text())
 
 
 J3 = "# comment\n# limits: off\n\n~/listed\n~/x\n~/with a space\n~/missing\n"
@@ -2621,3 +2625,8 @@ def test_j24_the_job_ends_when_the_panes_shell_is_killed(fake, capsys, real):
     while running(pid) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not running(pid)
+
+
+def test_j6_a_bwrap_that_cannot_be_started_starts_nothing(fake, capsys):
+    (fake / "bin/bwrap").write_text("#!/no/such/program\n")
+    assert "bwrap can't be started" in nothing_started(fake, capsys)
