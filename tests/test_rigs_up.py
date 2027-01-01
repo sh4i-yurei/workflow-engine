@@ -1617,6 +1617,8 @@ def fake_codex(fake_rig, fake_herdr, tmp_path, monkeypatch):
         hooks=hooks,
         asked=asked,
         starts=lambda: len([e for e in entries() if "pid" in e]),
+        own_sessions=lambda: [e["own_session"] for e in entries() if "own_session" in e],
+        methods=lambda: [e["method"] for e in entries() if "method" in e],
         pids=lambda: [e["pid"] for e in entries() if "pid" in e],
         path=binary,
     )
@@ -1660,6 +1662,33 @@ def test_held_seats_finish_the_start_and_name_the_changed_hook(fake_codex, fake_
     )
     assert execs == [["herdr"]]
     assert fake_codex.asked() == 1
+
+
+def test_codex_is_asked_by_its_protocol_in_a_session_of_its_own_with_nothing_on_screen(fake_codex, fake_rig, capfd):
+    set_responses, _, _ = fake_rig
+    set_responses(held(QUEUE_WORKER))
+    fake_codex.hooks(ONE_CHANGED)
+
+    assert rigs_up.main(ARGS) == 0
+
+    out, err = printed(capfd)
+    assert f"rigs-up: {CHANGED_LINE}" in out
+    assert "stand-in codex" not in err
+    assert fake_codex.own_sessions() == [True]
+    assert fake_codex.methods() == ["initialize", "initialized", "hooks/list"]
+
+
+def test_an_answer_with_no_other_message_before_it_is_read(fake_codex, fake_rig, capsys, monkeypatch):
+    set_responses, _, _ = fake_rig
+    set_responses(held(QUEUE_WORKER))
+    fake_codex.hooks(ONE_CHANGED)
+    monkeypatch.setenv("FAKE_CODEX", "quiet")
+    # A wait for a message that never comes ends here.
+    monkeypatch.setattr(rigs_up, "HOOK_LIST_SECONDS", 5)
+
+    assert rigs_up.main(SHORT) == 0
+
+    assert f"rigs-up: {CHANGED_LINE}" in printed(capsys)[0]
 
 
 def test_every_unreviewed_hook_is_listed_in_order_with_its_command_escaped(fake_codex, fake_rig, capsys):
@@ -1816,9 +1845,12 @@ def test_codex_that_cannot_tell_changes_nothing(fake_codex, fake_rig, capsys, mo
         monkeypatch.setenv("PATH", str(tmp_path))
     else:
         monkeypatch.setenv("FAKE_CODEX", fault)
+    started = time.monotonic()
 
     assert rigs_up.main(SHORT) == 1
 
+    # The silent one sleeps for 20 seconds, so this is the limit that ended it.
+    assert time.monotonic() - started < 10
     fails_as_today(execs, calls, capsys, QUEUE_WORKER)
     assert len(fake_codex.pids()) == {"silent": 2, "absent": 0}.get(fault, 1)
     deadline = time.monotonic() + 5

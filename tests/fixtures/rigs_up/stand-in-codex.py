@@ -2,10 +2,12 @@
 
 The test writes it into its own folder as `codex`, under the running interpreter. It lists the hooks of
 $HOME/.codex/hooks.json, a plain list, and writes nothing there. Like the real one, it drops an answer still
-owed when its input closes, and sends a message with no id.
+owed when its input closes, sends a message with no id, writes to standard error, and refuses an `initialize`
+without the client's name and version, and then every other question.
 
-FAKE_CODEX picks a fault: error, exit, noresult, notjson, notutf8, silent. FAKE_CODEX_LOG names a file that
-gets one line per start, with the folders of the question and the process ids that must be gone afterwards.
+FAKE_CODEX picks a fault: error, exit, noresult, notjson, notutf8, silent. With quiet it sends no message without
+an id. FAKE_CODEX_LOG names a file that gets one line per start, per message received and per question, with the
+process ids that must be gone afterwards.
 """
 
 import json
@@ -40,20 +42,39 @@ def lines():
 
 if sys.argv[1:] != ["app-server"]:
     sys.exit(f"unexpected arguments: {sys.argv[1:]}")
-note(pid=os.getpid())
+note(pid=os.getpid(), own_session=os.getsid(0) == os.getpid())
+print("stand-in codex: a line on standard error", file=sys.stderr, flush=True)
+ready = False
+
+
+def refuse(number, why):
+    send(json.dumps({"id": number, "error": {"code": -32600, "message": why}}).encode())
+
 
 for line in lines():
     message = json.loads(line)
+    note(method=message.get("method"), params=message.get("params"))
     if message.get("method") == "initialize":
         if fault == "exit":
             sys.exit(3)
+        client = (message.get("params") or {}).get("clientInfo") or {}
+        ready = "name" in client and "version" in client
+        if not ready:
+            refuse(message["id"], "Invalid request: missing field")
+            continue
         send(json.dumps({"id": message["id"], "result": {}}).encode())
-        send(json.dumps({"method": "remoteControl/status/changed", "params": {}}).encode())
+        if fault != "quiet":
+            send(json.dumps({"method": "remoteControl/status/changed", "params": {}}).encode())
     if message.get("method") == "hooks/list":
+        if not ready:
+            refuse(message["id"], "Not initialized")
+            continue
         note(cwd=os.getcwd(), cwds=message["params"]["cwds"])
         if fault == "silent":
-            note(pid=subprocess.Popen(["/bin/sleep", "600"]).pid)
-            time.sleep(600)
+            # Far longer than the lowered limit of the test, and bounded, so that nothing is left behind.
+            note(pid=subprocess.Popen(["/bin/sleep", "20"]).pid)
+            time.sleep(20)
+            sys.exit(0)
         if select.select([0], [], [], 0.05)[0]:  # nothing more is sent, so readable means closed
             sys.exit(0)
         hooks = json.loads((Path(os.environ["HOME"]) / ".codex/hooks.json").read_text())
