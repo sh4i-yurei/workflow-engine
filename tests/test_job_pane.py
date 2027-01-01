@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from datetime import datetime, timezone
 from contextlib import redirect_stderr, redirect_stdout
 import glob
 import io
@@ -13,15 +14,32 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from types import SimpleNamespace
 import uuid
+import warnings
 
 import pytest
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "job_pane"
+
+
+BWRAP = """#!/bin/sh
+{ for word in "$@"; do printf '%s\\0' "$word"; done; printf '\\036\\0'; } >> "$FAKE_HERDR_DIR/boxes"
+if [ -n "$FAKE_BWRAP_FAIL" ]; then echo "$FAKE_BWRAP_FAIL" >&2; exit 1; fi
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$@"
+"""
+
+
+def write_list(home, text):
+    folder = home / ".config/openrig-seats"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "write-folders").write_text(text)
 
 
 @pytest.fixture
@@ -82,6 +100,15 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setenv("FAKE_HERDR_DIR", str(tmp_path))
     monkeypatch.setenv("OPENRIG_SESSION_NAME", "work-system-owner@workflow-engine")
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    # A made-up home with its own list of writable folders, and a bwrap that only records
+    # what it was asked for: CI may have none that can make namespaces.
+    home = tmp_path / "home"
+    (home / "listed").mkdir(parents=True)
+    write_list(home, "~/listed\n")
+    monkeypatch.setenv("HOME", str(home))
+    stand_in = bin_dir / "bwrap"
+    stand_in.write_text(BWRAP)
+    stand_in.chmod(0o755)
     for key in list(os.environ):
         if key.startswith("FAKE_") and key != "FAKE_HERDR_DIR":
             monkeypatch.delenv(key, raising=False)
@@ -722,6 +749,9 @@ def test_shape_text_and_missing_herdr(fake, capsys, monkeypatch, tmp_path):
     monkeypatch.delenv("FAKE_SHAPE")
     empty = tmp_path / "empty"
     empty.mkdir()
+    # Only herdr is to be missing: the try of the job's limits needs these two.
+    (empty / "bwrap").symlink_to(fake / "bin/bwrap")
+    (empty / "true").symlink_to("/usr/bin/true")
     monkeypatch.setenv("PATH", str(empty))
     assert start() == 1
     assert capsys.readouterr().err == "job-pane: herdr not found on PATH\n"
@@ -2079,3 +2109,617 @@ def test_wait_takes_the_number_after_its_own_end_line(fake, capsys, pane):
     assert waited.returncode == 0
     assert json.loads(waited.stdout) == {"outcome": "finished", "rc": 4}
     assert is_open(fake, result) is (pane == "still open")
+
+
+# Slice 04: a job writes only in its seat's folders. The cases are those of the slice's table,
+# named by their number. Each runs with the stand-in bwrap, which shows what was asked for.
+# Those that need a refusal run with the real one too, where it can make namespaces.
+
+
+def real_bwrap():
+    path = "/usr/bin/bwrap"
+    return os.path.exists(path) and subprocess.run(
+        [path, "--unshare-all", "--ro-bind", "/", "/", "--bind", "/tmp", "/tmp", "true"], capture_output=True
+    ).returncode == 0
+
+
+needs_bwrap = pytest.mark.skipif(not real_bwrap(), reason="needs a bwrap that can make namespaces")
+
+
+# A bwrap that can make namespaces may still not do all that a case needs: Ubuntu's AppArmor
+# profile, as on CI's runner, lets no bwrap run inside one. So these try what the case does.
+
+
+def nests():
+    """Whether a job inside the limits can start a bwrap of its own."""
+    bwrap = shutil.which("bwrap")
+    inner = [bwrap, "--ro-bind", "/", "/", "true"]
+    return subprocess.run([bwrap, *box(), *inner], capture_output=True).returncode == 0
+
+
+def dies_with_parent():
+    """Whether a command inside the limits ends when the shell that started bwrap is killed.
+    An AppArmor profile that changes on exec can clear the signal that does it."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+        mark = Path(folder) / "pid"
+        inner = ["sh", "-c", f"echo $$ > {mark}; exec sleep 30"]
+        # The second command keeps the shell from becoming bwrap.
+        shell = subprocess.Popen(["bash", "-c", f"{shlex.join([shutil.which('bwrap'), *box(), *inner])}; true"])
+        deadline = time.monotonic() + 10
+        while not (mark.exists() and mark.read_text().strip()) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        pid = int(mark.read_text())
+        shell.kill()
+        shell.wait()
+        deadline = time.monotonic() + 5
+        while running(pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if not running(pid):
+            return True
+        os.kill(pid, signal.SIGKILL)
+        return False
+
+
+def asked(fake):
+    """The arguments of each bwrap that ran, in order."""
+    path = fake / "boxes"
+    if not path.exists():
+        return []
+    return [each.split("\0")[:-1] for each in path.read_text().split("\x1e\0") if each]
+
+
+def box(folders=(), kept=()):
+    """The whole list of mounts of one job, in order."""
+    run = f"/run/user/{os.getuid()}"
+    words = ["--ro-bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--bind", "/tmp", "/tmp", "--bind-try", run, run]
+    for folder in folders:
+        words += ["--bind", str(folder), str(folder)]
+    for file in kept:
+        words += ["--ro-bind", str(file), str(file)]
+    return [*words, "--die-with-parent", "--"]
+
+
+def job(command, extra=(), log="job.log", timeout=30):
+    """Run a job to its end: job-pane's answer, and the job's log without the end line."""
+    done = main_limited(["run", *extra, "oq8", "checks", log, "--", *command], timeout)
+    path = Path(log)
+    said = path.read_text() if path.exists() else ""
+    return done, re.sub(r"AGENT-EXIT-\w+ rc=\d+\n", "", said)
+
+
+@pytest.fixture
+def real(fake, monkeypatch):
+    """The real bwrap, and a made-up home outside /tmp, which the limits leave writable."""
+    (fake / "bin" / "bwrap").unlink()
+    home = Path(tempfile.mkdtemp(prefix="job-pane-home-", dir="/var/tmp")).resolve()
+    (home / "listed").mkdir()
+    write_list(home, "~/listed\n")
+    monkeypatch.setenv("HOME", str(home))
+    yield home
+    shutil.rmtree(home)
+
+
+def touch(*paths):
+    """A job that tries to write each path and says how it went."""
+    tries = "".join(f"touch {shlex.quote(str(path))} 2>&1 && echo wrote; " for path in paths)
+    return ("sh", "-c", tries + "true")
+
+
+def refused(said):
+    return said.count("Read-only file system")
+
+
+def limit_log(home):
+    folder = home / ".openrig/state/job-limits"
+    lines = [line for path in sorted(folder.glob("*.jsonl")) for line in path.read_text().splitlines()]
+    return [json.loads(line) for line in lines]
+
+
+def entry(line, **expected):
+    """Check every field of a line of the limits' log."""
+    line = dict(line)
+    when = datetime.fromisoformat(line.pop("time"))
+    assert abs((datetime.now(timezone.utc) - when).total_seconds()) < 60
+    assert line == {"seat": "work-system-owner@workflow-engine", "item": "oq8", "job": "checks", "reason": None, "folders": [], **expected}
+
+
+def label_of(done):
+    return json.loads(done.stdout.splitlines()[0])["label"]
+
+
+def test_j1_a_job_is_asked_into_the_listed_folders(fake):
+    home = fake / "home"
+    done, _ = job(("true",))
+    assert done.returncode == 0 and done.stderr == ""
+    mounts = box([home / "listed"])
+    assert asked(fake) == [[*mounts, "true"], [*mounts, "true"]]
+    assert label_of(done) == "work-system-owner: oq8 checks"
+    assert limit_log(home) == []
+
+
+@needs_bwrap
+def test_j1_and_j13_a_job_writes_where_it_may_and_nowhere_else(real):
+    (real / "repository").mkdir()
+    may = [real / "listed/a", Path(f"/tmp/job-pane-j1-{uuid.uuid4().hex}")]
+    may_not = [real / "in-home", real / "repository/b"]
+    try:
+        done, said = job(touch(*may, *may_not))
+        assert done.returncode == 0, done.stderr
+        assert said.count("wrote") == 2 and refused(said) == 2
+        assert all(path.exists() for path in may) and not any(path.exists() for path in may_not)
+        # j13: the whole of what the job runs is inside.
+        _, said = job(("bash", "-c", f"cd /; touch {real}/x"), log="j13.log")
+        assert refused(said) == 1 and not (real / "x").exists()
+    finally:
+        may[1].unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("command,code", [(("true",), 0), (("sh", "-c", "exit 7"), 7), (("sh", "-c", "kill -TERM $$"), 143)])
+@pytest.mark.parametrize("sandbox", ["stand-in", pytest.param("real", marks=needs_bwrap)])
+def test_j2_the_end_line_and_the_exit_code_are_as_without_limits(fake, request, sandbox, command, code):
+    if sandbox == "real":
+        request.getfixturevalue("real")
+    done, _ = job(command)
+    assert done.returncode == code, done.stderr
+    # A shell may first say that its job was terminated, with limits and without.
+    assert re.search(rf"(\A|\n)AGENT-EXIT-\w+ rc={code}\n\Z", Path("job.log").read_text())
+
+
+J3 = "# comment\n# limits: off\n\n~/listed\n~/x\n~/with a space\n~/missing\n"
+
+
+def test_j3_comments_blanks_and_missing_folders_are_passed_over(fake):
+    home = fake / "home"
+    (home / "x").mkdir()
+    (home / "with a space").mkdir()
+    write_list(home, J3)
+    done, _ = job(("true",))
+    assert done.returncode == 0, done.stderr
+    assert asked(fake)[-1] == [*box([home / "listed", home / "x", home / "with a space"]), "true"]
+    assert "limits off" not in label_of(done)
+
+
+@needs_bwrap
+def test_j3_a_folder_with_a_space_in_its_path_is_writable(real):
+    (real / "x").mkdir()
+    (real / "with a space").mkdir()
+    write_list(real, J3)
+    done, said = job(touch(real / "with a space/a", real / "x/a", real / "in-home"))
+    assert done.returncode == 0, done.stderr
+    assert said.count("wrote") == 2 and refused(said) == 1
+
+
+def test_j4_and_j22_write_adds_folders_to_one_job(fake):
+    home = fake / "home"
+    (home / "one").mkdir()
+    (home / "two").mkdir()
+    done, _ = job(("true",), ["--write", str(home / "one")])
+    assert label_of(done) == "work-system-owner: oq8 checks [+1 folder]"
+    assert asked(fake)[-1] == [*box([home / "listed", home / "one"]), "true"]
+    done, _ = job(("true",), ["--write", str(home / "one"), "--write", str(home / "two")])
+    assert label_of(done) == "work-system-owner: oq8 checks [+2 folders]"
+    assert asked(fake)[-1] == [*box([home / "listed", home / "one", home / "two"]), "true"]
+    first, second = limit_log(home)
+    entry(first, limits="more", folders=[str(home / "one")])
+    entry(second, limits="more", folders=[str(home / "one"), str(home / "two")])
+
+
+@pytest.fixture
+def kept(fake, request):
+    """A made-up home whose list keeps one file read-only in a listed folder."""
+    home = request.getfixturevalue("real") if request.param == "real" else fake / "home"
+    (home / "settings").mkdir()
+    (home / "settings/kept.json").write_text("as it was\n")
+    write_list(home, "!~/settings/kept.json\n~/listed\n~/settings\n")
+    return home
+
+
+SANDBOXES = ["stand-in", pytest.param("real", marks=needs_bwrap)]
+
+
+@pytest.mark.parametrize("kept", ["stand-in"], indirect=True)
+def test_j4_and_j14_a_kept_file_is_mounted_last(fake, kept):
+    done, _ = job(("true",), ["--write", str(kept / "settings")])
+    assert done.returncode == 0, done.stderr
+    folders = [kept / "listed", kept / "settings", kept / "settings"]
+    assert asked(fake)[-1] == [*box(folders, [kept / "settings/kept.json"]), "true"]
+
+
+@pytest.mark.parametrize("kept", SANDBOXES, indirect=True)
+@pytest.mark.parametrize("how", ["name", "link"])
+def test_j4_and_j23_write_of_a_kept_file_is_refused(fake, capsys, kept, how):
+    target = kept / "settings/kept.json"
+    if how == "link":
+        target = kept / "a-link"
+        target.symlink_to(kept / "settings/kept.json")
+    assert start(["--write", str(target)]) == 2
+    assert "is kept read-only" in capsys.readouterr().err
+    assert calls(fake) == []
+
+
+@needs_bwrap
+@pytest.mark.parametrize("kept", ["real"], indirect=True)
+def test_j14_a_kept_file_stays_whatever_the_job_tries(fake, kept):
+    file = kept / "settings/kept.json"
+    tries = (
+        f"echo changed > {file}; touch {kept}/settings/new && mv {kept}/settings/new {file}; rm -f {file}; "
+        f"touch {kept}/settings/beside && echo wrote"
+    )
+    done, said = job(("sh", "-c", tries), ["--write", str(kept / "settings")])
+    assert done.returncode == 0, done.stderr
+    assert file.read_text() == "as it was\n"
+    assert "wrote" in said and (kept / "settings/beside").exists()
+    assert len([line for line in said.splitlines() if "Read-only file system" in line or "busy" in line]) == 3, said
+
+
+def test_j4_and_j23_write_needs_a_folder_that_exists(fake, capsys):
+    assert start(["--write", str(fake / "home/none")]) == 2
+    assert capsys.readouterr().err == f"job-pane: --write {fake}/home/none: no such folder\n"
+    assert calls(fake) == []
+
+
+@pytest.mark.parametrize("value", ["/", "~", "{above}", "{link}"])
+def test_j23_write_of_the_home_folder_or_above_it_is_refused(fake, capsys, value):
+    (fake / "to-home").symlink_to(fake / "home")
+    value = value.format(above=fake, link=fake / "to-home")
+    assert start(["--write", value]) == 2
+    assert "would be no limit at all" in capsys.readouterr().err
+    assert calls(fake) == []
+
+
+def test_j23_a_relative_folder_counts_from_the_jobs_folder(fake):
+    (Path.cwd() / "sub/more").mkdir(parents=True)
+    done, _ = job(("true",), ["--cwd", "sub", "--write", "more"])
+    assert done.returncode == 0, done.stderr
+    assert asked(fake)[-1] == [*box([fake / "home/listed", Path.cwd() / "sub/more"]), "true"]
+
+
+def test_j23_write_and_no_limits_together_are_refused(fake, capsys):
+    assert start(["--write", str(fake / "home/listed"), "--no-limits", "why"]) == 2
+    assert capsys.readouterr().err == "job-pane: --write and --no-limits can't go together\n"
+    assert calls(fake) == []
+
+
+@pytest.mark.parametrize("reason", ["", " "])
+def test_j5_no_limits_needs_a_reason(fake, capsys, reason):
+    assert start(["--no-limits", reason]) == 2
+    assert capsys.readouterr().err == "job-pane: --no-limits needs a reason\n"
+    assert calls(fake) == []
+
+
+def typed_command(fake):
+    [line] = typed_lines(fake)
+    return line
+
+
+def as_today(line, body):
+    """The typed line is the one without limits, to the letter."""
+    log = shlex.quote(str(Path.cwd() / "job.log"))
+    token = re.search(r"AGENT-EXIT-(\w+)", line)[1]
+    assert line == f'{{ OPENRIG_SESSION_NAME=work-system-owner@workflow-engine {body}; }} 2>&1 | tee {log}; echo "AGENT-EXIT-{token} rc=${{PIPESTATUS[0]}}" | tee -a {log} && exit'
+
+
+def test_j5_no_limits_runs_without_bwrap_labelled_and_logged(fake, monkeypatch):
+    monkeypatch.delenv("OPENRIG_NODE_ID", raising=False)
+    done, _ = job(("true",), ["--no-limits", "an installation"])
+    assert done.returncode == 0, done.stderr
+    assert asked(fake) == []
+    as_today(typed_command(fake), "true")
+    assert label_of(done) == "work-system-owner: oq8 checks [no limits]"
+    [line] = limit_log(fake / "home")
+    entry(line, limits="none", reason="an installation")
+
+
+@pytest.mark.parametrize("broken", ["missing", "a relative line"])
+def test_j18_no_limits_works_without_a_good_list(fake, broken):
+    path = fake / "home/.config/openrig-seats/write-folders"
+    if broken == "missing":
+        path.unlink()
+    else:
+        path.write_text("relative\n")
+    done, _ = job(("true",), ["--no-limits", "the list is broken"])
+    assert done.returncode == 0 and done.stderr == ""
+
+
+def nothing_started(fake, capsys, code=1):
+    assert start() == code
+    err = capsys.readouterr().err
+    assert calls(fake) == []
+    assert "--no-limits" in err
+    return err
+
+
+@pytest.mark.parametrize("fault", ["missing", "unreadable", "not text"])
+def test_j6_a_list_that_cannot_be_read_starts_nothing(fake, capsys, fault):
+    path = fake / "home/.config/openrig-seats/write-folders"
+    path.unlink()
+    if fault == "unreadable":
+        path.mkdir()
+    if fault == "not text":
+        path.write_bytes(b"\xff\n")
+    assert str(path) in nothing_started(fake, capsys)
+
+
+def test_j6_a_missing_bwrap_starts_nothing(fake, capsys, monkeypatch):
+    (fake / "bin/bwrap").unlink()
+    monkeypatch.setenv("PATH", str(fake / "bin"))
+    assert "bwrap not found" in nothing_started(fake, capsys)
+
+
+def test_j6_a_mount_that_fails_starts_nothing_and_says_why(fake, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_BWRAP_FAIL", "bwrap: Can't mkdir /x: Permission denied")
+    assert "bwrap: Can't mkdir /x: Permission denied" in nothing_started(fake, capsys)
+    # The try had the job's own mounts.
+    assert asked(fake) == [[*box([fake / "home/listed"]), "true"]]
+
+
+@pytest.mark.parametrize("options", [[], ["--write", "more"]], ids=["plain", "with --write"])
+def test_j7_the_switch_off_runs_the_job_as_today(fake, monkeypatch, options):
+    monkeypatch.delenv("OPENRIG_NODE_ID", raising=False)
+    (Path.cwd() / "more").mkdir()
+    write_list(fake / "home", "limits: off\n~/listed\n")
+    done, _ = job(("true",), options)
+    assert done.returncode == 0 and done.stderr == ""
+    assert asked(fake) == []
+    as_today(typed_command(fake), "true")
+    assert label_of(done) == "work-system-owner: oq8 checks [limits off]"
+    [line] = limit_log(fake / "home")
+    entry(line, limits="off", folders=[str(Path.cwd() / "more")] if options else [])
+
+
+def test_j11_the_switch_is_the_first_line_and_nothing_else(fake, capsys):
+    home = fake / "home"
+    write_list(home, "limits: off\n~/listed\n")
+    done, _ = job(("true",))
+    assert "limits off" in label_of(done) and asked(fake) == []
+    write_list(home, "~/listed\n")
+    done, _ = job(("true",))
+    assert "[" not in label_of(done) and len(asked(fake)) == 2
+    (home / ".config/openrig-seats/write-folders").unlink()
+    assert start() == 1
+    write_list(home, "~/listed\nlimits: off\n")
+    assert start() == 1
+    assert "line 2: limits: off" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("sandbox", SANDBOXES)
+def test_j8_a_checked_script_runs_as_its_private_copy_inside_the_limits(fake, request, sandbox):
+    home = request.getfixturevalue("real") if sandbox == "real" else fake / "home"
+    script = marked(Path.cwd() / "apply.sh", f"touch {home}/listed/ran && echo applied\n")
+    digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    done, said = job((str(script),), ["--expect-sha256", digest])
+    assert done.returncode == 0, done.stderr
+    assert said == "applied\n" and copies(script) == set()
+    if sandbox == "stand-in":
+        assert asked(fake)[-1][:-1] == [*box([home / "listed"]), "/bin/bash"]
+        assert asked(fake)[-1][-1].startswith("/tmp/job-pane-")
+
+
+def test_j25_a_refused_start_leaves_no_private_copy(fake, capsys, monkeypatch):
+    script = marked(Path.cwd() / "apply.sh", "true\n")
+    digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    monkeypatch.setenv("FAKE_BWRAP_FAIL", "bwrap: no")
+    assert start(["--expect-sha256", digest], command=(str(script),)) == 1
+    assert copies(script) == set() and calls(fake) == []
+
+
+@pytest.mark.parametrize("sandbox", SANDBOXES)
+def test_j9_a_link_out_of_a_listed_folder_is_no_way_out(fake, request, sandbox):
+    home = request.getfixturevalue("real") if sandbox == "real" else fake / "home"
+    (home / "unlisted").mkdir()
+    (home / "listed/out").symlink_to(home / "unlisted")
+    done, said = job(touch(home / "listed/out/a"))
+    assert done.returncode == 0, done.stderr
+    if sandbox == "real":
+        assert refused(said) == 1 and not (home / "unlisted/a").exists()
+    else:
+        assert asked(fake)[-1][:-3] == box([home / "listed"])
+
+
+@pytest.mark.parametrize("sandbox", SANDBOXES)
+def test_j10_a_job_can_start_bwrap_and_reach_other_programs(fake, request, sandbox):
+    if sandbox == "real":
+        request.getfixturevalue("real")
+        if not nests():
+            pytest.skip("this bwrap lets no bwrap run inside it")
+    tool = fake / "bin/rig"
+    tool.write_text("#!/bin/sh\necho a row\n")
+    tool.chmod(0o755)
+    inner = "bwrap --ro-bind / / -- echo inner" if sandbox == "real" else "echo inner"
+    done, said = job(("sh", "-c", f"{inner} && rig queue && herdr workspace list >/dev/null && echo herdr"))
+    assert done.returncode == 0, said
+    assert said == "inner\na row\nherdr\n"
+
+
+@pytest.mark.parametrize("sandbox", SANDBOXES)
+def test_j15_the_log_is_written_outside_the_limits(fake, request, sandbox):
+    home = request.getfixturevalue("real") if sandbox == "real" else fake / "home"
+    (home / "repository").mkdir()
+    for folder in (home, home / "repository"):
+        log = folder / "job.log"
+        done, said = job(("sh", "-c", f"echo said; touch {folder}/beside 2>&1 || true"), log=str(log))
+        assert done.returncode == 0, done.stderr
+        assert log.read_text().startswith("said\n") and "AGENT-EXIT-" in log.read_text()
+        if sandbox == "real":
+            assert refused(said) == 1 and not (folder / "beside").exists()
+
+
+@pytest.mark.parametrize("sandbox", SANDBOXES)
+def test_j16_links_in_the_list_are_followed_to_their_real_place(fake, request, sandbox):
+    home = request.getfixturevalue("real") if sandbox == "real" else fake / "home"
+    (home / "real").mkdir()
+    (home / "folder").symlink_to(home / "real")
+    (home / "dangling").symlink_to(home / "nowhere")
+    (home / "elsewhere").mkdir()
+    (home / "elsewhere/file").write_text("as it was\n")
+    (home / "listed/kept").symlink_to(home / "elsewhere/file")
+    write_list(home, "~/listed\n~/folder\n~/dangling\n!~/listed/kept\n")
+    done, said = job(("sh", "-c", f"touch {home}/folder/a && echo wrote; echo changed > {home}/listed/kept; true"))
+    assert done.returncode == 0, done.stderr
+    if sandbox == "real":
+        assert "wrote" in said and refused(said) == 1
+        assert (home / "real/a").exists() and (home / "elsewhere/file").read_text() == "as it was\n"
+    else:
+        assert asked(fake)[-1][:-3] == box([home / "listed", home / "real"], [home / "elsewhere/file"])
+
+
+@pytest.mark.parametrize("text,line", [
+    ("~/listed\nrelative/path\n", "line 2: relative/path"),
+    ("~\n", "line 1: ~"),
+    ("/\n", "line 1: /"),
+    ("~/\n", "line 1: ~/"),
+    ("{above}\n", "line 1: {above}"),
+    ("~/to-home\n", "line 1: ~/to-home"),
+    ("~/listed\n!~/other/file\n", "line 2: !~/other/file"),
+    ("!~/listed/deeper/file\n~/listed\n", "line 1: !~/listed/deeper/file"),
+    ("!relative\n", "line 1: !relative"),
+    (" limits: off\n", "line 1:  limits: off"),
+    ("limits: off # x\n", "line 1: limits: off # x"),
+    ("  \n", "line 1:   "),
+])
+def test_j17_a_list_with_a_fault_refuses_every_job(fake, capsys, text, line):
+    home = fake / "home"
+    (home / "to-home").symlink_to(home)
+    write_list(home, text.format(above=fake))
+    assert line.format(above=fake) in nothing_started(fake, capsys)
+
+
+def test_j19_a_log_of_the_limits_that_cannot_be_written_is_one_warning(fake):
+    state_folder = fake / "home/.openrig/state"
+    state_folder.mkdir(parents=True)
+    (state_folder / "job-limits").write_text("a file where the folder belongs")
+    done, said = job(("echo", "ran"), ["--no-limits", "why"])
+    assert done.returncode == 0 and said == "ran\n"
+    [warning] = done.stderr.splitlines()
+    assert warning.startswith("job-pane: warning: couldn't write the log of jobs with more than the usual limits: ")
+
+
+def test_j20_the_repositorys_list_has_no_fault_and_keeps_the_limits_on(tmp_path):
+    from tools import job_pane
+
+    text = (Path(__file__).resolve().parents[1] / "rigs/write-folders").read_text()
+    home = tmp_path / "home"
+    folders, kept_files = job_pane._read_list(text, str(home))
+    assert "limits: off" not in text.splitlines()
+    assert f"{home}/.claude" in [path for path, _ in folders]
+    assert [path for path, _ in kept_files] == [f"{home}/.claude/{name}" for name in ("settings.json", "settings.local.json", "CLAUDE.md")]
+    assert all(os.path.dirname(path) in [folder for folder, _ in folders] for path, _ in kept_files)
+
+
+@needs_bwrap
+@pytest.mark.parametrize("kept", ["real"], indirect=True)
+def test_j21_a_file_replaced_from_outside_is_no_longer_kept(fake, kept):
+    """A known limit, written down: a mount can't follow a rename."""
+    file = kept / "settings/kept.json"
+    wait = f"touch {kept}/listed/waiting; until [ -e {kept}/listed/go ]; do sleep 0.02; done; echo changed > {file} && echo wrote"
+    assert start(command=("sh", "-c", wait)) == 0
+    deadline = time.monotonic() + 20
+    while not (kept / "listed/waiting").exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    (kept / "settings/new").write_text("replaced\n")
+    os.replace(kept / "settings/new", file)
+    (kept / "listed/go").touch()
+    while file.read_text() != "changed\n" and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert file.read_text() == "changed\n"
+
+
+def test_j12_with_limits_a_log_that_cannot_take_the_end_line_keeps_the_pane(fake, capsys):
+    from tools import job_pane
+
+    logged = "echo started; until [ -s job.log ]; do sleep 0.01; done; "
+    assert start(command=("sh", "-c", f"{logged}ln -sf /dev/full job.log; exit 4")) == 0
+    result = handle(capsys)
+    assert typed_command(fake).count("bwrap") == 1
+    assert not closes(fake, result, seconds=1)
+    assert job_pane.main(["wait", json.dumps(result)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"outcome": "finished", "rc": 4}
+
+
+def parent(pid):
+    return int(Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[1])
+
+
+def running(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0] != "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+@needs_bwrap
+def test_j24_the_job_ends_when_the_panes_shell_is_killed(fake, capsys, real):
+    if not dies_with_parent():
+        pytest.skip("this bwrap's command does not end with bwrap's parent")
+    assert start(command=("sh", "-c", f"echo $$ > {real}/listed/pid; exec sleep 60")) == 0
+    deadline = time.monotonic() + 20
+    mark = real / "listed/pid"
+    while not (mark.exists() and mark.read_text().strip()) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    pid = int(mark.read_text())
+    shell = pid
+    while Path(f"/proc/{shell}/comm").read_text().strip() in ("sleep", "sh", "bwrap"):
+        shell = parent(shell)
+    os.kill(shell, signal.SIGKILL)
+    while running(pid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not running(pid)
+
+
+def test_j6_a_bwrap_that_cannot_be_started_starts_nothing(fake, capsys):
+    (fake / "bin/bwrap").write_text("#!/no/such/program\n")
+    assert "bwrap can't be started" in nothing_started(fake, capsys)
+
+
+def test_j6_a_missing_bwrap_is_said_in_full(fake, capsys, monkeypatch):
+    (fake / "bin/bwrap").unlink()
+    monkeypatch.setenv("PATH", str(fake / "bin"))
+    assert nothing_started(fake, capsys) == (
+        'job-pane: bwrap not found on PATH; no pane opened. Fix it, or run the job with --no-limits "reason"\n'
+    )
+
+
+def test_start_help_names_the_options_of_the_limits(capsys):
+    from tools import job_pane
+
+    with pytest.raises(SystemExit):
+        job_pane.main(["start", "--help"])
+    said = capsys.readouterr().out
+    assert "--write FOLDER" in said and "--no-limits REASON" in said
+
+
+def test_j6_the_try_runs_in_the_jobs_own_folder(fake, capsys):
+    shut = Path.cwd() / "shut"
+    shut.mkdir()
+    shut.chmod(0o600)
+    try:
+        assert start(["--cwd", "shut"]) == 1
+    finally:
+        shut.chmod(0o700)
+    assert "Permission denied" in capsys.readouterr().err
+    assert calls(fake) == []
+
+
+def test_j6_what_bwrap_says_is_passed_on_even_when_it_is_not_utf_8(fake, capsys):
+    (fake / "bin/bwrap").write_text("#!/bin/sh\nprintf 'bwrap: \\377 no\\n' >&2\nexit 1\n")
+    assert "bwrap: \ufffd no" in nothing_started(fake, capsys)
+
+
+def test_j3_a_folder_written_with_a_slash_or_ending_in_a_letter_is_read_as_it_is(fake):
+    home = fake / "home"
+    (home / "settings").mkdir()
+    (home / "settings/kept").write_text("as it was\n")
+    (home / "boxX").mkdir()
+    write_list(home, "~/settings/\n!~/settings/kept\n~/boxX\n")
+    done, _ = job(("true",))
+    assert done.returncode == 0, done.stderr
+    assert asked(fake)[-1] == [*box([home / "settings", home / "boxX"], [home / "settings/kept"]), "true"]
+
+
+def test_j5_a_job_is_logged_without_a_warning(fake, capsys):
+    with warnings.catch_warnings(record=True) as warned:
+        warnings.simplefilter("always")
+        assert start(["--no-limits", "why"], command=("true",)) == 0
+    assert capsys.readouterr().err == ""
+    assert [str(each.message) for each in warned if each.category is RuntimeWarning] == []
+    assert [line["reason"] for line in limit_log(fake / "home")] == ["why"]

@@ -1,0 +1,31 @@
+# The folders that a seat, and a job it starts, may write in. One path on each line.
+# A line that starts with ! names a file that stays read-only inside a folder on this list.
+# /tmp, /dev and the user's sockets are always writable.
+~/Documents/Second_Brain
+~/Documents/worktrees
+~/.openrig/workspace
+~/.openrig/state/reader
+~/.openrig/state/helpers
+~/.cache
+/var/tmp
+~/.claude
+!~/.claude/settings.json
+!~/.claude/settings.local.json
+!~/.claude/CLAUDE.md
+~/.codex
+~/.npm
+~/.ansible/tmp
+~/.ansible/cp
+~/.config/Bitwarden CLI
+# git's own folder of each repository, without the checkout around it
+~/Documents/ci-workflows/.git
+~/Documents/claude-config/.git
+~/Documents/codex-config/.git
+~/Documents/dot-github/.git
+~/Documents/jev-decision-layer/.git
+~/Documents/keepbreath-contact-api/.git
+~/Documents/keepbreathing/.git
+~/Documents/keepbreathing-infra/.git
+~/Documents/openrig-upstream/.git
+~/Documents/workflow-engine-backend/.git
+~/Documents/workflow-engine/.git

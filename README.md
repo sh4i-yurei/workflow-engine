@@ -389,11 +389,52 @@ when the job ends, even if nothing is waiting for it any more. If the log can't 
 the pane stays, and `run` or `job-pane close` closes it.
 `job-pane start` returns at once with a handle for `job-pane wait`, and needs no `close`. A plain job
 acts as the seat that started it, so tools such as `rig whoami` work in it, and a job run with
-`--agent` doesn't. Install a copy from the merged checkout:
+`--agent` doesn't.
 
-```bash
-install -D -m 0755 tools/job_pane.py ~/.local/bin/job-pane
-```
+### Where a job may write
+
+A job runs inside `bwrap`. It can read everything, and it can write only in the folders listed in
+`~/.config/openrig-seats/write-folders`, in `/tmp`, in `/dev` and through the user's sockets in
+`/run/user/<uid>`. The repository's copy of the list is `rigs/write-folders`. Each line is a full
+path or one that starts with `~/`. A line that starts with `!` names a file that stays read-only
+inside a listed folder. The list is one for all seats, so a job can write in another seat's
+worktree.
+
+`--write FOLDER` adds a folder for one job and may be given again. `--no-limits "reason"` runs the
+job without any limit. Each such job says so at the end of its pane's label and in
+`~/.openrig/state/job-limits/`. If the list is missing or wrong, or `bwrap` can't set it up, no
+pane opens, and the message gives the reason. A job's first word has to be a program, so write
+`-- env FOO=1 command`.
+
+The limits protect against mistakes. Three ways out stay open on purpose: systemd, a command on
+the host through `distrobox-host-exec` (which Podman jobs need), and another pane through herdr.
+
+Limits of the protection:
+
+- A `!` file is protected until something outside the job replaces it. `setup.py` and Claude Code
+  save by a rename, and a job that is already running can then write the new file.
+- A `!` path that doesn't exist can be created by a job, and a `!` path that is a link can itself
+  be replaced.
+- New entries in `~/.ssh/known_hosts` aren't saved.
+- Codex's own settings in `~/.codex` are writable, because Codex saves there itself.
+- A child that a job leaves in the background outlives it, and keeps the job's limits.
+- Where AppArmor confines `bwrap`, as on GitHub's Ubuntu runner, a job can outlive its pane's shell, and
+  a job can't start a `bwrap` of its own.
+- `sudo` doesn't work inside `bwrap`, and installing into `~/.local` needs `--no-limits`.
+
+### Installing job-pane
+
+To install it, or to change the installed copy:
+
+1. Put the list in place with `limits: off` as its first line. Write it beside its place and
+   rename it, so that no job reads half of it.
+2. Install `job-pane` from the merged checkout with
+   `install -D -m 0755 tools/job_pane.py ~/.local/bin/job-pane`, and compare the two. An old copy runs
+   everything without limits and says nothing.
+3. Start one job with `--write` or `--no-limits` and one with neither. The second pane's label
+   ends with `[limits off]`.
+4. Put the repository's list in place without the first line, again by a rename.
+5. To back out, put `limits: off` at the top again.
 
 ## Clearing up after killed test runs
 
