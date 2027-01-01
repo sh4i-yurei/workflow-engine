@@ -1918,6 +1918,7 @@ def test_l5_a_rig_that_hangs_is_ended_at_the_limit(tmp_path, monkeypatch):
     result = codex_limits.rig("queue", "list")
 
     assert time.monotonic() - started < 4
+    assert result.args == ["rig", "queue", "list"]
     assert (result.returncode, result.stdout, result.stderr) == (
         124,
         "",

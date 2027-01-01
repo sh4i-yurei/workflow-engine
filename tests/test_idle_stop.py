@@ -2438,6 +2438,7 @@ def test_l1_a_rig_that_hangs_is_ended_at_the_limit(tmp_path, monkeypatch):
     result = idle_stop.rig("ps", "--nodes")
 
     assert time.monotonic() - started < 4
+    assert result.args == ["rig", "ps", "--nodes"]
     assert (result.returncode, result.stdout, result.stderr) == (
         124,
         "",
