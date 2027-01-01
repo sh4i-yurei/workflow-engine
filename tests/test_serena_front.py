@@ -1,10 +1,12 @@
 """The front with real git, a real agent process and a stand-in for bwrap and Serena. The live cases use the real ones."""
 
+import importlib.util
 import io
 import json
 import os
 import runpy
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -185,6 +187,7 @@ def test_70_the_greeting(seat):
         "protocolVersion": "2024-11-05",
         "capabilities": {"tools": {}},
         "serverInfo": {"name": "serena", "version": "2.1.0"},
+        "instructions": module.INSTRUCTIONS,
     }
     for other in ("2025-03-26", "2030-01-01", None):
         assert (
@@ -200,6 +203,50 @@ def test_70_the_greeting(seat):
         "message": "there is no method resources/list",
     }
     assert seat.starts() == []
+
+
+def test_214_the_agent_and_serena_get_what_they_get_without_the_front(seat):
+    """Serena's own values are 150,000 characters, 30 seconds and every answer twice, and an agent isn't told that lines start at 0."""
+    told = seat.ask("initialize", {})["result"].get("instructions", "").splitlines()
+    for says in (
+        "Name the checkout in every call, by its full path. In a build, that is the build's worktree. Give the other paths from there.",
+        "Line numbers in Serena's answers start at 0, so add 1 before you report or open a line.",
+        "The first answer in a large project can take a few minutes. Wait for it.",
+    ):
+        assert says in told
+    assert told[-1].endswith("Check it with a text search before you rely on it.")
+    seat.call(checkout=seat.wt)
+    given = seat.starts()[0]["given"]
+    settings, context = given["/tmp/serena/serena_config.yml"], given["/tmp/serena/context.yml"]
+    assert settings.get("default_max_tool_answer_chars") == 35000
+    assert settings.get("ls_specific_settings") == {"typescript": {"indexing_timeout": 240}}
+    assert context.get("structured_tool_output", "unset") is False
+
+
+def test_215_a_session_keeps_the_version_it_started_with(tmp_path, monkeypatch):
+    """Each version is installed in a folder of its own, and a link names the newest."""
+    for version in ("one", "two"):
+        shutil.copytree(Path(module.__file__).parent, tmp_path / version)
+    link = tmp_path / "current"
+    link.symlink_to("one")
+    spec = importlib.util.spec_from_file_location("front_of_a_version", link / "serena_front.py")
+    started = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    spec.loader.exec_module(started)
+    monkeypatch.setitem(globals(), "module", started)
+    (tmp_path / "seat").mkdir()
+    seat = Seat(tmp_path / "seat", monkeypatch)
+    try:
+        link.unlink()
+        link.symlink_to("two")
+        assert seat.call(checkout=seat.wt) == "did None é"
+        ran = [word for start in seat.lines("reads") + seat.starts() for word in start["command"] if word.startswith(str(tmp_path)) and word.endswith((".py", ".cjs"))]
+        assert ran and all(word.startswith(f"{tmp_path}/one/") for word in ran), ran
+    finally:
+        seat.go()
+        seat.front.end()
+        for p in seat.agents:
+            p.communicate()
 
 
 def test_71_every_tool_asks_for_the_checkout(seat):
@@ -284,6 +331,18 @@ def test_74_renames_only_in_a_worktree(seat):
     refused(seat, "sub is a main checkout", "rename_symbol", checkout=seat.main / "sub")
     assert seat.call("rename_symbol", checkout=seat.wt, do="it") == "did it é"
     assert seat.call(checkout=seat.main) == "did None é"
+
+
+@pytest.mark.parametrize("file", ["README.md", "package.json", "src/App.vue", "Makefile", "src"])
+def test_208_diagnostics_of_a_file_that_is_not_code(seat, file):
+    refused(seat, f"{file} wasn't checked: Serena checks only TypeScript, JavaScript and Python files", "get_diagnostics_for_file", checkout=seat.wt, relative_path=file)
+
+
+def test_209_other_calls_reach_serena_whatever_the_file(seat):
+    for name, file in [("get_diagnostics_for_file", "src/a.ts"), ("get_diagnostics_for_file", "a.pyi"), ("find_symbol", "README.md"), ("get_diagnostics_for_file", None), ("get_diagnostics_for_file", 3)]:
+        seat.request(name, checkout=seat.wt, **({} if file is None else {"relative_path": file}))
+        assert not seat.reply()["result"].get("isError")
+        assert (seat.heard()[-1]["name"], seat.heard()[-1]["arguments"].get("relative_path")) == (name, file)
 
 
 def test_75_what_serena_is_asked(seat):
