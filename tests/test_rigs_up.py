@@ -5,6 +5,7 @@ import re
 import runpy
 import shlex
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1530,3 +1531,350 @@ def test_running_pending_seat_is_not_fresh(fake_rig, fake_full, capfd):
         [F("workflow-engine", "openrig-team.owner", 300000)],
     )
     assert calls[:3] == [PS_ARGS, FULL_ARGS, ["start", "--last"]]
+
+
+# A Codex seat held at the "Hooks need review" screen, as rig ps recorded a real one.
+HELD = {
+    "sessionStatus": "running",
+    "startupStatus": "attention_required",
+    "agentActivity": {"state": "needs_input", "reason": "hook_trust_gate"},
+    "latestError": "Startup requires attention: Codex is waiting for hook trust approval.",
+}
+QUEUE_WORKER = "queue-worker@kernel"
+OPERATOR_AGENT = "operator-agent@kernel"
+KERNEL_UP = [
+    "rigs-up: step 1 of 4: every rig is already running",
+    "rigs-up: step 2 of 4: bringing the kernel back (rig up kernel --existing)",
+    "rigs-up: rig up kernel --existing exited 1; checking the seats anyway",
+]
+REVIEW_ADVICE = "a person reviews these on each seat's screen, not an agent. When no review screen is left, run: "
+
+
+def commands(*seats):
+    return "; ".join(
+        f"rig seat continue {seat} || rig seat clear-attention {seat}" for seat in seats
+    )
+
+
+def hook(event, trust, command, source="user"):
+    return {
+        "eventName": event,
+        "trustStatus": trust,
+        "command": command,
+        "sourcePath": "/home/me/.codex/hooks.json",
+        "source": source,
+    }
+
+
+TRUSTED = [
+    hook("preToolUse", "trusted", "guard.py"),
+    hook("stop", "trusted", "notify.py"),
+    hook("sessionStart", "trusted", "start.py"),
+]
+ONE_CHANGED = [TRUSTED[0], hook("stop", "modified", "notify.py"), TRUSTED[2]]
+CHANGED_LINE = 'hook to review: Stop, changed, "notify.py", in /home/me/.codex/hooks.json'
+
+
+def held(*names, **others):
+    seats = changed(set(names), **HELD)
+    for seat in seats:
+        seat.update(others.get(seat["canonicalSessionName"].split("@")[0].replace("-", "_"), {}))
+    return seats
+
+
+@pytest.fixture
+def fake_codex(fake_rig, fake_herdr, tmp_path, monkeypatch):
+    reply, _ = fake_herdr
+    reply('{"running": false}')
+    binary = tmp_path / "codex"
+    binary.write_text(f"#!{sys.executable}\n" + (FIXTURES / "stand-in-codex.py").read_text())
+    binary.chmod(0o755)
+    home = tmp_path / "empty-home"
+    (home / ".codex").mkdir()
+    (home / ".codex/config.toml").write_text("model = 'none'\n")
+    log = tmp_path / "codex-log"
+    monkeypatch.setenv("FAKE_CODEX_LOG", str(log))
+    monkeypatch.delenv("FAKE_CODEX", raising=False)
+    written = {}
+
+    def snapshot():
+        return {path.name: path.read_bytes() for path in (home / ".codex").iterdir()}
+
+    def hooks(listed):
+        (home / ".codex/hooks.json").write_text(json.dumps(listed))
+        written.update(snapshot())
+
+    def entries():
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def asked():
+        questions = [entry for entry in entries() if "cwds" in entry]
+        assert all(q == {"cwd": str(home), "cwds": [str(home)]} for q in questions)
+        return len(questions)
+
+    hooks(TRUSTED)
+    yield SimpleNamespace(
+        hooks=hooks,
+        asked=asked,
+        starts=lambda: len([e for e in entries() if "pid" in e]),
+        own_sessions=lambda: [e["own_session"] for e in entries() if "own_session" in e],
+        methods=lambda: [e["method"] for e in entries() if "method" in e],
+        pids=lambda: [e["pid"] for e in entries() if "pid" in e],
+        path=binary,
+    )
+    assert snapshot() == written
+
+
+def row(calls):
+    rows = [call["args"] for call in calls() if call["args"][:2] == ["queue", "create"]]
+    assert len(rows) == 1
+    arguments = rows[0]
+    return arguments[arguments.index("--summary") + 1], arguments[arguments.index("--body") + 1]
+
+
+def test_held_seats_finish_the_start_and_name_the_changed_hook(fake_codex, fake_rig, capsys):
+    set_responses, calls, execs = fake_rig
+    set_responses(held(QUEUE_WORKER, OPERATOR_AGENT))
+    fake_codex.hooks(ONE_CHANGED)
+    started = time.monotonic()
+
+    assert rigs_up.main(["--wait-seconds", "30", "--poll-seconds", "0"]) == 0
+
+    assert time.monotonic() - started < 10
+    summary = (
+        "15 seats running, 1 stopped on purpose (advisor-lead@kernel), "
+        f"2 waiting for a hook review ({OPERATOR_AGENT}, {QUEUE_WORKER})"
+    )
+    advice = REVIEW_ADVICE + commands(OPERATOR_AGENT, QUEUE_WORKER)
+    assert printed(capsys)[0] == [
+        *KERNEL_UP,
+        f"rigs-up: step 3 of 4: {summary}",
+        f"rigs-up: {CHANGED_LINE}",
+        f"rigs-up: {advice}",
+        "rigs-up: step 4 of 4: told main-lead@hq the start is done; starting herdr",
+    ]
+    title, body = row(calls)
+    assert title == "rigs-up: start done, Codex seats wait for a hook review"
+    assert re.fullmatch(
+        r"rigs-up finished at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z: "
+        + re.escape(f"{summary}. herdr is starting now. Please rename the herdr agents and check them.\n{CHANGED_LINE}\n{advice}"),
+        body,
+    )
+    assert execs == [["herdr"]]
+    assert fake_codex.asked() == 1
+
+
+def test_codex_is_asked_by_its_protocol_in_a_session_of_its_own_with_nothing_on_screen(fake_codex, fake_rig, capfd):
+    set_responses, _, _ = fake_rig
+    set_responses(held(QUEUE_WORKER))
+    fake_codex.hooks(ONE_CHANGED)
+
+    assert rigs_up.main(ARGS) == 0
+
+    out, err = printed(capfd)
+    assert f"rigs-up: {CHANGED_LINE}" in out
+    assert "stand-in codex" not in err
+    assert fake_codex.own_sessions() == [True]
+    assert fake_codex.methods() == ["initialize", "initialized", "hooks/list"]
+
+
+def test_an_answer_with_no_other_message_before_it_is_read(fake_codex, fake_rig, capsys, monkeypatch):
+    set_responses, _, _ = fake_rig
+    set_responses(held(QUEUE_WORKER))
+    fake_codex.hooks(ONE_CHANGED)
+    monkeypatch.setenv("FAKE_CODEX", "quiet")
+    # A wait for a message that never comes ends here.
+    monkeypatch.setattr(rigs_up, "HOOK_LIST_SECONDS", 5)
+
+    assert rigs_up.main(SHORT) == 0
+
+    assert f"rigs-up: {CHANGED_LINE}" in printed(capsys)[0]
+
+
+def test_every_unreviewed_hook_is_listed_in_order_with_its_command_escaped(fake_codex, fake_rig, capsys):
+    set_responses, _, _ = fake_rig
+    set_responses(held(QUEUE_WORKER))
+    fake_codex.hooks(
+        [
+            hook("preToolUse", "untrusted", "guard.py", source="plugin"),
+            hook("stop", "untrusted", 'printf "\x1b[2J"'),
+            hook("sessionStart", "untrusted", "start.py"),
+        ]
+    )
+
+    assert rigs_up.main(ARGS) == 0
+
+    listed = [line for line in printed(capsys)[0] if "hook to review" in line]
+    assert listed == [
+        'rigs-up: hook to review: PreToolUse, new, "guard.py", in /home/me/.codex/hooks.json',
+        'rigs-up: hook to review: Stop, new, "printf \\"\\u001b[2J\\"", in /home/me/.codex/hooks.json',
+        'rigs-up: hook to review: SessionStart, new, "start.py", in /home/me/.codex/hooks.json',
+    ]
+
+
+def test_held_part_follows_the_never_started_part(fake_codex, fake_rig, capsys):
+    set_responses, _, _ = fake_rig
+    set_responses(held(QUEUE_WORKER) + [NEVER])
+    fake_codex.hooks(ONE_CHANGED)
+
+    assert rigs_up.main(ARGS) == 0
+
+    assert (
+        "rigs-up: step 3 of 4: 16 seats running, 1 stopped on purpose (advisor-lead@kernel), "
+        "1 recorded and never started (never.owner@oq-rigsup-fields), "
+        f"1 waiting for a hook review ({QUEUE_WORKER})"
+    ) in printed(capsys)[0]
+
+
+def fails_as_today(execs, calls, capsys, *names):
+    out, err = printed(capsys)
+    assert err.endswith(
+        f"rigs-up: failed at step 3: these seats aren't running after 0.5 seconds: {', '.join(sorted(names))}\n"
+    )
+    assert "Traceback" not in err
+    assert not any("hook" in line for line in out)
+    assert not any(call["args"][:2] == ["queue", "create"] for call in calls())
+    assert execs == []
+
+
+SHORT = ["--wait-seconds", "0.5", "--poll-seconds", "0"]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"main_lead": {"sessionStatus": "exited"}},
+        {"operator_agent": {"sessionStatus": "detached", "startupStatus": "attention_required",
+                            "agentActivity": {"state": "unknown", "reason": "no_runtime_hook"}}},
+    ],
+    ids=["a Claude seat down", "a dead Codex seat"],
+)
+def test_codex_is_not_asked_while_another_seat_is_down(fake_codex, fake_rig, capsys, other):
+    set_responses, calls, execs = fake_rig
+    set_responses(held(QUEUE_WORKER, **other))
+    fake_codex.hooks(ONE_CHANGED)
+    name = {"main_lead": "main-lead@hq", "operator_agent": OPERATOR_AGENT}[next(iter(other))]
+
+    assert rigs_up.main(SHORT) == 1
+
+    fails_as_today(execs, calls, capsys, QUEUE_WORKER, name)
+    assert fake_codex.starts() == 0
+
+
+def test_codex_is_asked_once_the_other_seat_is_up(fake_codex, fake_rig, capsys):
+    set_responses, _, execs = fake_rig
+    slow = held(QUEUE_WORKER, main_lead={"sessionStatus": "exited"})
+    set_responses(slow, slow, slow, slow, held(QUEUE_WORKER))
+    fake_codex.hooks(ONE_CHANGED)
+
+    assert rigs_up.main(ARGS) == 0
+
+    assert f"rigs-up: {CHANGED_LINE}" in printed(capsys)[0]
+    assert execs == [["herdr"]]
+    assert fake_codex.asked() == 1
+
+
+@pytest.mark.parametrize(
+    "name, values",
+    [
+        (QUEUE_WORKER, {**HELD, "sessionStatus": "detached",
+                        "agentActivity": {"state": "unknown", "reason": "no_runtime_hook"}}),
+        (QUEUE_WORKER, {**HELD, "sessionStatus": "detached"}),
+        (QUEUE_WORKER, {**HELD, "agentActivity": None}),
+        (QUEUE_WORKER, {**HELD, "agentActivity": {}}),
+        ("main-lead@hq", HELD),
+    ],
+    ids=["detached with the old error", "detached with the held reason", "no activity", "empty activity", "a Claude seat"],
+)
+def test_a_seat_that_is_not_held_does_not_ask_codex(fake_codex, fake_rig, capsys, name, values):
+    set_responses, calls, execs = fake_rig
+    set_responses(changed({name}, **values))
+    fake_codex.hooks(ONE_CHANGED)
+
+    assert rigs_up.main(SHORT) == 1
+
+    fails_as_today(execs, calls, capsys, name)
+    assert fake_codex.starts() == 0
+
+
+def test_a_seat_with_no_activity_field_is_not_held(fake_codex, fake_rig, capsys):
+    set_responses, calls, execs = fake_rig
+    seats = changed({QUEUE_WORKER}, **HELD)
+    for seat in seats:
+        if seat["canonicalSessionName"] == QUEUE_WORKER:
+            del seat["agentActivity"]
+    set_responses(seats)
+
+    assert rigs_up.main(SHORT) == 1
+
+    fails_as_today(execs, calls, capsys, QUEUE_WORKER)
+    assert fake_codex.starts() == 0
+
+
+@pytest.mark.parametrize("listed", [TRUSTED, []], ids=["every hook trusted", "no hooks"])
+def test_nothing_to_review_keeps_waiting_and_asks_once(fake_codex, fake_rig, capsys, listed):
+    set_responses, calls, execs = fake_rig
+    set_responses(held(QUEUE_WORKER))
+    fake_codex.hooks(listed)
+
+    assert rigs_up.main(SHORT) == 1
+
+    fails_as_today(execs, calls, capsys, QUEUE_WORKER)
+    assert fake_codex.asked() == 1
+
+
+def test_a_held_seat_that_comes_up_finishes_as_today(fake_codex, fake_rig, capsys):
+    set_responses, calls, _ = fake_rig
+    set_responses(held(QUEUE_WORKER), held(QUEUE_WORKER), held(QUEUE_WORKER), ALL_UP)
+
+    assert rigs_up.main(ARGS) == 0
+
+    assert f"rigs-up: step 3 of 4: {NORMAL}" in printed(capsys)[0]
+    assert row(calls)[0] == "rigs-up: start done"
+    assert fake_codex.asked() == 1
+
+
+@pytest.mark.parametrize("fault", ["error", "exit", "noresult", "notjson", "notutf8", "silent", "absent"])
+def test_codex_that_cannot_tell_changes_nothing(fake_codex, fake_rig, capsys, monkeypatch, tmp_path, fault):
+    set_responses, calls, execs = fake_rig
+    set_responses(held(QUEUE_WORKER))
+    fake_codex.hooks(ONE_CHANGED)
+    monkeypatch.setattr(rigs_up, "HOOK_LIST_SECONDS", 1, raising=False)
+    if fault == "absent":
+        fake_codex.path.unlink()
+        monkeypatch.setenv("PATH", str(tmp_path))
+    else:
+        monkeypatch.setenv("FAKE_CODEX", fault)
+    started = time.monotonic()
+
+    assert rigs_up.main(SHORT) == 1
+
+    # The silent one sleeps for 20 seconds, so this is the limit that ended it.
+    assert time.monotonic() - started < 10
+    fails_as_today(execs, calls, capsys, QUEUE_WORKER)
+    assert len(fake_codex.pids()) == {"silent": 2, "absent": 0}.get(fault, 1)
+    deadline = time.monotonic() + 5
+    while any(running(pid) for pid in fake_codex.pids()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert [pid for pid in fake_codex.pids() if running(pid)] == []
+
+
+def running(pid):
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except OSError:
+        return False
+    return state != "Z"
+
+
+def test_a_running_herdr_keeps_its_sentence_on_the_first_line(fake_codex, fake_rig, fake_herdr):
+    set_responses, calls, execs = fake_rig
+    reply, _ = fake_herdr
+    reply((FIXTURES / "herdr-status-server-running.json").read_text())
+    set_responses(held(QUEUE_WORKER))
+    fake_codex.hooks(ONE_CHANGED)
+
+    assert rigs_up.main(ARGS) == 0
+
+    assert row(calls)[1].splitlines()[0].endswith("herdr is already running, so it was left as it is.")
+    assert execs == []

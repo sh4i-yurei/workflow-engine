@@ -6,8 +6,10 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+import signal
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -18,6 +20,7 @@ START = ["rig", "start", "--last"]
 KERNEL = ["rig", "up", "kernel", "--existing"]
 FRESH_ABOVE = 100000
 RESTORE_STOP_REASON = "rigs-up: stopped on purpose before the restart"
+HOOK_LIST_SECONDS = 30
 
 
 def positive_seconds(value):
@@ -88,6 +91,81 @@ def down_seats(seats, rig=None):
         )
         and (seat["sessionStatus"] != "running" or seat["startupStatus"] != "ready")
     ]
+
+
+def held_for_hook_review(seat):
+    """Whether a down seat is a Codex seat waiting at the "Hooks need review" screen."""
+    return (
+        seat["runtime"] == "codex"
+        and seat["sessionStatus"] == "running"
+        and (seat.get("agentActivity") or {}).get("reason") == "hook_trust_gate"
+    )
+
+
+def end_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def ask_codex_for_hooks(home):
+    """Codex's answer to hooks/list for the home folder, through its app server."""
+    server = subprocess.Popen(
+        ["codex", "app-server"],
+        cwd=home,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        bufsize=0,
+        start_new_session=True,
+    )
+    limit = threading.Timer(HOOK_LIST_SECONDS, end_group, [server])
+    limit.start()
+
+    def send(**message):
+        server.stdin.write(f"{json.dumps(message)}\n".encode())
+
+    def answer(number):
+        for line in server.stdout:
+            message = json.loads(line)
+            if message.get("id") == number:
+                return message
+        raise ValueError("codex app-server ended without answering")
+
+    try:
+        client = {"name": "rigs-up", "version": "1"}
+        send(id=1, method="initialize", params={"clientInfo": client})
+        answer(1)
+        send(method="initialized")
+        send(id=2, method="hooks/list", params={"cwds": [home]})
+        listed = answer(2)["result"]
+        # Codex drops an answer it still owes when its input closes, so close only now.
+        server.stdin.close()
+        server.wait()
+        return listed
+    finally:
+        limit.cancel()
+        end_group(server)
+        server.wait()
+        server.stdin.close()
+        server.stdout.close()
+
+
+def unreviewed_hooks():
+    """One line for each hook a person hasn't reviewed; none when Codex can't tell."""
+    try:
+        listed = ask_codex_for_hooks(str(Path.home()))
+        return [
+            f"hook to review: {hook['eventName'][0].upper()}{hook['eventName'][1:]}, "
+            f"{'new' if hook['trustStatus'] == 'untrusted' else 'changed'}, "
+            f"{json.dumps(hook['command'])}, in {hook['sourcePath']}"
+            for entry in listed["data"]
+            for hook in entry["hooks"]
+            if hook["trustStatus"] in ("untrusted", "modified")
+        ]
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return []
 
 
 def start_container_unit():
@@ -312,11 +390,16 @@ def main(argv=None):
 
     deadline = time.monotonic() + options.wait_seconds
     waiting_announced = False
+    codex_asked = False
+    review = []
     while True:
         seats, code = read_seats()
         if seats is not None:
             down = down_seats(seats)
-            if not down:
+            if down and not codex_asked and all(map(held_for_hook_review, down)):
+                codex_asked = True
+                review = unreviewed_hooks()
+            if not down or review:
                 never_started = sorted(
                     f"{seat['logicalId']}@{seat['rigName']}"
                     for seat in seats
@@ -328,14 +411,27 @@ def main(argv=None):
                     if seat["sessionStatus"] is not None
                     and seat["intentionallyStopped"]
                 )
-                running = len(seats) - len(stopped) - len(never_started)
+                waiting = sorted(seat["canonicalSessionName"] for seat in down)
+                running = len(seats) - len(stopped) - len(never_started) - len(waiting)
                 if stopped:
                     summary = f"{running} seats running, {len(stopped)} stopped on purpose ({', '.join(stopped)})"
                 else:
                     summary = f"{running} seats running, none stopped on purpose"
                 if never_started:
                     summary += f", {len(never_started)} recorded and never started ({', '.join(never_started)})"
+                if waiting:
+                    summary += f", {len(waiting)} waiting for a hook review ({', '.join(waiting)})"
+                    commands = "; ".join(
+                        f"rig seat continue {name} || rig seat clear-attention {name}"
+                        for name in waiting
+                    )
+                    review.append(
+                        "a person reviews these on each seat's screen, not an agent. "
+                        f"When no review screen is left, run: {commands}"
+                    )
                 progress(f"step 3 of 4: {summary}")
+                for line in review:
+                    progress(line)
                 break
             if not waiting_announced:
                 progress(f"step 3 of 4: waiting for {len(down)} seats to be running")
@@ -362,6 +458,10 @@ def main(argv=None):
             f"rigs-up finished at {when}: {summary}. herdr is starting now. "
             "Please rename the herdr agents and check them."
         )
+    body = "\n".join([body, *review])
+    title = "rigs-up: start done"
+    if review:
+        title += ", Codex seats wait for a hook review"
     config = subprocess.run(
         ["rig", "config", "get", "agents.operator_session"],
         stdin=subprocess.DEVNULL,
@@ -389,7 +489,7 @@ def main(argv=None):
             "--tags",
             "project:openrig-team,item:startup-command",
             "--summary",
-            "rigs-up: start done",
+            title,
             "--body",
             body,
         ]
