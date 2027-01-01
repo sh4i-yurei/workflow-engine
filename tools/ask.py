@@ -465,9 +465,20 @@ def plain_environment():
     }
 
 
+# All that the Claude worker gets on standard input. Claude Code puts a file's content where a
+# prompt names it with @, also with every tool off, and it doesn't in the system prompt. So
+# the question goes there.
+ASKED = "Answer the question in your instructions."
+NO_READ = {"permissions": {"deny": ["Read"]}}
+
+
 @contextmanager
 def claude_command(spec, run, server, prompt):
     config = {"mcpServers": {"reader": {"command": server[0], "args": server[1:]}}}
+    # In the run's folder, which no sandbox holds whole, and the owner's alone from the start.
+    instructions = run / "claude-system.md"
+    instructions.touch(mode=0o600)
+    instructions.write_text(f"{SYSTEM}\n\n{prompt}", encoding="utf-8")
     command = [
         "claude",
         "-p",
@@ -482,8 +493,10 @@ def claude_command(spec, run, server, prompt):
         ",".join(f"mcp__reader__{name}" for name in TOOL_NAMES),
         "--setting-sources",
         "",
-        "--system-prompt",
-        SYSTEM,
+        "--system-prompt-file",
+        str(instructions),
+        "--settings",
+        json.dumps(NO_READ),
         "--output-format",
         "stream-json",
         "--verbose",
@@ -491,7 +504,7 @@ def claude_command(spec, run, server, prompt):
         "--max-turns",
         "30",
     ]
-    yield command, {**plain_environment(), "ENABLE_TOOL_SEARCH": "false"}, prompt, None
+    yield command, {**plain_environment(), "ENABLE_TOOL_SEARCH": "false"}, ASKED, None
 
 
 def kimi_models():
