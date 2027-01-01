@@ -121,6 +121,8 @@ for line in sys.stdin:
             keep(reply)
         send({"method": "notifications/progress", "params": {}})
         content = [{"type": "text", "text": "did " + name}]
+        if name == "browser_evaluate":
+            content = [{"type": "text", "text": steps.get("size", "### Result\n[\n  1280,\n  800\n]")}]
         if name == "browser_navigate" and "url" in args:
             content = [{"type": "text", "text": through_gate(args["url"])}]
         if name == "browser_take_screenshot":
@@ -354,6 +356,7 @@ def test_a_file_name_is_dropped_and_a_screenshot_is_a_png(world):
         {"id": 4, "method": "tools/call", "params": {"name": "browser_close"}},
     )
     assert world.calls() == [
+        ASKED,
         {
             "name": "browser_take_screenshot",
             "arguments": {"type": "png", "fullPage": True},
@@ -380,6 +383,68 @@ def test_the_answer_is_passed_on_with_the_sessions_id(world):
         "id": "b",
         "error": {"code": -32000, "message": "it broke"},
     }
+
+
+# A picture of the full page (b11a)
+
+
+def sized(width, height):
+    return f"### Result\n[\n  {width},\n  {height}\n]\n### Page\n- Page URL: http://127.0.0.1:1/"
+
+
+SCROLL = "Scroll with browser_press_key PageDown and take pictures of the window."
+ASKED = {"name": "browser_evaluate", "arguments": {
+    "function": "() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]"}}
+TAKEN = {"name": "browser_take_screenshot", "arguments": {"type": "png", "fullPage": True}}
+
+
+@pytest.mark.parametrize(("width", "height"), [(1280, 8000), (8000, 800)])
+def test_a_full_page_up_to_the_limit_is_taken(world, width, height):
+    world.playwright(size=sized(width, height))
+    [reply] = world.talk(call(1, "browser_take_screenshot", fullPage=True))
+    assert world.calls() == [ASKED, TAKEN]
+    assert text(reply) == "did browser_take_screenshot"
+
+
+@pytest.mark.parametrize(("size", "said"), [
+    (sized(1280, 8001), "The page is 8001 pixels tall, and a full-page picture works up to 8000."),
+    (sized(8001, 800), "The page is 8001 pixels wide, and a full-page picture works up to 8000."),
+    (sized(9000, 58108), "The page is 58108 pixels tall, and a full-page picture works up to 8000."),
+    ('### Result\n"1280 by 800"', "The page's size can't be read."),
+    ("### Result\n1280", "The page's size can't be read."),
+    ("### Result\n[1280]", "The page's size can't be read."),
+    ('### Result\n[1280, "800"]', "The page's size can't be read."),
+    ("### Result\n[1280, true]", "The page's size can't be read."),
+    ("### Result\n[1280, 800.5]", "The page's size can't be read."),
+    ("1280, 800", "The page's size can't be read."),
+    ("", "The page's size can't be read."),
+])
+def test_a_page_that_is_too_large_or_of_no_size_gets_no_picture(world, size, said):
+    world.playwright(size=size)
+    [reply] = world.talk(call(1, "browser_take_screenshot", fullPage=True))
+    assert reply["result"] == {"content": [{"type": "text", "text": f"{said} {SCROLL}"}], "isError": True}
+    assert world.calls() == [ASKED]
+
+
+@pytest.mark.parametrize("how", ["refuses", "fails"])
+def test_a_size_that_comes_back_as_an_error_gets_no_picture(world, how):
+    world.playwright(size=sized(10, 10), **{how: "browser_evaluate"})
+    [reply] = world.talk(call(1, "browser_take_screenshot", fullPage=True))
+    assert text(reply) == f"The page's size can't be read. {SCROLL}"
+    assert world.calls() == [ASKED]
+
+
+@pytest.mark.parametrize("arguments", [{}, {"fullPage": False}], ids=["without", "false"])
+def test_a_picture_of_the_window_asks_for_nothing_beforehand(world, arguments):
+    world.playwright(size=sized(1280, 58108))
+    world.talk(call(1, "browser_take_screenshot", **arguments))
+    assert world.calls() == [{"name": "browser_take_screenshot", "arguments": {"type": "png", **arguments}}]
+
+
+def test_a_browser_that_ends_at_the_question_says_so(world):
+    world.playwright(dies="browser_evaluate")
+    [reply] = world.talk(call(1, "browser_take_screenshot", fullPage=True))
+    assert text(reply) == "the browser has ended"
 
 
 # Pictures (b12)
