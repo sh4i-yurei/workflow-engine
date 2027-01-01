@@ -1294,11 +1294,10 @@ def test_a_result_that_holds_no_answer_is_none(browser, run, event):
 
 
 def test_two_sites_not_reached_stand_in_one_line(browser, run):
-    sites = ("--site", "http://127.0.0.1:1", "--site", "http://127.0.0.1:2")
-    browser.world.plays(visit("http://127.0.0.1:1/"), visit("http://127.0.0.1:2/"), said("ok"))
+    sites = ("--site", "http://127.0.0.1:1", "--site", "http://localhost:2")
+    browser.world.plays(visit("http://127.0.0.1:1/"), visit("http://localhost:2/"), said("ok"))
     _, out, _ = run("browser", "x", *sites)
-    assert "\nCould not be reached: 127.0.0.1 (nothing answers)\n" in out or (
-        "\nCould not be reached: 127.0.0.1 (nothing answers), 127.0.0.1 (nothing answers)\n" in out)
+    assert "\nCould not be reached: 127.0.0.1 (nothing answers), localhost (nothing answers)\n" in out
 
 
 def test_turns_used_up_with_no_text_are_logged_as_unfinished(browser, run):

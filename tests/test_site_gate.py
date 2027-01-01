@@ -1075,7 +1075,7 @@ def test_a_head_is_taken_up_to_its_limit(gate):
     assert said(reply)[1] == f"{GATE}got a request whose head is too long.\n"
 
 
-@pytest.mark.parametrize("text", ["http://0x7f000001:8000", "http://a.0X1f", "http://127.1:80"])
+@pytest.mark.parametrize("text", ["http://0x7f000001:8000", "http://a.0X1f", "http://127.1:80", "http://a.b.0x1f"])
 def test_a_number_a_browser_would_read_as_an_address_is_no_host(text):
     with pytest.raises(ValueError) as error:
         site_gate.parse_site(text)

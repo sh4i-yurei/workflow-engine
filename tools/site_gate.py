@@ -11,6 +11,7 @@ from contextlib import suppress
 from functools import partial
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -568,7 +569,7 @@ class Stream:
             left -= size
 
     def rest(self):
-        self.count(float("inf"))
+        self.count(math.inf)
 
     def line(self):
         """The next line, sent on. None when the site closed in it."""
