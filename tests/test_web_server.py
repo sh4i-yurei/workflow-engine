@@ -1180,3 +1180,8 @@ def test_from_the_twelfth_call_on_only_answer_is_taken(web, firecrawl, name):
     assert answer(web, (PAGE, "not on the page"))[1]
     assert not answer(web, (PAGE, "the page says this"))[1]
     assert accepted(web.run)["quotes"] == [{"address": PAGE, "quote": "the page says this"}]
+
+
+def test_a_run_made_without_a_reason_for_no_key_says_the_vaults(tmp_path):
+    web_server.Web(None, tmp_path).tools()
+    assert state(tmp_path)["fault"] == "vault"

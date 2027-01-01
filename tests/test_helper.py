@@ -798,6 +798,16 @@ def test_a_run_whose_turns_are_used_up_says_so_with_the_pages(world, run, steps,
     assert err == f"helper web-reader: it used its 16 turns without an answer. Pages read: {pages}\n"
 
 
+def test_turns_used_up_after_a_refused_call_are_still_the_reason(world, run):
+    world.firecrawl.results["firecrawl_scrape"] = text_result("Rate limit exceeded", is_error=True)
+    world.plays(scrape(), ["event", NO_TURNS_LEFT], ["exit", 1])
+
+    code, out, err = run("web-reader", "x")
+
+    assert (code, out) == (1, "")
+    assert err == "helper web-reader: it used its 16 turns without an answer. Pages read: none\n"
+
+
 @pytest.mark.parametrize(("text", "reason"), [
     ("usage limit reached", "the session ended without an answer (exit 1): usage limit reached"),
     (None, "the session ended without an answer (exit 1)"),
