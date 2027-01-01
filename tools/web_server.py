@@ -42,7 +42,11 @@ ALLOWED = (
 )
 # What a scrape may not ask for.
 DROPPED = ("profile", "alexandria", "webhook", "actions")
-VAULT_SECONDS = 15
+# One read of the key took 12 seconds on a busy laptop, and calls side by side take longer.
+VAULT_SECONDS = 40
+# From this call of a run on, only answer is taken. That leaves the session turns for the
+# answer and for putting a quote right before its turns are used up.
+CALLS = 12
 REQUEST_SECONDS = 45
 # The most one run spends, in Firecrawl's credits.
 CREDITS = 20
@@ -70,7 +74,11 @@ class Failed(Exception):
 
 
 def fetch_key():
-    """Firecrawl's key from the vault, on a pipe, or None when the vault gives none."""
+    """Firecrawl's key from the vault, on a pipe, or None when the vault gives none.
+
+    A vault that doesn't answer in time raises ``subprocess.TimeoutExpired``: that it is
+    locked is something only an answer of its own says.
+    """
     try:
         done = subprocess.run(
             ["vault-run", "--stdin", ITEM, "--", "cat"],
@@ -79,6 +87,8 @@ def fetch_key():
             timeout=VAULT_SECONDS,
             check=True,
         )
+    except subprocess.TimeoutExpired:
+        raise
     except (OSError, UnicodeError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() or None
@@ -395,10 +405,15 @@ OWN = [
 
 
 class Web:
-    """One run: what was read, what it cost, and the answer."""
+    """One run: what was read, what it cost, and the answer.
 
-    def __init__(self, firecrawl, run):
-        self.firecrawl, self.run = firecrawl, Path(run)
+    Without ``firecrawl`` there was no key, and ``no_key`` says why: ``vault`` for a locked
+    one, ``vault-slow`` for one that didn't answer in time.
+    """
+
+    def __init__(self, firecrawl, run, no_key="vault"):
+        self.firecrawl, self.run, self.no_key = firecrawl, Path(run), no_key
+        self.calls = 0
         self.pages, self.credits, self.fault = [], 0, None
         self.kept, self.texts, self.refusals = [], {}, 0
 
@@ -420,7 +435,7 @@ class Web:
         theirs, cursor = {}, None
         try:
             if self.firecrawl is None:
-                raise Failed("vault")
+                raise Failed(self.no_key)
             while True:
                 result = self.firecrawl.request("tools/list", {"cursor": cursor} if cursor else {})
                 theirs.update({tool["name"]: tool for tool in result["tools"]})
@@ -435,6 +450,9 @@ class Web:
 
     def call(self, name, arguments):
         """Run one tool. Returns the text for the model and whether it failed."""
+        self.calls += 1
+        if self.calls >= CALLS and name != "answer":
+            return f"{CALLS} calls are used. Answer now with what you have.", True
         if name == "look":
             return self.look(**{key: arguments.get(key) for key in ("result", "find", "start")})
         if name == "answer":
@@ -442,7 +460,7 @@ class Web:
         if name not in ALLOWED:
             return f"there is no tool {name}", True
         if self.firecrawl is None:
-            return self.failed("vault")
+            return self.failed(self.no_key)
         if self.credits >= CREDITS:
             return f"{CREDITS} credits are used, the most for one run. Answer now with what you have.", True
         if name == "firecrawl_scrape":
@@ -599,10 +617,13 @@ def serve(web, lines, out):
 
 
 def main(argv, url=URL, fetch=fetch_key, lines=None, out=None):
-    key = fetch()
-    web = Web(Firecrawl(url, key) if key else None, argv[0])
+    try:
+        key, no_key = fetch(), "vault"
+    except subprocess.TimeoutExpired:
+        key, no_key = None, "vault-slow"
+    web = Web(Firecrawl(url, key) if key else None, argv[0], no_key)
     if key is None:
-        web.failed("vault")
+        web.failed(no_key)
     serve(web, lines or sys.stdin, out or sys.stdout)
     return 0
 

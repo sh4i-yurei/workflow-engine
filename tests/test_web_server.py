@@ -636,14 +636,10 @@ def test_the_key_comes_from_the_vault_on_a_pipe(tmp_path, monkeypatch):
     assert log.read_text() == "--stdin Firecrawl API key -- cat\n"
 
 
-@pytest.mark.parametrize("body", ["exit 1", "echo", "exec /usr/bin/sleep 20"], ids=["locked", "empty", "slow"])
+@pytest.mark.parametrize("body", ["exit 1", "echo"], ids=["locked", "empty"])
 def test_a_vault_that_gives_nothing_gives_no_key(tmp_path, monkeypatch, body):
-    assert web_server.VAULT_SECONDS == 15
-    monkeypatch.setattr(web_server, "VAULT_SECONDS", 1)
     vault(tmp_path, monkeypatch, body)
-    started = time.monotonic()
     assert web_server.fetch_key() is None
-    assert time.monotonic() - started < 10
 
 
 def test_no_vault_program_gives_no_key(tmp_path, monkeypatch):
@@ -1142,3 +1138,50 @@ def test_an_answer_that_trickles_in_is_given_up_after_its_time_in_all(web, firec
 
     firecrawl.fault = trickle
     assert refused(web, "firecrawl_map", url=PAGE) == "Firecrawl didn't answer in 0.5 seconds"
+
+
+# A busy laptop (slice 07, f2, f4 and f5)
+
+
+def test_a_vault_that_takes_too_long_is_said_to_be_slow_and_not_locked(tmp_path, firecrawl, monkeypatch):
+    assert web_server.VAULT_SECONDS == 40
+    monkeypatch.setattr(web_server, "VAULT_SECONDS", 0.5)
+    vault(tmp_path, monkeypatch, "exec /usr/bin/sleep 20")
+    call_ = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "firecrawl_search"}}
+    [listed, reply] = talk(tmp_path, firecrawl, {"jsonrpc": "2.0", "id": 0, "method": "tools/list"}, call_, fetch=web_server.fetch_key)
+    assert [t["name"] for t in listed["result"]["tools"]] == ["look", "answer"]
+    # A call after the start leaves the reason as it is.
+    assert reply["result"]["isError"] and firecrawl.seen == []
+    assert state(tmp_path) == {"pages": [], "credits": 0, "fault": "vault-slow"}
+
+
+def test_a_key_that_comes_within_the_limit_is_taken(tmp_path, monkeypatch):
+    # The vault's 20 seconds and the limit, both at a tenth.
+    monkeypatch.setattr(web_server, "VAULT_SECONDS", web_server.VAULT_SECONDS / 10)
+    vault(tmp_path, monkeypatch, f"/usr/bin/sleep 2; echo {KEY}")
+    assert web_server.fetch_key() == KEY
+
+
+USED = "12 calls are used. Answer now with what you have."
+
+
+@pytest.mark.parametrize("name", ["look", "firecrawl_scrape", "firecrawl_search"])
+def test_from_the_twelfth_call_on_only_answer_is_taken(web, firecrawl, name):
+    scrape(web, firecrawl, "the page says this")
+    for _ in range(10):
+        ok(web, "firecrawl_search", query="x")
+    passed_on = len(firecrawl.calls)
+    assert passed_on == 11
+
+    assert refused(web, name, url=PAGE, query="x", result="r1") == USED
+    assert refused(web, name, url=PAGE, query="x", result="r1") == USED
+    assert len(firecrawl.calls) == passed_on
+    # A quote that doesn't stand can still be put right.
+    assert answer(web, (PAGE, "not on the page"))[1]
+    assert not answer(web, (PAGE, "the page says this"))[1]
+    assert accepted(web.run)["quotes"] == [{"address": PAGE, "quote": "the page says this"}]
+
+
+def test_a_run_made_without_a_reason_for_no_key_says_the_vaults(tmp_path):
+    web_server.Web(None, tmp_path).tools()
+    assert state(tmp_path)["fault"] == "vault"

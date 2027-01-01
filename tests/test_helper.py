@@ -70,6 +70,8 @@ for step in steps:
     elif step[0] == "cost":
         print("not an event")
         print(json.dumps({"type": "result", "total_cost_usd": step[1]}), flush=True)
+    elif step[0] == "event":
+        print(json.dumps(step[1]), flush=True)
     elif step[0] == "error":
         print(json.dumps({"type": "result", "is_error": True, "result": step[1]}), flush=True)
     elif step[0] == "complain":
@@ -276,6 +278,8 @@ def test_the_session_gets_these_arguments_and_an_empty_folder(world, run, monkey
     ]
     assert Path(seen["cwd"]) == run_folder / "empty" and seen["empty"] == []
     assert seen["env"]["ENABLE_TOOL_SEARCH"] == "false" and seen["env"]["CLAUDE_CONFIG_DIR"] == "/the/settings"
+    # Claude gives up on a server that takes 30 seconds to start, which a slow vault can.
+    assert seen["env"]["MCP_TIMEOUT"] == "110000"
     assert not [k for k in seen["env"] if k.startswith("OPENRIG_") or k == "CLAUDECODE"]
     assert KEY not in json.dumps(seen["env"]) and KEY not in json.dumps(argv)
 
@@ -572,13 +576,8 @@ def test_a_signal_to_a_call_in_this_process_stops_it_and_is_put_back(world, run)
 # Failures (w15, w16)
 
 
-@pytest.mark.parametrize("given", ["None", "__import__('time').sleep(30)"], ids=["nothing", "too slow"])
-def test_a_locked_vault_ends_the_run_at_once(world, run, monkeypatch, given):
-    if given == "None":
-        world.key = "None"
-    else:
-        # As fetch_key does once its time is up.
-        world.key = "__import__('time').sleep(1)"
+def test_a_locked_vault_ends_the_run_at_once(world, run):
+    world.key = "None"
     world.write_server()
     world.plays(["start"], ["sleep", 60])
     started = time.monotonic()
@@ -761,3 +760,73 @@ def test_a_session_that_cannot_be_set_up_says_why(world, run, monkeypatch):
     with pytest.raises(OSError, match="no session can be set up"):
         run("web-reader", "x")
     assert world.runs() == []
+
+
+# A busy laptop (slice 07, f2, f6, f7 and f8)
+
+SLOW = "the vault didn't answer in 40 seconds: the laptop is busy, try again"
+# As Claude Code 2.1.358 reported a run whose turns were used up (proof/two-turns.txt).
+NO_TURNS_LEFT = {"type": "result", "subtype": "error_max_turns", "is_error": True, "terminal_reason": "max_turns",
+                 "errors": ["Reached maximum number of turns (16)"]}
+
+
+def test_a_slow_vault_is_said_to_be_slow_and_ends_the_run(world, run, tmp_path):
+    program = tmp_path / "bin/vault-run"
+    program.write_text("#!/bin/sh\nexec /usr/bin/sleep 20\n")
+    program.chmod(0o755)
+    # The server's limit lowered, and its own fetch_key.
+    world.key = "(setattr(web_server, 'VAULT_SECONDS', 0.5), web_server.fetch_key())[1]"
+    world.write_server()
+    world.plays(["start"], ["sleep", 60])
+    started = time.monotonic()
+
+    code, out, err = run("web-reader", "x")
+
+    assert (code, out, err) == (1, "", f"helper web-reader: {SLOW}\n")
+    assert time.monotonic() - started < 15
+    assert world.log()[0]["ended"] == f"failed: {SLOW}"
+
+
+@pytest.mark.parametrize(("steps", "pages"), [([scrape()], PAGE), ([], "none")], ids=["a page read", "none read"])
+def test_a_run_whose_turns_are_used_up_says_so_with_the_pages(world, run, steps, pages):
+    world.firecrawl.results["firecrawl_scrape"] = page("x")
+    world.plays(*steps, ["event", NO_TURNS_LEFT], ["exit", 1])
+
+    code, out, err = run("web-reader", "x")
+
+    assert (code, out) == (1, "")
+    assert err == f"helper web-reader: it used its 16 turns without an answer. Pages read: {pages}\n"
+
+
+def test_turns_used_up_after_a_refused_call_are_still_the_reason(world, run):
+    world.firecrawl.results["firecrawl_scrape"] = text_result("Rate limit exceeded", is_error=True)
+    world.plays(scrape(), ["event", NO_TURNS_LEFT], ["exit", 1])
+
+    code, out, err = run("web-reader", "x")
+
+    assert (code, out) == (1, "")
+    assert err == "helper web-reader: it used its 16 turns without an answer. Pages read: none\n"
+
+
+@pytest.mark.parametrize(("text", "reason"), [
+    ("usage limit reached", "the session ended without an answer (exit 1): usage limit reached"),
+    (None, "the session ended without an answer (exit 1)"),
+    ("", "the session ended without an answer (exit 1)"),
+])
+def test_an_error_gives_its_text_and_never_none(world, run, text, reason):
+    world.plays(["error", text], ["exit", 1])
+    assert run("web-reader", "x")[2] == f"helper web-reader: {reason}\n"
+
+
+def test_a_last_word_that_is_no_error_is_not_given_as_the_reason(world, run):
+    world.plays(["event", {"type": "result", "is_error": False, "result": "I think it blocks."}], ["exit", 1])
+    assert run("web-reader", "x")[2] == "helper web-reader: the session ended without an answer (exit 1)\n"
+
+
+def test_a_key_still_being_fetched_when_the_time_is_up_is_out_of_time(world, run, monkeypatch):
+    monkeypatch.setattr(helper, "LIMIT", 3)
+    world.key = "__import__('time').sleep(30)"
+    world.write_server()
+    world.plays(["start"])
+    code, _, err = run("web-reader", "x")
+    assert (code, err) == (3, "helper web-reader: no answer in 3 seconds. Pages read: none\n")
