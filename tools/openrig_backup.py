@@ -53,6 +53,15 @@ def check_copy(partial):
         raise BackupFailure(f"the copy failed PRAGMA integrity_check: {results[0][0]}")
 
 
+def sync_folder(dest):
+    """Put the folder's names on the disk, so a new copy's name survives a power cut."""
+    folder = os.open(dest, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
 def prune(dest, now, keep_hours):
     removed = 0
     cutoff = now - timedelta(hours=keep_hours)
@@ -100,10 +109,15 @@ def main(argv=None):
         dest.mkdir(parents=True, exist_ok=True)
         copy_database(db, partial)
         check_copy(partial)
-        with partial.open("rb") as original, lzma.open(compressed, "wb") as output:
-            shutil.copyfileobj(original, output)
+        with partial.open("rb") as original, compressed.open("wb") as packed:
+            with lzma.open(packed, "wb") as output:
+                shutil.copyfileobj(original, output)
+            # Closing the compressor wrote its last bytes; only now is the copy whole.
+            packed.flush()
+            os.fsync(packed.fileno())
         os.replace(compressed, final)
         partial.unlink()
+        sync_folder(dest)
         succeeded = True
         removed = prune(dest, now, args.keep_hours)
         print(
