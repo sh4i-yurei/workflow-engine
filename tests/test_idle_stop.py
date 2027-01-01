@@ -160,6 +160,11 @@ class World:
         self.failures = {}
         self.hangs = []
         self.limits = []
+        self.once = {}
+        self.now = 1000.0
+        self.slept = []
+        self.takes = {}
+        self.call_times = []
         self.queue_rows = []
         self.queue_list_rc = 0
         self.queue_list_stdout = None
@@ -183,6 +188,21 @@ class World:
         self.history_rows = 0
         monkeypatch.setattr(idle_stop.subprocess, "run", self.run)
         monkeypatch.setattr(idle_stop.urllib.request, "urlopen", self.urlopen)
+        # The pass's own clock: a wait takes no real time.
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
+        monkeypatch.setattr(idle_stop, "time", clock, raising=False)
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+    def fail_once(self, *prefix, rc=1, stderr="refused"):
+        """One call that starts with ``prefix`` fails; asked again, the one after it fails."""
+        self.once.setdefault(prefix, []).append((rc, stderr, ""))
+
+    def times_of(self, word):
+        """When each call of ``rig <word>`` was made, by the pass's clock."""
+        return [moment for call, moment in self.call_times if call[0] == word]
 
     # The daemon's state.
 
@@ -403,6 +423,7 @@ class World:
     def run(self, command, **kwargs):
         if any(command[1 : 1 + len(prefix)] == prefix for prefix in self.hangs):
             self.calls.append(command[1:])
+            self.call_times.append((command[1:], self.now))
             return REAL_RUN(["sleep", "3"], **kwargs)
         self.limits.append(kwargs.pop("timeout", None))
         assert kwargs == {
@@ -414,6 +435,12 @@ class World:
         assert command[0] == "rig"
         args = command[1:]
         self.calls.append(args)
+        self.call_times.append((args, self.now))
+        self.now += self.takes.get(tuple(args[:3]), 0)
+        for prefix, queued in self.once.items():
+            if tuple(args[: len(prefix)]) == prefix and queued:
+                rc, stderr, stdout = queued.pop(0)
+                return SimpleNamespace(returncode=rc, stdout=stdout, stderr=stderr)
         if args[:2] == ["config", "get"]:
             key = args[2]
             rc = self.config_rc.get(key, 0)
@@ -1259,7 +1286,7 @@ def test_13_failed_send_raises_a_row_naming_the_send(world, capsys):
     world.add_stopped("a", "x", "idle-stop: idle 31 min")
     world.fail("send", stderr="unconfirmed", rc=1)
     assert world.main("pass") == 0
-    assert capsys.readouterr().out == "wake failed x@a: unconfirmed\n"
+    assert capsys.readouterr().out == "wake failed x@a: unconfirmed\n" * 2
     assert len(world.creates()) == 1
     assert shlex.join(["rig", "send", "--verify", "x@a", WAKE_TEXT]) in world.bodies[0]
 
@@ -1268,18 +1295,25 @@ def test_13_row_body_in_full_when_the_output_is_on_stdout(world, capsys):
     world.add_stopped("a", "x", "idle-stop: idle 31 min")
     world.fail("send", rc=1, stderr="", stdout="  not\nconfirmed  \n")
     assert world.main("pass") == 0
-    assert capsys.readouterr().out == "wake failed x@a: not confirmed\n"
-    assert world.bodies == [
-        "idle-stop could not wake x@a.\n"
-        "\n"
-        "The command was:\n"
-        "\n"
+    assert capsys.readouterr().out == "wake failed x@a: not confirmed\n" * 2
+    tried = (
         "    rig send --verify x@a 'idle-stop started you again: check your queue.'\n"
         "\n"
         "It failed with exit code 1. Its error output:\n"
         "\n"
         "not\nconfirmed\n"
         "\n"
+    )
+    # The stand-in's seat stays down, so the second try launches it and sends again.
+    assert world.bodies == [
+        "idle-stop could not wake x@a, in two tries.\n"
+        "\n"
+        "The first try's command was:\n"
+        "\n"
+        f"{tried}"
+        "The second try's command was:\n"
+        "\n"
+        f"{tried}"
         "The seat holds queue rows. If it is still stopped, Operator can start it by "
         "hand with `rig launch a pod.x --json`. Either way, tell it to check its "
         "queue.\n"
@@ -1305,7 +1339,7 @@ def test_13_row_body_is_utf8_under_an_ascii_locale(world, capsys, ascii_locale):
     world.fail("launch", stderr="can\u2019t start \u00e9t\u00e9")
     assert world.main("pass") == 0
     assert (
-        capsys.readouterr().out == "wake failed x@a: can\u2019t start \u00e9t\u00e9\n"
+        capsys.readouterr().out == "wake failed x@a: can\u2019t start \u00e9t\u00e9\n" * 2
     )
     assert len(world.bodies) == 1
     assert "\n\ncan\u2019t start \u00e9t\u00e9\n\n" in world.bodies[0]
@@ -1367,17 +1401,16 @@ def test_13_failure_with_no_output_names_the_exit_code(world, capsys):
     assert world.main("pass") == 0
     assert "wake failed x@a: exit code 4\n" in capsys.readouterr().out
     assert "exit code 4" in world.bodies[0]
+    tried = "    rig launch a pod.x --json\n\nIt failed with exit code 4. Its error output:\n\n\n\n"
     assert world.bodies[0] == (
-        "idle-stop could not wake x@a.\n"
+        "idle-stop could not wake x@a, in two tries.\n"
         "\n"
-        "The command was:\n"
+        "The first try's command was:\n"
         "\n"
-        "    rig launch a pod.x --json\n"
+        f"{tried}"
+        "The second try's command was:\n"
         "\n"
-        "It failed with exit code 4. Its error output:\n"
-        "\n"
-        "\n"
-        "\n"
+        f"{tried}"
         "The seat holds queue rows. If it is still stopped, Operator can start it by "
         "hand with `rig launch a pod.x --json`. Either way, tell it to check its "
         "queue.\n"
@@ -2368,20 +2401,19 @@ def test_p15_failed_launch_on_a_timer_wake_names_the_timer(world, capsys):
     world.park(seat, "q1", history=[("failed", 10)])
     world.fail("launch", stderr="launch broke")
     assert world.main("pass") == 0
-    assert capsys.readouterr().out == "wake failed x@a: launch broke\n"
+    assert capsys.readouterr().out == "wake failed x@a: launch broke\n" * 2
     assert world.sends() == []
+    tried = "    rig launch a pod.x --json\n\nIt failed with exit code 1. Its error output:\n\nlaunch broke\n\n"
     assert world.bodies == [
         (
-            "idle-stop could not wake x@a.\n"
+            "idle-stop could not wake x@a, in two tries.\n"
             "\n"
-            "The command was:\n"
+            "The first try's command was:\n"
             "\n"
-            "    rig launch a pod.x --json\n"
+            f"{tried}"
+            "The second try's command was:\n"
             "\n"
-            "It failed with exit code 1. Its error output:\n"
-            "\n"
-            "launch broke\n"
-            "\n"
+            f"{tried}"
             "The wake was for the wake timer of q1, which fired while the seat was "
             "stopped, and OpenRig still owes the seat its reminder. If the seat is "
             "still stopped, Operator can start it by hand with "
@@ -2396,7 +2428,7 @@ def test_p15_failed_send_on_a_timer_wake_names_the_send(world, capsys):
     world.park(seat, "q1", history=[("failed", 10)])
     world.fail("send", stderr="unconfirmed")
     assert world.main("pass") == 0
-    assert capsys.readouterr().out == "wake failed x@a: unconfirmed\n"
+    assert capsys.readouterr().out == "wake failed x@a: unconfirmed\n" * 2
     assert len(world.bodies) == 1
     assert (
         shlex.join(["rig", "send", "--verify", "x@a", timer_text("q1")])
@@ -2462,8 +2494,8 @@ def test_l2_a_launch_at_the_limit_raises_a_row_and_the_next_seat_is_woken(
     [body] = world.bodies
     assert "It failed with exit code 124." in body
     assert no_answer("launch") in body
-    # Nothing is tried again: the first call may have worked.
-    assert [call[:3] for call in world.calls].count(["launch", "a", "pod.x"]) == 1
+    # Once for each of the pass's two tries: rig() itself runs a call once.
+    assert [call[:3] for call in world.calls].count(["launch", "a", "pod.x"]) == 2
 
 
 def test_l3_a_stop_at_the_limit_is_reported_and_the_pass_goes_on(world, capsys, monkeypatch):
@@ -2498,3 +2530,292 @@ def test_l8_every_call_of_rig_has_a_limit_of_180_seconds(world):
 
     assert world.stops() and world.launches() and world.sends()
     assert world.limits == [180] * len(world.calls)
+
+
+# A failed wake is tried again before anyone is told (slice 07, r1 to r8)
+
+
+def now_running(world, seat):
+    """The seat runs by the time its nodes are read again."""
+    world.on_reread["a"] = lambda: seat.update(sessionStatus="running")
+
+
+def woken(world):
+    return [call for call in world.calls if call[0] in ("launch", "send")]
+
+
+def launch_of(name):
+    return ["launch", "a", f"pod.{name}", "--json"]
+
+
+def send_of(name, message=WAKE_TEXT):
+    return ["send", "--verify", f"{name}@a", message]
+
+
+def test_r1_a_launch_that_fails_once_is_tried_again_after_20_seconds(world, capsys):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once("launch")
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), launch_of("x"), send_of("x")]
+    first, second = world.times_of("launch")
+    assert second - first == 20
+    assert world.creates() == []
+    assert capsys.readouterr().out == "wake failed x@a: refused\nwoke x@a\n"
+
+
+def test_r2_a_seat_that_runs_at_the_second_look_is_only_sent_the_message(world, capsys):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once("launch", stderr="the outcome is UNKNOWN")
+    now_running(world, seat)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), send_of("x")]
+    assert world.creates() == []
+    assert "woke x@a\n" in capsys.readouterr().out
+
+
+def test_r3_two_failed_tries_give_one_row_with_both_errors(world):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once("launch", stderr="the first error")
+    world.fail_once("launch", rc=5, stderr="the second error")
+
+    assert world.main("pass") == 0
+
+    [body] = world.bodies
+    assert body.index("the first error") < body.index("the second error")
+    assert "exit code 1." in body and "exit code 5." in body
+    assert len(world.creates()) == 1 and len(world.launches()) == 2
+
+
+def test_r4_the_rest_of_the_pass_goes_before_the_second_try(world):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.add_stopped("a", "y", "idle-stop: idle 31 min")
+    world.add("a", "z")
+    world.fail_once("launch", "a", "pod.x")
+
+    assert world.main("pass") == 0
+
+    assert [call[:3] for call in world.actions() if call[0] != "queue"] == [
+        launch_of("x")[:3],
+        launch_of("y")[:3],
+        send_of("y")[:3],
+        ["seat", "stop", "z@a"],
+        launch_of("x")[:3],
+        send_of("x")[:3],
+    ]
+
+
+def test_r5_a_message_that_fails_once_is_sent_again_without_a_launch(world):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once("send")
+    now_running(world, seat)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), send_of("x"), send_of("x")]
+    assert world.creates() == []
+
+
+def test_r6_a_state_that_cannot_be_read_ends_the_pass_without_a_row(world, capsys):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.add_stopped("a", "y", "idle-stop: idle 31 min")
+    world.fail("launch")
+    world.node_error = urllib.error.URLError("connection refused")
+
+    assert world.main("pass") == 1
+
+    assert "daemon API unreadable: " in capsys.readouterr().err
+    assert woken(world) == [launch_of("x"), launch_of("y")]
+    assert world.creates() == []
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_r7_a_wake_for_a_timer_is_tried_again_with_the_timers_message(world, failures):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1", history=[("failed", 10)])
+    for _ in range(failures):
+        world.fail_once("send")
+    now_running(world, seat)
+
+    assert world.main("pass") == 0
+
+    message = send_of("x", timer_text("q1"))
+    assert woken(world) == [launch_of("x"), message, message]
+    assert len(world.bodies) == failures - 1
+    assert all("the wake timer of q1" in body for body in world.bodies)
+
+
+def test_r8_a_launch_at_the_limit_whose_seat_runs_is_not_launched_again(world, monkeypatch):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    hang(world, monkeypatch, "launch")
+    now_running(world, seat)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), send_of("x")]
+    assert world.creates() == []
+
+
+def test_a_pass_already_20_seconds_on_does_not_wait(world):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.add_stopped("a", "y", "idle-stop: idle 31 min")
+    world.fail_once("launch", "a", "pod.x")
+    world.takes["launch", "a", "pod.y"] = 30
+
+    assert world.main("pass") == 0
+
+    assert world.slept == [0]
+    assert world.creates() == []
+
+
+def test_a_seat_gone_at_the_second_look_is_left_without_a_row(world, capsys):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.add_stopped("a", "y", "idle-stop: idle 31 min")
+    world.fail("launch", "a", "pod.x")
+    world.fail_once("launch", "a", "pod.y")
+    world.on_reread["a"] = lambda: world.rigs["a"].remove(seat)
+
+    assert world.main("pass") == 0
+
+    assert "left x@a: no longer listed\n" in capsys.readouterr().out
+    # The next failed wake still has its second try.
+    assert [call[2] for call in world.launches()] == ["pod.x", "pod.y", "pod.y"]
+    assert world.creates() == []
+
+
+def test_the_second_try_comes_also_after_the_most_stops_of_a_pass(world):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.add("a", "y")
+    world.add("a", "z")
+    world.fail_once("launch")
+
+    assert world.main("pass", "--max-stops", "1") == 0
+
+    assert len(world.stops()) == 1 and len(world.launches()) == 2
+
+
+# The second look at a seat that is stuck, or that somebody has stopped (r9 to r13)
+
+
+def at_the_second_look(world, seat, **fields):
+    world.on_reread["a"] = lambda: seat.update(fields)
+
+
+LOOKED = "At the second look the seat was running, but its start had ended as {}, so it got no message."
+
+
+@pytest.mark.parametrize("ended", ["attention_required", "failed"])
+@pytest.mark.parametrize("word", ["launch", "send"])
+def test_r9_a_seat_stuck_at_its_start_gets_no_message_and_a_row(world, capsys, word, ended):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once(word, stderr="attention_required: trust this folder?")
+    at_the_second_look(world, seat, sessionStatus="running", startupStatus=ended)
+
+    assert world.main("pass") == 0
+
+    tried = [launch_of("x")] if word == "launch" else [launch_of("x"), send_of("x")]
+    assert woken(world) == tried
+    command = shlex.join(["rig", *tried[-1]])
+    assert world.bodies == [
+        "idle-stop could not wake x@a.\n"
+        "\n"
+        "The command was:\n"
+        "\n"
+        f"    {command}\n"
+        "\n"
+        "It failed with exit code 1. Its error output:\n"
+        "\n"
+        "attention_required: trust this folder?\n"
+        "\n"
+        f"{LOOKED.format(ended)}\n"
+        "\n"
+        "The seat holds queue rows. Operator can look at it with `rig capture x@a` first. "
+        "Once it takes input, tell it to check its queue.\n"
+    ]
+    out = capsys.readouterr().out
+    assert f"left x@a: its start ended as {ended}\n" in out and "woke" not in out
+
+
+def test_r9_the_row_for_a_stuck_seat_names_the_timer(world):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1", history=[("failed", 10)])
+    world.fail_once("launch")
+    at_the_second_look(world, seat, sessionStatus="running", startupStatus="failed")
+
+    assert world.main("pass") == 0
+
+    [body] = world.bodies
+    assert body.endswith(
+        "The wake was for the wake timer of q1, which fired while the seat was stopped, and OpenRig "
+        "still owes the seat its reminder. Operator can look at it with `rig capture x@a` first.\n"
+    )
+    assert world.sends() == []
+
+
+@pytest.mark.parametrize("fields", [{"startupStatus": "pending"}, {"startupStatus": "ready"}, {"startupStatus": None}, {}])
+def test_r10_a_seat_that_runs_with_another_start_gets_the_message(world, fields):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    if not fields:
+        del seat["startupStatus"]
+    world.fail_once("launch")
+    at_the_second_look(world, seat, sessionStatus="running", **fields)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), send_of("x")]
+    assert world.creates() == []
+
+
+def test_r11_a_seat_somebody_else_stopped_since_is_left(world, capsys):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail("launch")
+    world.on_reread["a"] = lambda: world.stopped(seat, "stopped by hand", 0)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x")]
+    assert world.creates() == []
+    assert "left x@a: stopped since by someone else\n" in capsys.readouterr().out
+
+
+def test_r12_a_seat_down_without_the_mark_of_a_stop_is_tried_again(world):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once("launch")
+    at_the_second_look(world, seat, intentionallyStopped=False)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), launch_of("x"), send_of("x")]
+
+
+def test_r13_the_stop_rigs_up_records_at_boot_is_not_somebody_elses(world):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once("launch")
+    world.on_reread["a"] = lambda: world.restore_stops(seat, 0)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), launch_of("x"), send_of("x")]
+
+
+@pytest.mark.parametrize("left_as", ["stuck", "stopped"])
+def test_a_seat_left_at_the_second_look_does_not_end_the_second_tries(world, left_as):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.add_stopped("a", "y", "idle-stop: idle 31 min")
+    world.fail("launch", "a", "pod.x")
+    world.fail_once("launch", "a", "pod.y")
+
+    def change():
+        if left_as == "stuck":
+            seat.update(sessionStatus="running", startupStatus="failed")
+        else:
+            world.stopped(seat, "stopped by hand", 0)
+
+    world.on_reread["a"] = change
+
+    assert world.main("pass") == 0
+
+    assert [call[2] for call in world.launches()] == ["pod.x", "pod.y", "pod.y"]
