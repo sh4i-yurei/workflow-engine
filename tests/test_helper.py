@@ -808,6 +808,11 @@ def test_an_error_gives_its_text_and_never_none(world, run, text, reason):
     assert run("web-reader", "x")[2] == f"helper web-reader: {reason}\n"
 
 
+def test_a_last_word_that_is_no_error_is_not_given_as_the_reason(world, run):
+    world.plays(["event", {"type": "result", "is_error": False, "result": "I think it blocks."}], ["exit", 1])
+    assert run("web-reader", "x")[2] == "helper web-reader: the session ended without an answer (exit 1)\n"
+
+
 def test_a_key_still_being_fetched_when_the_time_is_up_is_out_of_time(world, run, monkeypatch):
     monkeypatch.setattr(helper, "LIMIT", 3)
     world.key = "__import__('time').sleep(30)"
