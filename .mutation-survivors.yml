@@ -1726,9 +1726,6 @@
 - mutant: tools.ask.x_attempt__mutmut_41
   reason: >-
     A worker given nothing on standard input gets a pipe that is closed at once, or /dev/null. It reads the end of the input either way.
-- mutant: tools.ask.x_attempt__mutmut_56
-  reason: >-
-    The flag is only tested for truth, and None and False are both false.
 - mutant: tools.ask.x_answered_by__mutmut_22
   reason: >-
     -b only warns about comparing bytes with text. PYTHONDONTWRITEBYTECODE and the read-only mounts do what -B did.
@@ -1941,3 +1938,114 @@
   reason: >-
     urllib.request.Request writes every header name as "Content-type", whatever the case it
     was given, so the same bytes are sent.
+- mutant: tools.way_out.x_connect_tcp__mutmut_2
+  reason: >-
+    The change is to the words of an error that is never shown: only the error's type is used.
+- mutant: tools.way_out.x_connect_tcp__mutmut_16
+  reason: >-
+    A protocol of 0, the default, is TCP for a stream socket, which is what the lookup asked for.
+- mutant: tools.way_out.x_connect_tcp__mutmut_17
+  reason: >-
+    setblocking takes None as False.
+- mutant: tools.way_out.x_connected__mutmut_6
+  reason: >-
+    Without a mask poll also watches for data to read. A socket still connecting has none, so the wait ends at the same point.
+- mutant: tools.way_out.x_connected__mutmut_13
+  reason: >-
+    The change is to the words of an error that is never shown: only the error's type is used.
+- mutant: tools.way_out.x_refuse__mutmut_27
+  reason: >-
+    It differs only when the monotonic clock reads exactly the deadline to the last digit, which no run can arrange.
+- mutant: tools.way_out.x_refuse__mutmut_32
+  reason: >-
+    What is read is thrown away, so how much is read at once changes nothing.
+- mutant: tools.way_out.x_refuse__mutmut_33
+  reason: >-
+    Nothing follows the loop, so leaving it and returning are the same.
+- mutant: tools.way_out.x_status_head__mutmut_8
+  reason: >-
+    Python names the same codec either way.
+- mutant: tools.way_out.xǁIncomingǁhead__mutmut_25
+  reason: >-
+    Python names the same codec either way.
+- mutant: tools.way_out.xǁIncomingǁhead__mutmut_45
+  reason: >-
+    Python names the same codec either way.
+- mutant: tools.way_out.xǁIncomingǁmore__mutmut_3
+  reason: >-
+    Lines and bodies are put together from as many reads as they take, so the size of one read changes nothing.
+- mutant: tools.way_out.xǁIncomingǁread__mutmut_3
+  reason: >-
+    The change is to the words of an error that is never shown: only the error's type is used.
+- mutant: tools.way_out.xǁIncomingǁread__mutmut_4
+  reason: >-
+    The change is to the words of an error that is never shown: only the error's type is used.
+- mutant: tools.way_out.xǁIncomingǁread__mutmut_5
+  reason: >-
+    The change is to the words of an error that is never shown: only the error's type is used.
+- mutant: tools.way_out.xǁSocketsǁ__init____mutmut_3
+  reason: >-
+    The flag is only tested for truth, and None and False are both false.
+- mutant: tools.way_out.xǁSocketsǁadd__mutmut_1
+  reason: >-
+    The change is to the words of an error that is never shown: only the error's type is used.
+- mutant: tools.way_out.xǁSocketsǁadd__mutmut_2
+  reason: >-
+    The change is to the words of an error that is never shown: only the error's type is used.
+- mutant: tools.way_out.xǁSocketsǁadd__mutmut_3
+  reason: >-
+    The change is to the words of an error that is never shown: only the error's type is used.
+- mutant: tools.way_out.xǁWayOutǁ__enter____mutmut_2
+  reason: >-
+    With no protocol named, Python takes the generic one and only warns. The server side works and is as strict: its lowest version is set on the next line.
+- mutant: tools.way_out.xǁWayOutǁ__enter____mutmut_19
+  reason: >-
+    This thread is joined when the way out is left, so whether it is a daemon makes no difference.
+- mutant: tools.way_out.xǁWayOutǁ__enter____mutmut_21
+  reason: >-
+    This thread is joined when the way out is left, so whether it is a daemon makes no difference.
+- mutant: tools.way_out.xǁWayOutǁ__enter____mutmut_22
+  reason: >-
+    This thread is joined when the way out is left, so whether it is a daemon makes no difference.
+- mutant: tools.way_out.xǁWayOutǁmake_certificate__mutmut_7
+  reason: >-
+    It renames the settings file, which only this function uses and then removes.
+- mutant: tools.way_out.xǁWayOutǁmake_certificate__mutmut_30
+  reason: >-
+    openssl reads these names without regard to case.
+- mutant: tools.way_out.xǁWayOutǁmake_certificate__mutmut_34
+  reason: >-
+    openssl reads these names without regard to case.
+- mutant: tools.way_out.xǁWayOutǁpass_on__mutmut_17
+  reason: >-
+    auto_open only matters when a request is sent with no connection, and one request is sent, over the connection given.
+- mutant: tools.way_out.xǁWayOutǁready__mutmut_13
+  reason: >-
+    None and False are both false.
+- mutant: tools.way_out.xǁWayOutǁready__mutmut_21
+  reason: >-
+    A thread inherits being a daemon from the one that starts it, and the handler's thread is one.
+- mutant: tools.way_out.xǁWayOutǁready__mutmut_23
+  reason: >-
+    A thread inherits being a daemon from the one that starts it, and the handler's thread is one.
+- mutant: tools.way_out.xǁWayOutǁserve__mutmut_11
+  reason: >-
+    This thread is joined when the way out is left, so whether it is a daemon makes no difference.
+- mutant: tools.way_out.xǁWayOutǁserve__mutmut_14
+  reason: >-
+    This thread is joined when the way out is left, so whether it is a daemon makes no difference.
+- mutant: tools.way_out.xǁWayOutǁserve__mutmut_15
+  reason: >-
+    This thread is joined when the way out is left, so whether it is a daemon makes no difference.
+- mutant: tools.ask.x_attempt__mutmut_47
+  reason: >-
+    The text is only tested for truth, and the empty text and None are both false.
+- mutant: tools.ask.x_end_children__mutmut_17
+  reason: >-
+    With WNOHANG a child that isn't gone yet is listed again, so the loop goes round until it is reaped. It ends the same.
+- mutant: tools.ask.x_remove_run__mutmut_14
+  reason: >-
+    It adds a right for others on a folder that is removed at once, inside a run folder only its owner can enter.
+- mutant: tools.way_out.xǁWayOutǁrelay__mutmut_36
+  reason: >-
+    It only bounds one read, and one read over TLS gives far less than either number.

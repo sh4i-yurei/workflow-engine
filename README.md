@@ -840,6 +840,15 @@ The workers are set in `agents/reader/workers.toml`. The default is Kimi K3.2 Fl
 Haiku answers when Kimi can't start. `--worker NAME` picks one. Each ask adds a line to
 `~/.openrig/state/reader/asks.jsonl`, and its record is kept for 14 days.
 
+Kimi runs in a sandbox with a network of its own and one way out. The way out passes on a
+question to the model, the list of models and the renewal of the sign-in, and nothing else. A
+Kimi that hasn't asked the reader for anything after 30 seconds is ended, Haiku answers, and
+`ask` says what went wrong. A new version of Kimi that needs another address or path shows up
+this way. Haiku runs without a sandbox, with only the reader's four tools, as every Claude
+session on the computer does.
+
+`ask` needs `openssl`: the way out makes a certificate for each ask, which only that Kimi trusts.
+
 Install it after the merge, from the main checkout, when the secret scanner is installed:
 
 ```bash
