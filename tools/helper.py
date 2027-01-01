@@ -79,7 +79,6 @@ class Ended(Exception):
     """The run is over without an answer: the exit status, the reason and what the log says."""
 
     def __init__(self, code, reason, ended=None):
-        super().__init__(reason)
         self.code, self.reason = code, reason
         self.ended = ended or f"failed: {reason}"
 
@@ -200,14 +199,15 @@ def read_json(path, default=None):
 def run_session(command, run, deadline):
     """Run the session until it ends, its time is up or the vault has given nothing.
 
-    Returns its exit status (None when it was ended), what it wrote and what it complained.
+    Returns its exit status (None when it was ended) and what it complained. What it wrote is
+    left in the run's ``stdout``.
     """
     alive, ours = os.pipe()
     with (
-        os.fdopen(alive, "rb") as theirs,
-        os.fdopen(ours, "wb"),
-        (run / "stdout").open("w+") as out,
-        (run / "stderr").open("w+") as err,
+        os.fdopen(alive) as theirs,
+        os.fdopen(ours),
+        (run / "stdout").open("w") as out,
+        tempfile.TemporaryFile("w+") as err,
     ):
         process = subprocess.Popen(
             [sys.executable, "-I", "-c", WATCH, str(theirs.fileno()), *command],
@@ -228,15 +228,14 @@ def run_session(command, run, deadline):
             while time.monotonic() < deadline:
                 check_stop()
                 with suppress(subprocess.TimeoutExpired):
-                    code = process.wait(timeout=max(0, min(0.1, deadline - time.monotonic())))
+                    code = process.wait(timeout=0.1)
                     break
                 if (read_json(run / "state.json") or {}).get("fault") == "vault":
                     break
         finally:
             ask.kill_group(process)
-        out.seek(0)
         err.seek(0)
-        return code, out.read(), err.read()
+        return code, err.read()
 
 
 def printed(helper, answer, seconds, credits, cost):
@@ -259,12 +258,13 @@ def work(helper, task, started, line):
     instructions = (REPOSITORY / helper.instructions).read_text()
     with run_folder() as run, slot(helper, deadline):
         (run / "empty").mkdir()
+        (run / "stdout").touch()
         (run / "system.md").write_text(f"{instructions}\nThe task:\n{task}\n")
         try:
-            code, out, err = run_session(session_command(helper, run), run, deadline)
+            code, err = run_session(session_command(helper, run), run, deadline)
         finally:
             seen = read_json(run / "state.json") or {"pages": [], "credits": 0, "fault": None}
-            events = list(ask.result_events((run / "stdout").read_text() if (run / "stdout").exists() else ""))
+            events = list(ask.result_events((run / "stdout").read_text()))
             costs = [e["total_cost_usd"] for e in events if "total_cost_usd" in e]
             line.update(pages=seen["pages"], credits=seen["credits"], cost=sum(costs) if costs else None)
         answer = read_json(run / "answer.json")
@@ -323,7 +323,6 @@ def helped(helper, task):
         "task": None,
         "pages": [],
         "credits": 0,
-        "seconds": 0,
         "cost": None,
         "ended": "stopped",
     }

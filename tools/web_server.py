@@ -13,6 +13,7 @@ import base64
 import binascii
 import ctypes
 import http.client
+import itertools
 import json
 import re
 import signal
@@ -119,7 +120,7 @@ class Firecrawl:
 
     def __init__(self, url, key):
         self.url, self.key = url, key
-        self.session, self.number, self.opened = None, 0, False
+        self.session, self.numbers, self.opened = None, itertools.count(), False
 
     def hidden(self, text):
         """A text without the key, should Firecrawl repeat it."""
@@ -144,6 +145,9 @@ class Firecrawl:
             return within(REQUEST_SECONDS, lambda: self.post(message))
         except urllib.error.HTTPError as error:
             raise Failed(STATUSES.get(error.code, f"Firecrawl answered {error.code}")) from None
+        except TimeoutError:
+            # The connection's own time, as long as the wait's, can be up first.
+            raise Failed(f"Firecrawl didn't answer in {REQUEST_SECONDS} seconds") from None
         except UnicodeError:
             raise Failed("Firecrawl sent an answer that can't be read") from None
         except (OSError, http.client.HTTPException):
@@ -161,14 +165,14 @@ class Firecrawl:
                     "clientInfo": {"name": "web-reader", "version": "1"},
                 },
             )
-            self.send({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}})
-        self.number += 1
-        said = self.send({"jsonrpc": "2.0", "id": self.number, "method": method, "params": params})
+            self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        number = next(self.numbers)
+        said = self.send({"jsonrpc": "2.0", "id": number, "method": method, "params": params})
         # One JSON object, or an event stream with the answer on one of its data lines.
         lines = [said] if said.lstrip().startswith("{") else [line[5:] for line in said.splitlines() if line.startswith("data:")]
         try:
             messages = [json.loads(line) for line in lines]
-            [reply] = [each for each in messages if each.get("id") == self.number]
+            [reply] = [each for each in messages if each.get("id") == number]
             if "error" in reply:
                 raise Failed(self.hidden(f"Firecrawl refused the call: {reply['error'].get('message')}"))
             return dict(reply["result"])
@@ -224,11 +228,11 @@ def identity(value):
 
 
 def entries(value):
-    """(address, addresses, text) for each part of a result that says what it is."""
+    """(address, addresses, texts) for each part of a result that says what it is."""
     if isinstance(value, dict):
         address, names = identity(value)
         if address:
-            yield address, names, "\n".join(strings(value))
+            yield address, names, tuple(strings(value))
             return
         value = list(value.values())
     if isinstance(value, list):
@@ -237,7 +241,7 @@ def entries(value):
 
 
 def read_result(text, asked):
-    """What a result says: (the text to show, [(address, addresses, text) to quote from],
+    """What a result says: (the text to show, [(address, addresses, texts) to quote from],
     the page read or None, the credits)."""
     try:
         value = json.loads(text)
@@ -254,11 +258,11 @@ def read_result(text, asked):
         title = about.get("title") or ""
         shown = f"PAGE {address} | {title}\n{value['markdown']}"
         names = [name for name in (address, asked, about.get("url")) if isinstance(name, str)]
-        records = [(address, names, f"{title}\n{value['markdown']}")] if names else []
+        records = [(address, names, (f"{title}\n{value['markdown']}",))] if names else []
         return shown, records, address, credits
     # The providers Firecrawl offers to sell along with a search.
     value.pop("tools", None)
-    return json.dumps(value, indent=1, ensure_ascii=False), list(entries(value)), None, credits
+    return json.dumps(value, ensure_ascii=False), list(entries(value)), None, credits
 
 
 # Quotes
@@ -281,7 +285,8 @@ def link_parts(text):
                 if depth <= 0:
                     break
                 end += 1
-            if text[at + 1 : at + 2] == "(" and end < len(text) and depth == 0:
+            # Brackets that close again do so inside the text.
+            if text[at + 1 : at + 2] == "(" and depth == 0:
                 hidden.update(range(at, end + 1))
                 hidden.add(start)
                 if start and text[start - 1] == "!":
@@ -310,9 +315,10 @@ def visible(text):
         if at in hidden or char == "`" or (char in "*_" and emphasis(text, at)):
             at += 1
             continue
-        if char == "\\" and text[at + 1 : at + 2] and text[at + 1] in PUNCTUATION:
+        following = text[at + 1 : at + 2]
+        if char == "\\" and following and following in PUNCTUATION:
             at += 1
-            char = text[at]
+            char = following
         if char.isspace():
             if said and said[-1] != " ":
                 said.append(" ")
@@ -329,57 +335,61 @@ def visible(text):
 def cut_out(quote, texts):
     """The quote as the first of these texts has it, or None."""
     wanted, _ = visible(quote)
+    if not wanted:
+        return None
     for text in texts:
         said, places = visible(text)
-        start = said.find(wanted) if wanted else -1
+        start = said.find(wanted)
         if start >= 0:
             first, last = places[start], places[start + len(wanted) - 1]
             # The signs that open or close the words belong to them.
             while first and text[first - 1] in "*_`[":
                 first -= 1
-            while text[last + 1 : last + 2] and text[last + 1] in "*_`":
+            while (sign := text[last + 1 : last + 2]) and sign in "*_`":
                 last += 1
             return " ".join(text[first : last + 1].split())
     return None
 
 
 def plain_address(address):
-    return address.split("#", 1)[0].rstrip("/")
+    return address.partition("#")[0].rstrip("/")
 
 
 # The tools
-
-
-def schema(properties, required):
-    return {"type": "object", "properties": properties, "required": required}
 
 
 OWN = [
     {
         "name": "look",
         "description": "Read a part of a long result that was kept. Give find (words that stand together in the text) to get the places around them, or start (a character position).",
-        "inputSchema": schema({"result": {"type": "string", "description": "its name, such as r1"}, "find": {"type": "string"}, "start": {"type": "integer"}}, ["result"]),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"result": {"type": "string", "description": "its name, such as r1"}, "find": {"type": "string"}, "start": {"type": "integer"}},
+            "required": ["result"],
+        },
     },
     {
         "name": "answer",
         "description": "Give the final answer and end the run. A program checks each quote against the page it names.",
-        "inputSchema": schema(
-            {
+        "inputSchema": {
+            "type": "object",
+            "properties": {
                 "found": {"type": "boolean"},
                 "answer": {"type": "string"},
                 "quotes": {
                     "type": "array",
-                    "items": schema(
-                        {
+                    "items": {
+                        "type": "object",
+                        "properties": {
                             "address": {"type": "string", "description": "a page's address, a paper's id such as arxiv:1706.03762, or a result's name such as r2"},
                             "quote": {"type": "string"},
                         },
-                        ["address", "quote"],
-                    ),
+                        "required": ["address", "quote"],
+                    },
                 },
             },
-            ["found", "answer", "quotes"],
-        ),
+            "required": ["found", "answer", "quotes"],
+        },
     },
 ]
 
@@ -457,10 +467,10 @@ class Web:
         # A passage read names no paper: it is the one that was asked for.
         paper = arguments.get("paperId")
         if not records and isinstance(paper, str) and paper:
-            records = [(paper, [paper], "\n".join([shown, *strings(parsed(text))]))]
+            records = [(paper, [paper], (shown, *strings(parsed(text))))]
         for address, names, words in records:
             for named in names:
-                self.quotable(named, address, words)
+                self.quotable(named, address, *words)
         self.fault = None
         if page and page not in self.pages:
             self.pages.append(page)
@@ -473,15 +483,15 @@ class Web:
         self.kept.append(shown)
         number = len(self.kept)
         source = records[0][0] if page and records else f"r{number} ({name})"
-        self.quotable(f"r{number}", source, "\n".join([shown, *strings(parsed(text))]))
+        self.quotable(f"r{number}", source, shown, *strings(parsed(text)))
         if len(shown) > SHOWN:
             return f"{shown[:PART]}\n[... this is r{number}, {len(shown)} characters in all. Use look with result r{number} to read more of it.]", False
         return f"{shown}\n[This result is r{number}. Quote it under that name.]", False
 
-    def quotable(self, name, address, words):
+    def quotable(self, name, address, *words):
         """Keep words to be quoted under this name; ``address`` is what gets printed."""
         _, texts = self.texts.setdefault(plain_address(name), (" ".join(address.split()), []))
-        texts.append(words)
+        texts.extend(words)
 
     def look(self, result, find, start):
         named = re.fullmatch(r"r([1-9][0-9]*)", str(result))
@@ -498,7 +508,7 @@ class Web:
             return f"[{result}, characters {start} to {end} of {len(text)}]\n{text[start:end]}", False
         words = r"\s+".join(map(re.escape, str(find).split()))
         places, shown_to = [], 0
-        for match in re.finditer(words or r"(?!)", text, re.IGNORECASE):
+        for match in re.finditer(words, text, re.IGNORECASE) if words else ():
             if match.start() < shown_to:
                 continue
             shown_to = match.end() + AFTER
