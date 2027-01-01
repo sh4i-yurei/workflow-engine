@@ -281,10 +281,10 @@ def work(helper, task, started, line):
         pages = ", ".join(seen["pages"]) or "none"
         if code is None:
             raise Ended(3, f"no answer in {LIMIT} seconds. Pages read: {pages}", "out of time")
-        if seen["fault"]:
-            raise Ended(1, seen["fault"])
         if any(e.get("subtype") == "error_max_turns" for e in events):
             raise Ended(1, f"it used its {TURNS} turns without an answer. Pages read: {pages}")
+        if seen["fault"]:
+            raise Ended(1, seen["fault"])
         said = [str(e["result"]) for e in events if e.get("is_error") and e.get("result")]
         detail = " ".join(" ".join([*said, err]).split())[-300:]
         reason = f"the session ended without an answer (exit {code})"
