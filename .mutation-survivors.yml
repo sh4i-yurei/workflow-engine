@@ -2285,3 +2285,135 @@
   reason: >-
     A count that is not a whole number is read as 0 on the next line, so a default of None counts
     the same as a default of 0.
+- mutant: tools.triage.x_added_excerpt__mutmut_3
+  reason: >-
+    The deployment Python locale is UTF-8, so default text decoding and an explicit UTF-8 decode read the same bytes.
+- mutant: tools.triage.x_added_excerpt__mutmut_5
+  reason: >-
+    The deployment Python locale is UTF-8, so default text decoding and an explicit UTF-8 decode read the same bytes.
+- mutant: tools.triage.x_added_excerpt__mutmut_8
+  reason: >-
+    The deployment Python locale is UTF-8, so default text decoding and an explicit UTF-8 decode read the same bytes.
+- mutant: tools.triage.x_sources__mutmut_16
+  reason: >-
+    The deployment Python locale is UTF-8, so default text decoding and an explicit UTF-8 decode read the same bytes.
+- mutant: tools.triage.x_sources__mutmut_18
+  reason: >-
+    The deployment Python locale is UTF-8, so default text decoding and an explicit UTF-8 decode read the same bytes.
+- mutant: tools.triage.x_change_base__mutmut_6
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_change_base__mutmut_9
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_default_branch__mutmut_5
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_default_branch__mutmut_9
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_default_branch__mutmut_35
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_default_branch__mutmut_38
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_default_branch__mutmut_49
+  reason: >-
+    With a ref that exists, git rev-parse --verify exits 0 with either --quiet or --QUIET and prints the same hash. With a missing ref, --quiet exits 1 and --QUIET exits 128. This function only checks whether the exit code is 0 and captures the output, so both choose the same branch.
+- mutant: tools.triage.x_gh__mutmut_4
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_gh__mutmut_7
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_git__mutmut_4
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_git__mutmut_7
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_page_for_run__mutmut_77
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_page_for_run__mutmut_80
+  reason: >-
+    check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_change_base__mutmut_5
+  reason: >-
+    git merge-base --is-ancestor prints nothing, and only its exit code is read, so capturing its output changes nothing.
+- mutant: tools.triage.x_change_base__mutmut_8
+  reason: >-
+    git merge-base --is-ancestor prints nothing, and only its exit code is read, so capturing its output changes nothing.
+- mutant: tools.triage.x_change_base__mutmut_19
+  reason: >-
+    git merge-base --is-ancestor prints nothing, and only its exit code is read, so capturing its output changes nothing.
+- mutant: tools.triage.x_page_for_run__mutmut_156
+  reason: >-
+    The command takes OWNER/REPO, which holds one slash, and every such way of splitting it gives the same last part.
+- mutant: tools.triage.x_page_for_run__mutmut_157
+  reason: >-
+    The command takes OWNER/REPO, which holds one slash, and every such way of splitting it gives the same last part.
+- mutant: tools.triage.x_page_for_run__mutmut_159
+  reason: >-
+    The command takes OWNER/REPO, which holds one slash, and every such way of splitting it gives the same last part.
+- mutant: tools.triage.x_page_for_run__mutmut_160
+  reason: >-
+    The command takes OWNER/REPO, which holds one slash, and every such way of splitting it gives the same last part.
+- mutant: tools.triage.x_page_for_run__mutmut_171
+  reason: >-
+    Only the name of the temporary folder changes. It is removed before the command ends and no output names it.
+- mutant: tools.triage.x_page_for_run__mutmut_172
+  reason: >-
+    Only the name of the temporary folder changes. It is removed before the command ends and no output names it.
+- mutant: tools.triage.x_page_for_run__mutmut_173
+  reason: >-
+    Only the name of the temporary folder changes. It is removed before the command ends and no output names it.
+- mutant: tools.triage.x_added__mutmut_18
+  reason: >-
+    The SURE pattern is matched without regard to case, so the label and the values match the same text in either case.
+- mutant: tools.triage.x_added__mutmut_19
+  reason: >-
+    The SURE pattern is matched without regard to case, so the label and the values match the same text in either case.
+- mutant: tools.triage.x_added__mutmut_106
+  reason: >-
+    The tree is resolved first, so no folder above it is a link, and letting those through the test finds no other link.
+- mutant: tools.triage.x_added__mutmut_118
+  reason: >-
+    A path that stays in the tree always ends in a name, so the name is never empty where this is reached.
+- mutant: tools.triage.x_archive__mutmut_31
+  reason: >-
+    The chunk size, or reading the whole member at once, writes the same bytes to the same file.
+- mutant: tools.triage.x_archive__mutmut_33
+  reason: >-
+    The chunk size, or reading the whole member at once, writes the same bytes to the same file.
+- mutant: tools.triage.x_archive__mutmut_34
+  reason: >-
+    The chunk size, or reading the whole member at once, writes the same bytes to the same file.
+- mutant: tools.triage.x_change__mutmut_14
+  reason: >-
+    The last piece after splitting at every ' b/' from the right is the same as after splitting at one or two.
+- mutant: tools.triage.x_change__mutmut_19
+  reason: >-
+    The last piece after splitting at every ' b/' from the right is the same as after splitting at one or two.
+- mutant: tools.triage.x_error_texts__mutmut_47
+  reason: >-
+    With no places the loop over them yields nothing, so letting a count of zero through changes nothing.
+- mutant: tools.triage.x_log_excerpt__mutmut_27
+  reason: >-
+    range(0, n) is range(n).
+- mutant: tools.triage.x_log_excerpt__mutmut_59
+  reason: >-
+    Line 0 is always kept by the first lines, so leaving it out of the end or of a mark's lines changes nothing.
+- mutant: tools.triage.x_log_excerpt__mutmut_106
+  reason: >-
+    Line 0 is always kept by the first lines, so leaving it out of the end or of a mark's lines changes nothing.
+- mutant: tools.triage.x_log_excerpt__mutmut_90
+  reason: >-
+    A digit run matches first wherever the hexadecimal form could start, so that form never matches in either case.
+- mutant: tools.triage.x_main__mutmut_2
+  reason: >-
+    The description shows only in the help text of the command.
+- mutant: tools.triage.x_packet__mutmut_67
+  reason: >-
+    A mark costs a whole number of characters, and a whole number passes the same limit with or without the fraction.

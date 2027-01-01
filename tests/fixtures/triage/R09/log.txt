@@ -1,0 +1,45 @@
+b2-copy	B2 copy role integration cases and cleanup	﻿2026-11-04T08:52:46.8892986Z ##[group]Run hosts_before=$(sudo sha256sum /etc/hosts | cut -d' ' -f1)
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8893590Z ^[[36;1mhosts_before=$(sudo sha256sum /etc/hosts | cut -d' ' -f1)^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8894103Z ^[[36;1menvironment_before=$(sudo sha256sum /etc/environment | cut -d' ' -f1)^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8894550Z ^[[36;1mmanager_before=$(systemctl show-environment)^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8895101Z ^[[36;1msudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" bash tests/b2_copy/run.sh^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8895629Z ^[[36;1mtest ! -e /etc/systemd/system/b2-copy@.timer^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8895980Z ^[[36;1mtest ! -e /etc/systemd/system/b2-copy@.service^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8896716Z ^[[36;1mtest -z "$(systemctl list-units --all --no-legend 'b2-copy*')"^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8897123Z ^[[36;1m! id bstest^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8897402Z ^[[36;1m! sudo losetup --list | grep -F backup.img^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8897762Z ^[[36;1m! sudo podman container exists b2-copy-weed^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8898217Z ^[[36;1mtest "$hosts_before" = "$(sudo sha256sum /etc/hosts | cut -d' ' -f1)"^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8898740Z ^[[36;1mtest "$environment_before" = "$(sudo sha256sum /etc/environment | cut -d' ' -f1)"^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8899252Z ^[[36;1mtest "$manager_before" = "$(systemctl show-environment)"^[[0m
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8932073Z shell: /usr/bin/bash -e {0}
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8932343Z env:
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8932631Z   pythonLocation: /opt/hostedtoolcache/Python/3.14.9/x64
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8933078Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.14.9/x64/lib/pkgconfig
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8933512Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.9/x64
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8933896Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.9/x64
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8934290Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.9/x64
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8934667Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.14.9/x64/lib
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:52:46.8935009Z ##[endgroup]
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:22.7426168Z Trying to pull docker.io/amazon/aws-cli@sha256:d557b3524475d70dd3104cf44d96568ee3188897b73a6ece2b37aa50e1af362f...
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:23.1241164Z Getting image source signatures
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:23.1242296Z Copying blob sha256:6e8e7f7070f0a80ba413ca41719a424370f219b5bea5f487a130179e4a05b257
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:23.1243741Z Copying blob sha256:8198e582c6534bf3e35a969f3f99370bacf185a48b705b95c18956f50a538d0e
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:23.1247719Z Copying blob sha256:325afc2fb10882cf1934f3a1702a509ff03e2149f589e8a19b9a3968f27b5cb2
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:23.1249160Z Copying blob sha256:ca8af3af823a79801364a396765815be62ef333e71c5457040669a624d9d7ff2
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:23.1250309Z Copying blob sha256:1f7c19762ebf7138812352bf68309c134811373765b18cc9ff4ec87f01bf7bae
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:29.8559652Z Copying config sha256:b0734d8b5a78590e31c234df44654f59bea2fdbaece5c61302d416bfa50ccdb6
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:29.8574943Z Writing manifest to image destination
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:33.8225994Z PASS preflight refuses missing passwords and credentials before changes
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:53:43.2842110Z PASS fresh check mode plans files without changing state
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:11.2581664Z PASS first role run copies snapshot and starts timer
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:40.3946963Z PASS second role run and check mode are unchanged
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:45.3242385Z PASS system service copies second snapshot and hides locks
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:52.5517013Z Traceback (most recent call last):
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:52.5527524Z   File "<stdin>", line 6, in <module>
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:52.5528794Z AssertionError
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:52.5589766Z ASSERTION FAILED: pagination fixture must retain and hide exactly 1001 keys
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:55.1030571Z b2-copy-weed
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:55.1427962Z Removed '/etc/systemd/system/timers.target.wants/b2-copy@testhost.timer'.
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:56.2579783Z userdel: bstest mail spool (/var/mail/bstest) not found
+b2-copy	B2 copy role integration cases and cleanup	2026-11-04T08:54:57.8089699Z ##[error]Process completed with exit code 1.

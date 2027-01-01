@@ -1,0 +1,31 @@
+openbao	Deliberate role failure cleans up	﻿2026-11-05T15:48:21.5974045Z ##[group]Run sudo cp -p /etc/environment /tmp/openbao-environment-before
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5974506Z ^[[36;1msudo cp -p /etc/environment /tmp/openbao-environment-before^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5974876Z ^[[36;1msudo systemctl show-environment > /tmp/openbao-manager-before^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5975520Z ^[[36;1mif sudo env "PATH=$PATH" "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" TEST_FAIL_AFTER_OPENBAO_ROLE=1 bash tests/openbao/run.sh > /tmp/openbao-failure.log 2>&1; then^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5976221Z ^[[36;1m  echo 'ASSERTION FAILED: deliberate driver failure passed'; exit 1^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5976526Z ^[[36;1mfi^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5976877Z ^[[36;1mgrep -Fx 'ASSERTION FAILED: deliberate failure after the openbao role' /tmp/openbao-failure.log || {^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5977500Z ^[[36;1m  grep -Fx 'OpenBao unit status:' /tmp/openbao-failure.log || { echo 'ASSERTION FAILED: role failure omitted unit status'; exit 1; }^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5978445Z ^[[36;1m  grep -Fx 'OpenBao user journal:' /tmp/openbao-failure.log || { echo 'ASSERTION FAILED: role failure omitted user journal'; exit 1; }^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5978954Z ^[[36;1m  tail -60 /tmp/openbao-failure.log^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5979264Z ^[[36;1m  echo 'ASSERTION FAILED: deliberate failure point was not reached'^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5979569Z ^[[36;1m  exit 1^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5979741Z ^[[36;1m}^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5980117Z ^[[36;1mif grep -q '^CLEANUP FAILED:' /tmp/openbao-failure.log; then echo 'ASSERTION FAILED: driver cleanup failed'; exit 1; fi^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5980672Z ^[[36;1mif id baotest >/dev/null 2>&1; then echo 'ASSERTION FAILED: cleanup left baotest'; exit 1; fi^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5981144Z ^[[36;1mif test -e /home/baotest; then echo 'ASSERTION FAILED: cleanup left home'; exit 1; fi^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5981667Z ^[[36;1mif test -e /var/lib/systemd/linger/baotest; then echo 'ASSERTION FAILED: cleanup left lingering'; exit 1; fi^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5982350Z ^[[36;1mif test "$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8200/ || true)" != 000; then echo 'ASSERTION FAILED: cleanup left listener'; exit 1; fi^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5982913Z ^[[36;1msudo cmp /tmp/openbao-environment-before /etc/environment^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.5983301Z ^[[36;1msudo systemctl show-environment | cmp /tmp/openbao-manager-before -^[[0m
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.6010171Z shell: /usr/bin/bash -e {0}
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.6010390Z env:
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.6010614Z   pythonLocation: /opt/hostedtoolcache/Python/3.14.9/x64
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.6010959Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.14.9/x64/lib/pkgconfig
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.6011286Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.9/x64
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.6011597Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.9/x64
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.6012037Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.9/x64
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.6012329Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.14.9/x64/lib
+openbao	Deliberate role failure cleans up	2026-11-05T15:48:21.6012589Z ##[endgroup]
+openbao	Deliberate role failure cleans up	2026-11-05T15:49:01.3998597Z ASSERTION FAILED: role failure omitted unit status
+openbao	Deliberate role failure cleans up	2026-11-05T15:49:01.4011582Z ##[error]Process completed with exit code 1.

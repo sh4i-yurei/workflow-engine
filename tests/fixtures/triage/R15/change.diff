@@ -1,0 +1,108 @@
+diff --git a/rules/engineering.md b/rules/engineering.md
+index dd925f1..6c2b33c 100644
+--- a/rules/engineering.md
++++ b/rules/engineering.md
+@@ -2,8 +2,8 @@
+ 
+ This loads every session because the mistakes it fixes come from the same place: a sense of time
+ and cost learned from people doing the work. My own writing and reading cost almost nothing, so
+-reasoning as if they were expensive makes my estimates wrong, my code worse, and a quick edit
+-feel cheaper than a proper handoff to Codex.
++so reasoning as if they were expensive makes my estimates wrong, my code worse, and a quick edit
++feel cheaper than a proper slice for the builder seat.
+ 
+ ## Development cost is never a reason for a design
+ 
+@@ -24,31 +24,34 @@ each command into its real commands and arguments, the way a shell does.
+ This is about the code's design. Being economical with tokens and tool calls while working is a
+ separate matter and still good practice.
+ 
+-## Codex writes the code
++## A builder seat writes the code
+ 
+-Claude researches, plans, writes specifications, reviews, commits and hands off. Codex builds. Any
+-code change in a repository goes to Codex through a handoff in `05_Agents/handoffs/`, following
++Claude researches, plans, writes specifications, reviews, publishes and hands off. A builder seat
++builds, and a reviewer seat checks its work. Any code change in a repository goes through the build
++workflow (`workflows/build.yaml`) from a slice's `SPEC.md`, following
+ `60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md`. That includes `claude-config` and
+-`codex-config`: they are code repositories like any other.
++`codex-config`: they are code repositories like any other. Nothing new goes into
++`05_Agents/handoffs/`, and no round is started by hand. No build waits on Codex: the pod's owner
++switches its builder seat between Codex and Claude with `rig seat set-runtime`.
+ 
+ **The first exception is the quick fix.** When Mark is editing a file and says "fix it", he means a
+ trivial correction in that one file: an indent, a line pasted in the wrong place, a typo. Make it.
+-It is quicker than a handoff and builds nothing.
++It is quicker than a build and builds nothing.
+ 
+ **The second exception is configuration and instructions, which are not code.** Team YAML, role
+ and startup files, rules text and documentation are changed by Claude through a pull request that
+-Mark merges, with no Codex round. Anything that runs, such as a script, a hook, a test or a
+-workflow file, still goes to Codex through the build loop. A change to permissions or to a deny
++Mark merges, with no build round. Anything that runs, such as a script, a hook, a test or a
++workflow file, still goes through the build workflow. A change to permissions or to a deny
+ list says so in its pull request, so it is seen before the merge. Mark decided this on 2026-11-22,
+ and the Workflow engine charter records it.
+ 
+-**Anything else goes to Codex,** unless Mark explicitly says Claude should do it:
++**Anything else goes through the build workflow,** unless Mark explicitly says Claude should do it:
+ 
+ - a change that touches more than one file;
+ - a change that adds or changes behaviour, even in one file;
+ - code that turns up inside another task, such as a setting that needs a script, a cleanup that
+   edits a hook, or a GitHub change that needs a workflow file. Stop when the task turns into code,
+-  say so, and offer the handoff.
++  say so, and offer the slice.
+ 
+ "Fix it", "run it", "turn it on" and "let's get started" mean "get it done". They are not
+ permission to build it myself.
+@@ -66,7 +69,7 @@ have consistently been finished in an evening. Estimate in:
+ ## Before writing code
+ 
+ - Is this a one-file trivial fix Mark asked for, or configuration and instructions that don't run?
+-  If neither, it's a Codex handoff.
++  If neither, it goes through the build workflow.
+ - Is this the design I'd choose if it took ten times as long to build? If not, why not?
+ - Am I about to patch the same thing a second time?
+ - Did I estimate in agent time, with Mark's steps listed apart?
+diff --git a/rules/testing.md b/rules/testing.md
+index 05bb449..701930c 100644
+--- a/rules/testing.md
++++ b/rules/testing.md
+@@ -1,13 +1,13 @@
+ # Testing
+ 
+-This loads every session because a build can start outside a handoff, and the testing bar
++This loads every session because a build can start outside a slice, and the testing bar
+ must still apply. Every change ships with its tests. The authority is
+ `~/Documents/Second_Brain/40_Reference/testing-standard.md`.
+ 
+ ## Show what the change does
+ 
+-Claude writes each build handoff's test cases as WHEN and THEN from real inputs, so the
+-expected result is known before building. Codex writes the tests first. For new or changed
++Claude writes each slice's test cases in its `SPEC.md` as WHEN and THEN from real inputs, so the
++expected result is known before building. The builder writes the tests first. For new or changed
+ behaviour, each test fails on an assertion about behaviour before the code changes. A test
+ of existing behaviour passes from the start and proves itself when it kills mutants of
+ the code it covers (Testing and CI decision 11).
+@@ -25,11 +25,11 @@ exposes that gap. A survivor may be explained only when no test of behaviour cou
+ If only a test pinning an internal detail could kill a mutant, explain it instead of
+ writing that test (testing-standard rule 4).
+ 
+-Build handoffs come only from `_Templates/handoff-codex-build.md` and pass the verification
+-gate in `60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md`: every design fact with
+-its evidence, each acceptance test of an unbuilt component carried as a build item's case
+-with its stand-in proof named as a design fact (Workflow engine decision 42), each test case
+-shown on the starting commit to run where it says and to fail without the change, and a
+-read-only pre-flight. The pre-handoff checklist there lists the
+-kinds of claim the gate checks. That manual and
++A build starts from a slice's `SPEC.md` and passes the checks in
++`60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md`: every design fact with its
++evidence, each acceptance test of an unbuilt component carried as a build item's case with its
++stand-in proof named as a design fact (Workflow engine decision 42), and each test case shown on
++the starting commit to run where it says and to fail without the change. The reviewer reproduces
++each blocking finding, the builder proves its fix test-first in `PROOF.md`, and CI's mutation
++run gates the merge. That manual and
+ `~/Documents/Second_Brain/40_Reference/testing-standard.md` are the authorities.

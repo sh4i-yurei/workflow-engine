@@ -1,0 +1,17 @@
+{
+ "case": "R17",
+ "repo": "keepbreathing-infra",
+ "run": "42058479365",
+ "sha": "8febbb52d77288e24cd82ecb8a44eb25e38b63db",
+ "branch": "feature/openbao-tailscale",
+ "date": "2026-11-05T15:47:05Z",
+ "title": "Test OpenBao forwarded client address and service mapping",
+ "failed": [
+  [
+   "openbao",
+   [
+    "Deliberate role failure cleans up"
+   ]
+  ]
+ ]
+}

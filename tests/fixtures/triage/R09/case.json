@@ -1,0 +1,17 @@
+{
+ "case": "R09",
+ "repo": "keepbreathing-infra",
+ "run": "41802594605",
+ "sha": "e7f5cca8485a8bf82b6dbbdb6419678794c828b3",
+ "branch": "feat/b2-copy",
+ "date": "2026-11-04T08:50:28Z",
+ "title": "test: create exact lock pagination fixture with recursive S3 transfers",
+ "failed": [
+  [
+   "b2-copy",
+   [
+    "B2 copy role integration cases and cleanup"
+   ]
+  ]
+ ]
+}
