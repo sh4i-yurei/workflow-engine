@@ -93,6 +93,11 @@ already apply to every session: the vault rules, and the pane and testing rules.
    - When job-pane refuses, it prints a reason starting `job-pane:` and opens nothing. "no herdr
      workspace matches rig" means your team has no workspace yet: report it to Operator on a row,
      and don't run the job in your own conversation instead.
+   - A job can read everything, and it can write only in `/tmp` and in the folders listed in
+     `~/.config/openrig-seats/write-folders`. When a write fails with "Read-only file system", start
+     the job again with what it needs: `--write <full path>` for one more folder, such as a main
+     checkout for a merge, or `--no-limits "<reason>"` for an installation into `~/.local`. Both go
+     before the item, and neither needs a yes of its own.
    - Tests, checks, mutation runs, scripts, local CI rehearsals, `vault-commit` and any other
      command that waits each run as their own job.
    - Research and review run as focused agents, each as its own job.
