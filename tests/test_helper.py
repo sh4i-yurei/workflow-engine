@@ -1268,3 +1268,141 @@ def test_a_call_without_the_browser_says_how_to_install_it(download, run, world)
     code, out, err = run("browser", "x", *SITE)
     assert (code, out, err) == (1, "", "helper browser: run `helper install browser`\n")
     assert download.requests == 0 and world.seen() is None
+
+
+# What a run of the browser says when parts are missing
+
+
+def answered(**fields):
+    return ["event", {"type": "result", "subtype": "success", "is_error": False, **fields}]
+
+
+def test_an_answer_without_a_cost_says_that_it_is_unknown(browser, run):
+    browser.world.plays(answered(result="ok"))
+    code, out, _ = run("browser", "x", *SITE)
+    assert code == 0
+    assert re.fullmatch(r"helper browser: answered in [1-5]?\d s, unknown cost\nok\n\n" + re.escape(SHOWN) + "\n", out)
+
+
+@pytest.mark.parametrize("event", [
+    answered(), answered(result=None), answered(result="text", is_error=True),
+], ids=["no text", "a null", "an error that calls itself a success"])
+def test_a_result_that_holds_no_answer_is_none(browser, run, event):
+    browser.world.plays(event)
+    code, out, err = run("browser", "x", *SITE)
+    assert (code, out) == (1, "") and err.startswith("helper browser: the session ended without an answer (exit 0)")
+
+
+def test_two_sites_not_reached_stand_in_one_line(browser, run):
+    sites = ("--site", "http://127.0.0.1:1", "--site", "http://127.0.0.1:2")
+    browser.world.plays(visit("http://127.0.0.1:1/"), visit("http://127.0.0.1:2/"), said("ok"))
+    _, out, _ = run("browser", "x", *sites)
+    assert "\nCould not be reached: 127.0.0.1 (nothing answers)\n" in out or (
+        "\nCould not be reached: 127.0.0.1 (nothing answers), 127.0.0.1 (nothing answers)\n" in out)
+
+
+def test_turns_used_up_with_no_text_are_logged_as_unfinished(browser, run):
+    browser.world.plays(["event", {"type": "result", "subtype": "error_max_turns", "is_error": True}], ["exit", 1])
+    run("browser", "x", *SITE)
+    assert browser.world.log()[0]["ended"] == "unfinished: its turns are used up"
+
+
+def test_text_that_is_only_space_and_parts_without_text_are_passed_over(browser, run):
+    said_ = lambda *content: ["event", {"type": "assistant", "message": {"content": list(content)}}]
+    browser.world.plays(said_({"type": "text", "text": "Kept."}), said_({"type": "text", "text": "  "}, {"type": "tool_use"}),
+                        ["event", {"type": "result", "subtype": "error_max_turns", "is_error": True}])
+    code, out, _ = run("browser", "x", *SITE)
+    assert code == 3 and "\nKept.\n" in out
+
+
+def test_a_server_that_wrote_nothing_leaves_a_log_of_nothing(browser, run, monkeypatch):
+    monkeypatch.setattr(helper, "browser_command", lambda run_, *_: [sys.executable, "-c", "pass"])
+    browser.world.plays(said("ok"))
+    code, out, _ = run("browser", "x", *SITE)
+    assert code == 0 and "ok" in out
+    line = browser.world.log()[0]
+    assert (line["pictures"], line["refused"]) == ([], 0)
+
+
+def test_a_call_that_is_refused_for_its_task_logs_nothing_refused(browser, run):
+    run("browser", f"is {TOKEN} valid?", *SITE)
+    line = browser.world.log()[0]
+    assert (line["sites"], line["pictures"], line["refused"]) == (["http://127.0.0.1:8000"], [], 0)
+
+
+def test_the_time_kept_back_ends_the_session_before_the_limit(browser, run, monkeypatch):
+    monkeypatch.setattr(helper, "LIMIT", 6)
+    monkeypatch.setattr(helper, "CLEANUP", 4)
+    browser.world.plays(["sleep", 60])
+    started = time.monotonic()
+    assert run("browser", "x", *SITE)[0] == 3
+    assert time.monotonic() - started < 4
+
+
+@pytest.mark.parametrize(("argv", "reason"), [
+    (["browser", "x"], "name at least one site with --site"),
+    (["web-reader", "x", "--site", "https://a.example"], "it takes no --site"),
+])
+def test_a_call_with_the_wrong_number_of_sites_says_which(world, run, argv, reason):
+    assert run(*argv) == (2, "", f"helper {argv[0]}: {reason}\n")
+
+
+# What the installation does with what it gets
+
+
+def test_only_a_program_of_the_archive_can_be_run(download, run):
+    run("install", "browser")
+    assert not os.access(download.folder / "chrome-headless-shell-linux64/data.pak", os.X_OK)
+
+
+def serves(download, data, size=None):
+    """The server gives ``data``; the manifest says ``size`` bytes and their hash."""
+    size = len(data) if size is None else size
+    download.data = data
+    download.manifest.update(size=size, sha256=hashlib.sha256(data[:size]).hexdigest())
+
+
+def test_an_archive_of_several_reads_is_installed(download, run):
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w") as file:
+        file.writestr("chrome-headless-shell-linux64/chrome-headless-shell", os.urandom(3 << 20))
+    serves(download, raw.getvalue())
+    assert run("install", "browser")[0] == 0
+
+
+def test_a_download_that_is_longer_than_said_is_refused(download, run):
+    serves(download, b"x" * ((1 << 20) + 1), size=1 << 20)
+    code, _, err = run("install", "browser")
+    assert code == 1 and f"the download has {(1 << 20) + 1} bytes and not {1 << 20}" in err
+    assert download.left() == []
+
+
+@pytest.mark.parametrize(("npm", "reason"), [
+    ("#!/bin/sh\nexit 0\n", "what was installed lacks one of its programs"),
+    ("#!/bin/sh\nprintf %0400d 7 >&2\nexit 1\n", "npm ci failed: " + "0" * 299 + "7"),
+])
+def test_why_npm_did_not_make_the_browser_is_said_exactly(download, run, npm, reason):
+    download.npm.write_text(npm)
+    assert run("install", "browser") == (1, "", f"helper install browser: {reason}\n")
+
+
+def test_a_wrong_hash_is_said_exactly(download, run):
+    download.manifest["sha256"] = "0" * 64
+    assert run("install", "browser")[2] == "helper install browser: the download's SHA-256 is wrong\n"
+
+
+def test_a_file_of_the_archive_without_a_mode_is_unpacked(download, run):
+    raw = io.BytesIO()
+    with zipfile.ZipFile(raw, "w") as file:
+        file.writestr("chrome-headless-shell-linux64/chrome-headless-shell", "x")
+        plain = zipfile.ZipInfo("chrome-headless-shell-linux64/plain")
+        plain.external_attr = 0x20  # an MS-DOS mark, and no mode
+        file.writestr(plain, "y")
+    serves(download, raw.getvalue())
+    assert run("install", "browser")[0] == 0
+    assert (download.folder / "chrome-headless-shell-linux64/plain").read_text() == "y"
+
+
+def test_a_line_of_the_session_that_is_no_event_is_passed_over(browser, run):
+    browser.world.plays(["event", [1, 2]], said("ok"))
+    assert run("browser", "x", *SITE)[0] == 0

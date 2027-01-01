@@ -60,6 +60,13 @@ PICTURE_AGE = 86400
 # Where the installed browser's two programs lie.
 PROGRAMS = ("node_modules/@playwright/mcp/cli.js", "chrome-headless-shell-linux64/chrome-headless-shell")
 INSTALL = "run `helper install browser`"
+# What a run of the browser has come to before its server has said anything.
+NOTHING_YET = {"refused": [], "refusals": 0, "unreached": [], "pictures": [], "opened": False, "ended": False, "fatal": None}
+ARCHIVE = "browser.zip"
+# How much of the download is read at once, how long a read may wait, and how npm is run.
+CHUNK = 1 << 20
+READ_SECONDS = 60
+NPM = {"capture_output": True, "text": True, "timeout": 600}
 # What the line of refused hosts holds at most, and the endings that are no public name.
 NAMED_HOSTS = 5
 PRIVATE_ENDINGS = (".local", ".internal", ".localhost", ".invalid")
@@ -452,9 +459,7 @@ def browse(helper, task, sites, started, line):
         try:
             code, err = run_session(session_command(helper, server, run), run, deadline)
         finally:
-            seen = read_json(run / "state.json") or {
-                "refused": [], "refusals": 0, "unreached": [], "pictures": [], "opened": False, "ended": False, "fatal": None,
-            }  # fmt: skip
+            seen = read_json(run / "state.json") or NOTHING_YET
             events = read_events(run)
             line.update(pictures=[each[0] for each in seen["pictures"]], refused=seen["refusals"], cost=total_cost(events))
         if seen["fatal"]:
@@ -499,9 +504,9 @@ class NotInstalled(Exception):
 def download(wanted, path):
     """The browser's archive, checked for its size and hash."""
     size, digest = 0, hashlib.sha256()
-    with urllib.request.urlopen(wanted["url"], timeout=60) as response, path.open("wb") as file:
+    with urllib.request.urlopen(wanted["url"], timeout=READ_SECONDS) as response, path.open("wb") as file:
         # One byte over the size is enough to know it is wrong.
-        while size <= wanted["size"] and (data := response.read(1 << 20)):
+        while size <= wanted["size"] and (data := response.read(CHUNK)):
             size += len(data)
             digest.update(data)
             file.write(data)
@@ -523,13 +528,13 @@ def unpack(archive, folder):
 def build(folder):
     """Put Playwright MCP and the browser into an empty folder."""
     wanted = manifest()
-    archive = folder / "browser.zip"
+    archive = folder / ARCHIVE
     download(wanted, archive)
     unpack(archive, folder)
     archive.unlink()
     for name in ("package.json", "package-lock.json"):
         shutil.copy(REPOSITORY / "agents/helpers/browser" / name, folder / name)
-    done = subprocess.run(["npm", "ci", "--ignore-scripts"], cwd=folder, capture_output=True, text=True, timeout=600)
+    done = subprocess.run(["npm", "ci", "--ignore-scripts"], cwd=folder, **NPM)
     if done.returncode:
         raise NotInstalled(f"npm ci failed: {' '.join(done.stderr.split())[-300:]}")
     if not complete(folder):

@@ -13,10 +13,11 @@ RUN what the run has come to: ``state.json``.
 import base64
 import binascii
 import ctypes
+import itertools
 import json
 import os
+import re
 import signal
-import struct
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,15 @@ NO_SANDBOX = "the browser's sandbox didn't start"
 LIMITS = ("MemoryMax=1G", "MemorySwapMax=0", "TasksMax=400", "OOMPolicy=continue")
 SIZE = str(200 * 1024 * 1024)
 NODE = "/usr/bin/node-24"
+# Playwright's answer to PAGE_SIZE: the width and the height.
+SIZES = re.compile(r"### Result\n\[\s*(\d+),\s*(\d+)\s*\]")
+# The pipes to Playwright and what it complains hold text, whatever bytes a page puts there.
+TEXT = {"encoding": "utf-8", "errors": "replace"}
+# How long Playwright has to end by itself.
+ENDING = 2
+# The most of a complaint that is passed on.
+COMPLAINT = 300
+HELPER = {"name": "helper", "version": "1"}
 
 # Runs first in the sandbox: a port of its own loopback that leads to the gate's socket, and
 # then the program, with that port in place of PORT.
@@ -163,17 +173,9 @@ class Playwright:
     """The program in the sandbox, spoken to in MCP."""
 
     def __init__(self, command):
-        self.errors = tempfile.TemporaryFile("w+", errors="replace")
-        self.process = subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=self.errors,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        self.number = 0
+        self.errors = tempfile.TemporaryFile("w+", **TEXT)
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors, **TEXT)
+        self.numbers = itertools.count()
 
     def send(self, message):
         try:
@@ -184,8 +186,8 @@ class Playwright:
 
     def request(self, method, params):
         """Playwright's reply. What it asks of us meanwhile is answered with an error."""
-        self.number += 1
-        self.send({"id": self.number, "method": method, "params": params})
+        number = next(self.numbers)
+        self.send({"id": number, "method": method, "params": params})
         while True:
             line = self.process.stdout.readline()
             if not line:
@@ -198,38 +200,26 @@ class Playwright:
                 continue
             if "method" in message:
                 if "id" in message:
-                    self.send(
-                        {
-                            "id": message["id"],
-                            "error": {"code": -32601, "message": "not offered"},
-                        }
-                    )
-            elif message.get("id") == self.number:
+                    self.send({"id": message["id"], "error": {"code": -32601, "message": "not offered"}})
+            elif message.get("id") == number:
                 return message
 
     def start(self):
         # That it can do nothing but call tools: Playwright then never asks for folders.
-        reply = self.request(
-            "initialize",
-            {
-                "protocolVersion": PROTOCOL,
-                "capabilities": {},
-                "clientInfo": {"name": "helper", "version": "1"},
-            },
-        )
+        reply = self.request("initialize", {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": HELPER})
         if "result" not in reply:
             raise Gone
         self.send({"method": "notifications/initialized"})
 
     def complaint(self):
         self.errors.seek(0)
-        return " ".join(self.errors.read().split())[-300:]
+        return " ".join(self.errors.read().split())[-COMPLAINT:]
 
     def close(self):
         with suppress(OSError):
             self.process.stdin.close()
         try:
-            self.process.wait(timeout=2)
+            self.process.wait(timeout=ENDING)
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
@@ -240,11 +230,13 @@ class Playwright:
 class Run:
     """One run: the browser, its pictures and what the gate turned away."""
 
+    playwright = None
+
     def __init__(self, run, pictures):
         self.run, self.pictures = Path(run), Path(pictures)
-        self.playwright = None
         # The gate's threads write the state too.
         self.lock = threading.Lock()
+        # Refused hosts and sites not reached are kept once each, in the order they came.
         self.refused, self.refusals, self.unreached = {}, 0, {}
         self.kept, self.opened, self.ended, self.fatal = [], False, False, None
         if (self.run / "state.json").exists():
@@ -254,8 +246,8 @@ class Run:
     def take_up(self, before):
         """Go on from what an earlier server of this run left. Claude Code starts the server
         again when it was killed; its browser and that browser's pages are gone."""
-        self.refused, self.refusals = dict.fromkeys(before["refused"], True), before["refusals"]
-        self.unreached = dict.fromkeys(map(tuple, before["unreached"]), True)
+        self.refused, self.refusals = dict.fromkeys(before["refused"]), before["refusals"]
+        self.unreached = dict.fromkeys(map(tuple, before["unreached"]))
         self.kept, self.opened, self.fatal = before["pictures"], before["opened"], before["fatal"]
         self.ended = True
 
@@ -269,7 +261,7 @@ class Run:
             "ended": self.ended,
             "fatal": self.fatal,
         }
-        part = self.run / "state.json.part"
+        part = self.run / f"state.{os.getpid()}"
         part.write_text(json.dumps(state))
         part.replace(self.run / "state.json")
 
@@ -278,14 +270,13 @@ class Run:
             if kind == "refused":
                 self.refusals += 1
                 if len(self.refused) < HOSTS:
-                    self.refused[host] = True
+                    self.refused.setdefault(host)
             else:
-                self.unreached[host, why] = True
+                self.unreached.setdefault((host, why))
             self.write()
 
     def start(self, installed, sites):
         """Start the gate and the sandbox. Returns the gate, or None when nothing was started."""
-        gate = None
         if self.ended:
             return None
         try:
@@ -297,8 +288,7 @@ class Run:
             )
             gate.start()
         except (OSError, ValueError) as error:
-            self.fail(str(error))
-            return None
+            return self.fail(str(error))
         forwarder = self.run / "forward.py"
         forwarder.write_text(FORWARDER)
         try:
@@ -339,7 +329,7 @@ class Run:
         theirs, params = {}, {}
         while (reply := self.ask("tools/list", params)) is not None:
             result = reply.get("result") or {}
-            theirs.update({tool["name"]: tool for tool in result.get("tools", [])})
+            theirs.update({tool["name"]: tool for tool in result.get("tools") or ()})
             if not result.get("nextCursor"):
                 break
             params = {"cursor": result["nextCursor"]}
@@ -347,9 +337,10 @@ class Run:
             return []
         offered = [theirs[name] for name in ALLOWED if name in theirs]
         for tool in offered:
-            schema = tool.get("inputSchema", {})
-            schema.get("properties", {}).pop("filename", None)
-            if "filename" in schema.get("required", []):
+            schema = tool.get("inputSchema") or {}
+            with suppress(KeyError):
+                del schema["properties"]["filename"]
+            if "filename" in (schema.get("required") or ()):
                 schema["required"].remove("filename")
         return offered
 
@@ -387,7 +378,7 @@ class Run:
         if "result" not in reply:
             return {"error": reply.get("error")}
         result = reply["result"]
-        for content in result.get("content", []):
+        for content in result.get("content") or ():
             if content.get("type") == "image":
                 self.keep(content)
         if name in OPENS and not result.get("isError") and not self.opened:
@@ -401,8 +392,8 @@ class Run:
         if len(self.kept) >= PICTURES:
             return
         try:
-            data = base64.b64decode(content.get("data", ""), validate=True)
-        except (binascii.Error, ValueError, TypeError):
+            data = base64.b64decode(content["data"], validate=True)
+        except (binascii.Error, KeyError, ValueError, TypeError):
             return
         if (
             len(data) > PICTURE_BYTES
@@ -417,7 +408,8 @@ class Run:
         ) as file:
             file.write(data)
         with self.lock:
-            self.kept.append([str(path), *struct.unpack(">II", data[16:24])])
+            # The width and the height, as a PNG's first chunk holds them.
+            self.kept.append([str(path), int.from_bytes(data[16:20]), int.from_bytes(data[20:24])])
             self.write()
 
 
@@ -425,16 +417,10 @@ def read_size(result):
     """The width and height in Playwright's answer to PAGE_SIZE, or None."""
     if not result or result.get("isError"):
         return None
-    text = "".join(c.get("text", "") for c in result.get("content", []))
-    _, heading, value = text.partition("### Result\n")
-    try:
-        size, _ = json.JSONDecoder().raw_decode(value)
-    except ValueError:
-        return None
-    # A bool is an int to Python, and no length.
-    if not heading or not isinstance(size, list) or len(size) != 2 or any(type(each) is not int for each in size):
-        return None
-    return size
+    for content in result.get("content") or ():
+        if found := SIZES.match(str(content.get("text"))):
+            return [int(found[1]), int(found[2])]
+    return None
 
 
 def refusal(text):

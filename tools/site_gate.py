@@ -8,6 +8,7 @@ written anew, so that only one reading of it reaches the site.
 
 import collections
 from contextlib import suppress
+from functools import partial
 import ipaddress
 import json
 import os
@@ -16,6 +17,7 @@ import socket
 import subprocess
 import threading
 import time
+import weakref
 
 Site = collections.namedtuple("Site", "scheme host port")
 
@@ -51,6 +53,25 @@ NO_ADDRESS = "its address isn't allowed"
 NO_NAME = "no such name"
 NOTHING = "nothing answers"
 NO_ANSWER = "no answer"
+# ``host[:port]``: an address in brackets or a name, and what follows its colon.
+AUTHORITY = re.compile(r"(\[[^\]]*\]|[^:\[\]]*)(?::(.*))?", re.DOTALL)
+# What ends the authority of an address.
+AUTHORITY_END = re.compile("[/?#]")
+# The one reading of a head's bytes: each byte is its own character.
+BYTES = "latin-1"
+REASONS = {400: "Bad Request", 403: "Forbidden", 502: "Bad Gateway"}
+ESTABLISHED = b"HTTP/1.1 200 Connection established\r\n\r\n"
+# Headers of an answer that speak of the gate's connection to the site.
+SITE_HOP = {"connection", "keep-alive", "proxy-connection"}
+BACKLOG = 64
+# On the internet, IPv6 addresses lie here, and these two blocks of it hold IPv4 addresses.
+GLOBAL_6 = ipaddress.ip_network("2000::/3")
+HIDDEN_4 = (ipaddress.ip_network("2001::/32"), ipaddress.ip_network("2002::/16"))
+# How the system is asked for its addresses.
+IP_COMMAND = ("ip", "-j", "address")
+IP_OPTIONS = {"capture_output": True, "text": True, "timeout": 10}
+# No thread of the gate keeps the program from ending.
+Thread = partial(threading.Thread, daemon=True)
 
 
 def read_host(text):
@@ -61,13 +82,11 @@ def read_host(text):
     """
     host = text.lower()
     if host.startswith("["):
-        if not host.endswith("]"):
-            raise ValueError
         return str(ipaddress.IPv6Address(host[1:-1]))
     host = host.removesuffix(".")
     if not NAME.fullmatch(host):
         raise ValueError
-    last = host.rsplit(".", 1)[-1]
+    last = host.rpartition(".")[2]
     if DIGITS.fullmatch(last) or last.startswith("0x"):
         ipaddress.IPv4Address(host)
     return host
@@ -93,18 +112,10 @@ def parse_site(text):
         raise ValueError(f"{text}: a site has no name or password in it")
     if "*" in rest:
         raise ValueError(f"{text}: there is no wildcard; name each host")
-    written, port = rest, None
-    if rest.startswith("["):
-        written, bracket, after = rest.partition("]")
-        written += bracket
-        if after.startswith(":"):
-            port = after[1:]
-        elif after:
-            raise ValueError(f"{text}: that isn't a host")
-    elif ":" in rest:
-        written, _, port = rest.partition(":")
+    parts = AUTHORITY.fullmatch(rest)
+    written, port = parts.groups() if parts else (rest, None)
     try:
-        if not written.isascii():
+        if not parts or not written.isascii():
             raise ValueError
         host = read_host(written)
     except ValueError:
@@ -149,28 +160,26 @@ def allowed_address(text, own):
     """Whether a site on the internet may lead to this address. ``own`` holds the networks
     of this computer's interfaces."""
     address = address_of(text)
-    if address is None or not address.is_global or address.is_multicast:
+    if address is None:
         return False
-    if address.version == 6:
-        # These also hold what Python calls global and what hides an IPv4 address.
-        if address not in ipaddress.ip_network("2000::/3"):
-            return False
-        if any(
-            address in ipaddress.ip_network(block)
-            for block in ("2001::/32", "2002::/16")
-        ):
-            return False
-    return not any(address in network for network in own)
+    # Python calls global some IPv6 addresses that are not, or that hide an IPv4 address.
+    usual = address.version == 4 or address in GLOBAL_6
+    return (
+        address.is_global
+        and not address.is_multicast
+        and usual
+        and not any(address in network for network in (*HIDDEN_4, *own))
+    )
 
 
 def own_networks(run=subprocess.run):
     """The network of each address of this computer. Raises ``OSError`` when it can't be read."""
     try:
-        done = run(["ip", "-j", "address"], capture_output=True, text=True, timeout=10)
+        done = run(list(IP_COMMAND), **IP_OPTIONS)
         if done.returncode:
             raise ValueError(done.stderr.strip())
         networks = [
-            ipaddress.ip_network(f"{each['local']}/{each['prefixlen']}", strict=False)
+            ipaddress.ip_interface(f"{each['local']}/{each['prefixlen']}").network
             for interface in json.loads(done.stdout)
             for each in interface.get("addr_info", [])
         ]
@@ -204,19 +213,13 @@ class Unreached(Exception):
 
 def authority_of(text, port):
     """The host and port of ``host[:port]``, with ``port`` when none is written."""
-    written, number = text, None
-    if text.startswith("["):
-        written, bracket, after = text.partition("]")
-        written += bracket
-        if after.startswith(":"):
-            number = after[1:]
-        elif after:
-            raise Refused(400, "that isn't a host and port")
-    elif ":" in text:
-        written, _, number = text.partition(":")
+    parts = AUTHORITY.fullmatch(text)
+    if not parts:
+        raise Refused(400, "got an address whose host can't be told from its port")
+    written, number = parts.groups()
     if number is not None:
         if not DIGITS.fullmatch(number):
-            raise Refused(400, "that isn't a port")
+            raise Refused(400, "got an address whose port isn't a number")
         port = int(number)
     try:
         host = read_host(written)
@@ -224,7 +227,7 @@ def authority_of(text, port):
         # Refused as a host that wasn't named, and never looked up.
         host = written.lower()
     if not host or port is None:
-        raise Refused(400, "that isn't a host and port")
+        raise Refused(400, "got an address without its host or port")
     return host, port
 
 
@@ -238,13 +241,13 @@ def read_headers(lines):
             or not TOKEN.fullmatch(name)
             or any(mark in line for mark in "\r\n\0")
         ):
-            raise Refused(400, "a header of it can't be read one way only")
+            raise Refused(400, "got a header that can't be read one way only")
         lowered, value = name.lower(), value.strip(" \t")
         if lowered == "transfer-encoding":
-            raise Refused(400, "a request with Transfer-Encoding isn't passed on")
+            raise Refused(400, "doesn't pass on a request with Transfer-Encoding")
         if lowered == "content-length":
             if length is not None or not DIGITS.fullmatch(value):
-                raise Refused(400, "its Content-Length isn't one number")
+                raise Refused(400, "got a Content-Length that isn't one number")
             length = int(value)
         if lowered == "connection":
             named.update(each.strip().lower() for each in value.split(","))
@@ -257,17 +260,27 @@ def written_host(site):
     return host if site.port == USUAL[site.scheme] else f"{host}:{site.port}"
 
 
+class TooLong(ValueError):
+    """A head that goes on past HEAD."""
+
+
 def read_head(connection, got):
     """Read into ``got`` up to the end of a head. Returns where the body starts, or None when
     the connection ended first."""
-    while (end := got.find(b"\r\n\r\n")) < 0:
+    while b"\r\n\r\n" not in got:
         if len(got) > HEAD:
-            return None
+            raise TooLong
         data = connection.recv(PIECE)
         if not data:
             return None
         got += data
-    return end + 4
+    return got.index(b"\r\n\r\n") + 4
+
+
+def shut(connection, how=socket.SHUT_RDWR):
+    """End a connection's direction, or both, if the other side hasn't already."""
+    with suppress(OSError):
+        connection.shutdown(how)
 
 
 class Gate:
@@ -279,14 +292,14 @@ class Gate:
         self.resolve = resolve or socket.getaddrinfo
         self.connect = connect or socket.create_connection
         self.clock = clock or time.monotonic
-        self.lock, self.open, self.closed = threading.Lock(), set(), False
-        self.listener = None
+        # The connections that a thread holds: closing the gate ends them.
+        self.lock, self.open, self.closed = threading.Lock(), weakref.WeakSet(), False
 
     def start(self):
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(self.path)
-        self.listener.listen(64)
-        threading.Thread(target=self.accept, daemon=True).start()
+        self.listener.listen(BACKLOG)
+        Thread(target=self.accept).start()
 
     def close(self):
         """Stop listening, and end every connection."""
@@ -295,8 +308,7 @@ class Gate:
             held = list(self.open)
         # shutdown wakes a thread that waits on the socket; close alone doesn't.
         for each in [self.listener, *held]:
-            with suppress(OSError):
-                each.shutdown(socket.SHUT_RDWR)
+            shut(each)
         self.listener.close()
         with suppress(FileNotFoundError):
             os.unlink(self.path)
@@ -307,20 +319,15 @@ class Gate:
                 client, _ = self.listener.accept()
             except OSError:
                 return
-            threading.Thread(target=self.serve, args=(client,), daemon=True).start()
+            Thread(target=self.serve, args=(client,)).start()
 
     def hold(self, connection):
         with self.lock:
             if self.closed:
                 connection.close()
-                raise OSError("the gate is closed")
+                raise OSError
             self.open.add(connection)
         return connection
-
-    def drop(self, connection):
-        with self.lock:
-            self.open.discard(connection)
-        connection.close()
 
     def serve(self, client):
         with suppress(OSError):
@@ -329,25 +336,23 @@ class Gate:
                 self.request(client)
             except Refused as refusal:
                 text = f"The helper's gate {refusal.why}.\n".encode()
-                reason = {400: "Bad Request", 403: "Forbidden", 502: "Bad Gateway"}[
-                    refusal.status
-                ]
                 head = (
-                    f"HTTP/1.1 {refusal.status} {reason}\r\nContent-Type: text/plain\r\n"
+                    f"HTTP/1.1 {refusal.status} {REASONS[refusal.status]}\r\nContent-Type: text/plain\r\n"
                     f"Content-Length: {len(text)}\r\nConnection: close\r\n\r\n"
                 )
                 client.sendall(head.encode() + text)
             finally:
-                self.drop(client)
+                client.close()
 
     def request(self, client):
         got = bytearray()
-        start = read_head(client, got)
+        try:
+            start = read_head(client, got)
+        except TooLong:
+            raise Refused(400, "got a request whose head is too long") from None
         if start is None:
-            if len(got) > HEAD:
-                raise Refused(400, "got a request whose head is too long")
             return
-        first, *lines = bytes(got[: start - 4]).decode("latin-1").split("\r\n")
+        first, *lines = str(got[: start - 4], BYTES).split("\r\n")
         words = first.split(" ")
         if (
             len(words) != 3
@@ -364,15 +369,14 @@ class Gate:
         scheme, separator, rest = target.partition("://")
         if not separator:
             raise Refused(400, "takes a request only with the whole address")
-        authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+        authority = AUTHORITY_END.split(rest)[0]
         path = rest[len(authority) :].partition("#")[0]
         if not path.startswith("/"):
             path = f"/{path}"
-        secure = scheme.lower() != "http"
         if "@" in authority:
-            self.refuse(authority_of(authority.rsplit("@", 1)[1], 80)[0])
-        host, port = authority_of(authority, 443 if secure else 80)
-        if secure:
+            self.refuse(authority_of(authority.rpartition("@")[2], USUAL["http"])[0])
+        host, port = authority_of(authority, USUAL["http"])
+        if scheme.lower() != "http":
             self.refuse(host)
         site = self.named(host, port, ("http",))
         # Only now: a host that isn't named is noted as refused, whatever follows it.
@@ -382,14 +386,14 @@ class Gate:
         head = [f"{method} {path} HTTP/1.1", f"Host: {written_host(site)}", *headers]
         if length is not None:
             head.append(f"Content-Length: {length}")
-        head = "\r\n".join([*head, "Connection: close", "", ""]).encode("latin-1")
+        head = "\r\n".join([*head, "Connection: close", "", ""]).encode(BYTES)
         far = self.reach(site)
         try:
             self.exchange(
                 client, far, head, bytes(got[start:]), length or 0, method, site
             )
         finally:
-            self.drop(far)
+            far.close()
 
     def refuse(self, host):
         self.note("refused", host)
@@ -454,15 +458,13 @@ class Gate:
 
         def ask():
             try:
-                result.append(
-                    self.resolve(site.host, site.port, type=socket.SOCK_STREAM)
-                )
+                result.append(self.resolve(site.host, None))
             except (OSError, UnicodeError):
                 result.append(None)
 
-        thread = threading.Thread(target=ask, daemon=True)
+        thread = Thread(target=ask)
         thread.start()
-        thread.join(max(0, deadline - self.clock()))
+        thread.join(deadline - self.clock())
         if not result:
             raise Unreached(late)
         if not result[0]:
@@ -472,31 +474,29 @@ class Gate:
     def tunnel(self, client, far, early):
         """Pass bytes both ways until both have ended."""
         try:
-            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            client.sendall(ESTABLISHED)
             if early:
                 far.sendall(early)
 
             def back():
                 pump(far, client)
                 # The site is done: the browser's side ends too.
-                with suppress(OSError):
-                    client.shutdown(socket.SHUT_RDWR)
+                shut(client)
 
-            thread = threading.Thread(target=back, daemon=True)
+            thread = Thread(target=back)
             thread.start()
             pump(client, far)
-            with suppress(OSError):
-                far.shutdown(socket.SHUT_WR)
+            shut(far, socket.SHUT_WR)
             thread.join()
         finally:
-            self.drop(far)
+            far.close()
 
     def exchange(self, client, far, head, body, length, method, site):
         """Send one request, and pass the answer on piece by piece."""
         got = bytearray()
         try:
             # A site may answer and close before it has the whole body.
-            with suppress(BrokenPipeError):
+            with suppress(ConnectionError):
                 body = body[:length]
                 far.sendall(head + body)
                 left = length - len(body)
@@ -510,7 +510,7 @@ class Gate:
                 start = read_head(far, got)
                 if start is None:
                     raise ValueError
-                first, *lines = bytes(got[: start - 4]).decode("latin-1").split("\r\n")
+                first, *lines = str(got[: start - 4], BYTES).split("\r\n")
                 version, status = first.split(" ")[:2]
                 if not version.startswith("HTTP/1.") or not DIGITS.fullmatch(status):
                     raise ValueError
@@ -520,26 +520,21 @@ class Gate:
                     break
         except (OSError, ValueError):
             self.unreached(site, NO_ANSWER)
-        headers = {}
+        headers = collections.defaultdict(str)
         kept = [first]
         for line in lines:
             name, _, value = line.partition(":")
-            headers[name.strip().lower()] = value.strip()
-            if name.strip().lower() not in (
-                "connection",
-                "keep-alive",
-                "proxy-connection",
-            ):
+            name = name.strip().lower()
+            headers[name] = value.strip()
+            if name not in SITE_HOP:
                 kept.append(line)
-        client.sendall(
-            "\r\n".join([*kept, "Connection: close", "", ""]).encode("latin-1")
-        )
+        client.sendall("\r\n".join([*kept, "Connection: close", "", ""]).encode(BYTES))
         if method == "HEAD" or status in ("204", "304"):
             return
         stream = Stream(client, far, got)
-        if "chunked" in headers.get("transfer-encoding", "").lower():
+        if "chunked" in headers["transfer-encoding"].lower():
             stream.chunks()
-        elif DIGITS.fullmatch(headers.get("content-length", "")):
+        elif DIGITS.fullmatch(headers["content-length"]):
             stream.count(int(headers["content-length"]))
         else:
             stream.rest()
@@ -573,8 +568,7 @@ class Stream:
             left -= size
 
     def rest(self):
-        while self.more():
-            self.send(len(self.got))
+        self.count(float("inf"))
 
     def line(self):
         """The next line, sent on. None when the site closed in it."""

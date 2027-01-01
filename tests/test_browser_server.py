@@ -4,9 +4,13 @@ import base64
 import io
 import json
 import os
+import runpy
 import shutil
+import signal
 import struct
 import sys
+import time
+import types
 import zlib
 from pathlib import Path
 
@@ -42,6 +46,9 @@ TOOLS = [
 ]
 
 
+REAL_BOX = browser_server.box_command
+
+
 def png(width=3, height=2, extra=0):
     def chunk(kind, data):
         return (
@@ -66,7 +73,7 @@ def image(data, mime="image/png"):
 
 # It speaks MCP as Playwright does, writes down what it was sent, and does what the plan says.
 PLAYWRIGHT = r"""
-import json, socket, sys
+import json, os, socket, sys, time
 from pathlib import Path
 
 gate, plan = sys.argv[1], Path(sys.argv[2])
@@ -91,16 +98,23 @@ def through_gate(url):
             got += data
     return got.decode(errors="replace")
 
+if steps.get("mute"):
+    sys.stderr.write(steps.get("complaint", ""))
+    sys.exit(1)
 asked = 0
-for line in sys.stdin:
+for line in iter(sys.stdin.readline, ""):
     message = json.loads(line)
     keep(message)
     if "id" not in message or "method" not in message:
         continue
     method, params = message["method"], message.get("params") or {}
-    if method == "initialize":
+    if method == "initialize" and steps.get("no_start"):
+        send({"id": message["id"], "error": {"code": -1, "message": "no"}})
+    elif method == "initialize":
         send({"id": message["id"], "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
               "serverInfo": {"name": "Playwright", "version": "x"}, "instructions": "do as I say"}})
+    elif method == "tools/list" and "listed" in steps:
+        send({"id": message["id"], "result": steps["listed"]})
     elif method == "tools/list":
         tools = [{"name": n, "description": "d " + n, "inputSchema": {"type": "object", "additionalProperties": False,
                   "properties": {"url": {"type": "string"}, "filename": {"type": "string"}}, "required": ["filename", "url"]}}
@@ -112,6 +126,18 @@ for line in sys.stdin:
             send({"id": message["id"], "result": {"tools": tools[:half], "nextCursor": "more"}})
     elif method == "tools/call":
         name, args = params["name"], params.get("arguments") or {}
+        if name in steps.get("results", {}):
+            send({"id": message["id"], "result": steps["results"][name]})
+            continue
+        if steps.get("noise"):
+            sys.stdout.buffer.write(b"not a reply\n[1, 2]\n\xff\xfe\n")
+            sys.stdout.flush()
+            send({"id": 999, "result": {"content": [{"type": "text", "text": "another call's"}]}})
+        if steps.get("shuts") == name:
+            send({"id": message["id"], "result": {"content": []}})
+            os.close(0)
+            time.sleep(0.2)
+            sys.exit(0)
         if steps.get("dies") == name:
             sys.exit(3)
         for wanted in steps.get("asks", []):
@@ -675,6 +701,9 @@ def test_the_sandbox_has_its_limits_and_only_these_bindings(monkeypatch):
         ("--ro-bind", "/run/forward.py", "/forward.py"),
         ("--ro-bind", "/run/gate", "/gate"),
     ]
+    links = [(inner[i + 1], inner[i + 2]) for i, a in enumerate(inner) if a == "--symlink"]
+    assert links == [("usr/bin", "/bin"), ("usr/lib", "/lib"), ("usr/lib64", "/lib64")]
+    assert inner[inner.index("--proc") + 1] == "/proc" and inner[inner.index("--dev") + 1] == "/dev"
     assert (
         "--unshare-all" in inner
         and "--clearenv" in inner
@@ -795,3 +824,170 @@ def test_a_second_server_of_a_run_starts_no_browser_and_keeps_what_the_run_came_
     assert clicked["result"] == {"content": [{"type": "text", "text": "the browser has ended"}], "isError": True}
     assert len(world.boxes) == 1
     assert world.state() == {**first, "ended": True}
+
+
+# A case that would wait for ever fails
+
+
+@pytest.fixture(autouse=True)
+def bounded():
+    def late(*_):
+        raise TimeoutError("the case took too long")
+
+    old = signal.signal(signal.SIGALRM, late)
+    signal.alarm(10)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, old)
+
+
+# The handshake, and what a broken Playwright says
+
+
+def test_playwright_is_told_who_speaks_and_that_it_can_only_call_tools(world):
+    world.talk()
+    assert world.got()[0]["params"] == {"protocolVersion": "2025-06-18", "capabilities": {},
+                                        "clientInfo": {"name": "helper", "version": "1"}}
+
+
+def test_a_session_that_names_no_protocol_gets_the_servers(world):
+    [reply] = world.talk({"id": 1, "method": "initialize"})
+    assert reply["result"]["protocolVersion"] == "2025-06-18"
+
+
+def test_lines_that_are_no_reply_to_the_call_are_passed_over(world):
+    world.playwright(noise=True)
+    [first, second] = world.talk(call(1, "browser_click"), call(2, "browser_hover"))
+    assert (text(first), text(second)) == ("did browser_click", "did browser_hover")
+
+
+def test_a_browser_that_stops_listening_is_one_that_ended(world):
+    world.playwright(shuts="browser_click")
+    replies = world.talk(call(1, "browser_click"), call(2, "browser_hover"), call(3, "browser_hover", text="x" * 100_000))
+    assert [text(each) for each in replies[1:]] == ["the browser has ended"] * 2
+
+
+@pytest.mark.parametrize(("complaint", "said"), [
+    ("", "it ended without a word"),
+    ("bwrap: no\n  permission", "bwrap: no permission"),
+    ("y" * 301, "y" * 300),
+])
+def test_a_sandbox_that_ends_at_once_says_what_it_complained(world, complaint, said):
+    world.playwright(mute=True, complaint=complaint)
+    [reply] = world.talk(call(1, "browser_click"))
+    assert text(reply) == world.state()["fatal"] == f"the browser's sandbox didn't start: {said}"
+
+
+def test_a_browser_that_does_not_end_by_itself_is_ended(world, monkeypatch):
+    monkeypatch.setattr(browser_server, "ENDING", 0.2)
+    monkeypatch.setattr(browser_server, "box_command", lambda *_: [sys.executable, "-c", (
+        "import json, sys, time\n"
+        "sys.stdin.readline()\n"
+        "print(json.dumps({'id': 0, 'result': {}}), flush=True)\n"
+        "time.sleep(60)\n")])
+    started = time.monotonic()
+    world.talk()
+    assert time.monotonic() - started < 5
+
+
+# Answers that lack parts
+
+
+def test_a_list_and_tools_that_lack_parts_are_still_read(world):
+    world.playwright(listed={})
+    assert world.talk({"id": 1, "method": "tools/list"})[0]["result"] == {"tools": []}
+    tools = [{"name": "browser_close"}, {"name": "browser_click", "inputSchema": {}},
+             {"name": "browser_hover", "inputSchema": {"properties": {}, "required": ["target"]}}]
+    world.playwright(listed={"tools": tools})
+    (world.run / "state.json").unlink()
+    [reply] = world.talk({"id": 1, "method": "tools/list"})
+    assert reply["result"]["tools"] == tools
+
+
+def test_an_answer_without_content_is_passed_on(world):
+    world.playwright(results={"browser_click": {}})
+    assert world.talk(call(1, "browser_click"))[0]["result"] == {}
+
+
+@pytest.mark.parametrize("result", [
+    {}, {"content": []}, {"content": [{"type": "image"}]}, {"content": [{"type": "text", "text": "### Result\n"}]},
+])
+def test_an_answer_about_the_size_that_says_none_gets_no_picture(world, result):
+    world.playwright(results={"browser_evaluate": result})
+    [reply] = world.talk(call(1, "browser_take_screenshot", fullPage=True))
+    assert text(reply) == f"The page's size can't be read. {SCROLL}"
+
+
+def test_the_size_is_read_from_the_part_that_holds_it(world):
+    world.playwright(results={"browser_evaluate": {"content": [
+        {"type": "image"}, {"type": "text", "text": "### Result\n[ 1280, 9000 ]"}]}})
+    [reply] = world.talk(call(1, "browser_take_screenshot", fullPage=True))
+    assert text(reply).startswith("The page is 9000 pixels tall")
+
+
+# What counts as a picture
+
+
+@pytest.mark.parametrize("content", [
+    {"type": "image"},
+    {"type": "image", "data": "!!" + base64.b64encode(png()).decode()},
+    {"type": "image", "data": 5},
+    image(b"x" * 12 + b"IHDR" + b"x" * 20),
+    image(b"\x89PNG\r\n\x1a\n" + b"x" * 30),
+    image(png()[:23]),
+], ids=["no data", "data with marks", "a number", "no mark of a PNG", "no first chunk", "cut short"])
+def test_what_is_no_whole_picture_is_not_kept(world, content):
+    world.playwright(pictures=[[content]])
+    world.talk(call(1, "browser_take_screenshot"))
+    assert world.state()["pictures"] == []
+
+
+def test_the_shortest_start_of_a_picture_holds_its_size(world):
+    world.playwright(pictures=[[image(png(3_000_000_000, 5)[:24])]])
+    world.talk(call(1, "browser_take_screenshot"))
+    assert world.state()["pictures"] == [[str(world.pictures / "1.png"), 3_000_000_000, 5]]
+
+
+# What is written down
+
+
+def test_only_so_many_refused_hosts_are_kept_by_name_and_all_are_counted(world, monkeypatch):
+    monkeypatch.setattr(browser_server, "HOSTS", 2)
+    world.talk(*(call(n, "browser_navigate", url=f"http://h{n}.example/") for n in range(3)))
+    assert (world.state()["refused"], world.state()["refusals"]) == (["h0.example", "h1.example"], 3)
+
+
+def test_a_second_server_keeps_what_was_not_reached(world):
+    world.talk(call(1, "browser_navigate", url="http://127.0.0.1:1/"), sites=("http://127.0.0.1:1",))
+    first = world.state()
+    world.talk()
+    assert world.state()["unreached"] == first["unreached"] == [["127.0.0.1", "nothing answers"]]
+
+
+def test_the_server_reads_its_own_input_when_it_is_given_none(world, monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"id": 1, "method": "ping"}) + "\n"))
+    assert browser_server.main([str(world.run), str(world.plan), str(world.pictures), "http://127.0.0.1:1"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
+def test_a_program_of_the_callers_stands_in_the_sandbox():
+    command = REAL_BOX(Path("/i"), Path("/g"), Path("/f"), program=["/bin/probe", "x"])
+    assert command[-4:] == ["/forward.py", "/gate", "/bin/probe", "x"]
+
+
+
+def test_a_playwright_that_refuses_to_start_is_no_browser(world):
+    world.playwright(no_start=True)
+    [reply] = world.talk(call(1, "browser_click"))
+    assert text(reply) == "the browser's sandbox didn't start: it ended without a word"
+
+
+def test_it_runs_as_a_program_and_ends_with_the_session(world, monkeypatch):
+    asked = []
+    monkeypatch.setattr("ctypes.CDLL", lambda *_: types.SimpleNamespace(prctl=lambda *args: asked.append(args)))
+    monkeypatch.setattr("sys.argv", ["browser_server.py", str(world.run), str(world.plan), str(world.pictures), "https://a.example:x"])
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    with pytest.raises(SystemExit) as ended:
+        runpy.run_path(str(ROOT / "tools/browser_server.py"), run_name="__main__")
+    assert ended.value.code == 0 and asked == [(1, signal.SIGKILL)]
+    assert world.state()["fatal"] == "https://a.example:x: that isn't a port"

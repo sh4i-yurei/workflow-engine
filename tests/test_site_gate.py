@@ -3,7 +3,9 @@
 import ipaddress
 import json
 import re
+import signal
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -14,6 +16,31 @@ from tools import site_gate
 from tools.site_gate import Site
 
 PUBLIC = "93.184.216.34"
+
+
+@pytest.fixture(autouse=True)
+def bounded(monkeypatch):
+    """A case that would wait for ever fails, and so does one in which a thread of the gate
+    ends with an error."""
+    failed = []
+    monkeypatch.setattr(threading, "excepthook", lambda raised: failed.append(raised.exc_value))
+    before = set(threading.enumerate())
+
+    def late(*_):
+        raise TimeoutError("the case took too long")
+
+    old = signal.signal(signal.SIGALRM, late)
+    signal.alarm(10)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, old)
+    deadline = time.monotonic() + 1
+    # Only the gate's threads: a stand-in site may hold its connection for longer.
+    mine = [each for each in set(threading.enumerate()) - before
+            if getattr(getattr(each, "_target", None), "__module__", "") == "tools.site_gate"]
+    for thread in mine:
+        thread.join(max(0, deadline - time.monotonic()))
+    assert failed == []
 
 
 # Which sites can be named (b2, b3, b4)
@@ -249,6 +276,7 @@ class Server:
             connection.close()
 
     def close(self):
+        self.listener.shutdown(socket.SHUT_RDWR)
         self.listener.close()
         for each in self.held:
             each.close()
@@ -389,7 +417,7 @@ def test_connect_goes_through_both_ways(server, gate):
         )
         got = b""
         while len(got) < len(b"HTTP/1.1 200 Connection established\r\n\r\nEARLY"):
-            got += client.recv(100)
+            got += client.recv(100) or pytest.fail(f"closed after {got!r}")
         assert got == b"HTTP/1.1 200 Connection established\r\n\r\nEARLY"
         client.sendall(b"later")
         assert client.recv(100) == b"LATER"
@@ -748,7 +776,7 @@ def test_the_first_piece_arrives_before_the_second_is_sent(server, gate):
         client.sendall(get(f"http://127.0.0.1:{site.port}/"))
         got = b""
         while not got.endswith(b"first"):
-            got += client.recv(100)
+            got += client.recv(100) or pytest.fail(f"closed after {got!r}")
         go.set()
         assert read_all(client) == b"later"
 
@@ -972,3 +1000,313 @@ def test_a_numbered_site_of_this_computer_leads_only_to_its_own_address(
         assert it.connected == [(address, port)]
     finally:
         other.close()
+
+
+# What the gate says of what it doesn't pass on
+
+
+GATE = "The helper's gate "
+REFUSALS = {400: "HTTP/1.1 400 Bad Request", 403: "HTTP/1.1 403 Forbidden", 502: "HTTP/1.1 502 Bad Gateway"}
+BEYOND = "got an address whose host can't be told from its port"
+PORTLESS = "got an address without its host or port"
+NOT_A_PORT = "got an address whose port isn't a number"
+UNREAD = "got a request that it can't read"
+HEADER = "got a header that can't be read one way only"
+CODED = "doesn't pass on a request with Transfer-Encoding"
+LENGTH = "got a Content-Length that isn't one number"
+HERE = "GET http://127.0.0.1:1/ HTTP/1.1"
+
+
+def said(reply):
+    head, body = reply.split(b"\r\n\r\n", 1)
+    first, kind, length, closing = head.decode().split("\r\n")
+    assert (kind, closing, length) == ("Content-Type: text/plain", "Connection: close", f"Content-Length: {len(body)}")
+    return first, body.decode()
+
+
+@pytest.mark.parametrize(("head", "status_", "why"), [
+    ("CONNECT a.example:1:80 HTTP/1.1", 400, NOT_A_PORT),
+    ("CONNECT a.example:x HTTP/1.1", 400, NOT_A_PORT),
+    ("GET http://a.example:+80/ HTTP/1.1", 400, NOT_A_PORT),
+    ("CONNECT [::1]x HTTP/1.1", 400, BEYOND),
+    ("CONNECT [2606:4700::1]]:80 HTTP/1.1", 400, BEYOND),
+    ("CONNECT :443 HTTP/1.1", 400, PORTLESS),
+    ("CONNECT a.example HTTP/1.1", 400, PORTLESS),
+    ("GET /path HTTP/1.1", 400, "takes a request only with the whole address"),
+    ("GET  http://127.0.0.1:1/ HTTP/1.1", 400, UNREAD),
+    ("G(T http://127.0.0.1:1/ HTTP/1.1", 400, UNREAD),
+    ("", 400, UNREAD),
+    (f"{HERE}\r\nno colon", 400, HEADER),
+    (f"{HERE}\r\nTransfer-Encoding: chunked", 400, CODED),
+    (f"{HERE}\r\nContent-Length: 1\r\nContent-Length: 1", 400, LENGTH),
+    (f"{HERE}\r\nContent-Length: 3\x0b", 400, LENGTH),
+    (f"{HERE}\r\nContent-Length: X3", 400, LENGTH),
+    ("GET http://127.0.0.1:1/\x01 HTTP/1.1", 400, "got an address with a character that has no place in one"),
+    ("GET http://x.example/ HTTP/1.1", 403, "refused this: x.example is not a site that this call named"),
+    (HERE, 502, "could not reach 127.0.0.1: nothing answers"),
+])
+def test_the_answer_of_the_gate_says_why(gate, head, status_, why):
+    def connect(address, timeout):
+        raise ConnectionRefusedError
+
+    it = gate([Site("http", "127.0.0.1", 1)], connect=connect)
+    assert said(it.ask(f"{head}\r\n\r\n".encode())) == (REFUSALS[status_], f"{GATE}{why}.\n")
+
+
+@pytest.mark.parametrize(("line", "host"), [
+    ("CONNECT Bad_Host.EXAMPLE:443", "bad_host.example"),
+    ("GET http://a@b@evil.example/", "evil.example"),
+    ("GET http://127.0.0.1:1@evil.example:1/", "evil.example"),
+])
+def test_the_refused_host_is_noted_as_it_would_be_compared(gate, line, host):
+    it = gate([Site("http", "127.0.0.1", 1)])
+    assert status(it.ask(f"{line} HTTP/1.1\r\n\r\n".encode())) == 403
+    assert it.notes == [("refused", host)] and it.connected == []
+
+
+def test_a_head_is_taken_up_to_its_limit(gate):
+    it = gate([Site("http", "127.0.0.1", 1)])
+    for length, answered in ((site_gate.HEAD, False), (site_gate.HEAD + 1, True)):
+        with it.open() as client:
+            client.sendall(b"GET " + b"x" * (length - 4))
+            client.shutdown(socket.SHUT_WR)
+            reply = read_all(client)
+        assert (reply != b"") is answered
+    assert said(reply)[1] == f"{GATE}got a request whose head is too long.\n"
+
+
+@pytest.mark.parametrize("text", ["http://0x7f000001:8000", "http://a.0X1f", "http://127.1:80"])
+def test_a_number_a_browser_would_read_as_an_address_is_no_host(text):
+    with pytest.raises(ValueError) as error:
+        site_gate.parse_site(text)
+    assert str(error.value) == f"{text}: that isn't a host; write a name in ASCII, or an address in its usual form"
+
+
+@pytest.mark.parametrize(("text", "why"), [
+    ("https://a.example://b", "a site has nothing after the name but one /"),
+    ("https://[::1]]:80", "that isn't a host; write a name in ASCII, or an address in its usual form"),
+    ("https://a.example:1:80", "that isn't a port"),
+])
+def test_a_wrong_site_says_which_thing_is_wrong(text, why):
+    with pytest.raises(ValueError) as error:
+        site_gate.parse_site(text)
+    assert str(error.value) == f"{text}: {why}"
+
+
+def test_a_name_with_any_letter_is_a_site():
+    assert site_gate.parse_site("HTTPS://X.Example") == Site("https", "x.example", 443)
+
+
+def test_mixed_sites_are_refused_in_these_words():
+    with pytest.raises(ValueError) as error:
+        site_gate.parse_sites(["http://localhost:8000", "https://keepbreath.ing"])
+    assert str(error.value) == "sites of this computer and sites on the internet never stand in one call"
+
+
+def test_the_browsers_headers_reach_the_site_and_the_connections_own_do_not(server, gate):
+    site = server()
+    it = gate([local(site)])
+    it.ask(get(f"http://127.0.0.1:{site.port}/", "Referer: http://a.example/x", "Connection: close,X-Mine,X-Other",
+               "X-Mine: 1", "X-Other: 2", "X-Kept: a:b"))
+    assert bytes(site.received[0]) == (f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{site.port}\r\nReferer: http://a.example/x\r\n"
+                                       "X-Kept: a:b\r\nConnection: close\r\n\r\n").encode()
+
+
+@pytest.mark.parametrize(("done", "reason"), [
+    ((1, "", " no \n"), "no"), ((0, "[]", ""), "it listed no address"),
+])
+def test_why_the_interfaces_could_not_be_read_is_said(done, reason):
+    with pytest.raises(OSError) as error:
+        site_gate.own_networks(lambda command, **_: subprocess.CompletedProcess(command, *done))
+    assert str(error.value) == f"couldn't read this computer's network interfaces: {reason}"
+
+
+# The time a connection has
+
+
+def clocked(gate, addresses, takes, fails=TimeoutError):
+    """A gate whose connections take these many seconds of a clock of the case's own."""
+    now, given, waits = [0.0], [], iter(takes)
+
+    def connect(address, timeout):
+        given.append(timeout)
+        now[0] += next(waits)
+        if fails:
+            raise fails("timed out")
+        return Far([b"HTTP/1.1 204 No Content\r\n\r\n"])
+
+    it = gate([Site("http", "a.example", 80)], names={"a.example": addresses}, connect=connect, clock=lambda: now[0])
+    return it, given, it.ask(get("http://a.example/"))
+
+
+def test_a_connection_that_takes_just_ten_seconds_is_used(gate):
+    _, _, reply = clocked(gate, [PUBLIC], [10], fails=None)
+    assert status(reply) == 204
+
+
+def test_half_a_second_that_is_left_is_still_used_and_none_is_not(gate):
+    it, given, _ = clocked(gate, [PUBLIC, "8.8.8.8", "8.8.4.4"], [9.5, 0.5])
+    assert given == [10, 0.5]
+    assert it.notes == [("unreached", "a.example", "no answer in 10 seconds")]
+
+
+def test_an_address_that_does_not_answer_in_time_is_called_so(gate):
+    it, _, _ = clocked(gate, [PUBLIC], [1])
+    assert it.notes == [("unreached", "a.example", "no answer in 10 seconds")]
+
+
+def test_a_connection_made_as_the_gate_closes_carries_nothing(gate):
+    far = Far([b"HTTP/1.1 204 No Content\r\n\r\n"])
+    made = []
+
+    def connect(address, timeout):
+        made[0].gate.close()
+        return far
+
+    made.append(gate([Site("http", "a.example", 80)], names={"a.example": [PUBLIC]}, connect=connect))
+    try:
+        made[0].ask(get("http://a.example/"))
+    except OSError:
+        pass
+    assert far.ended.wait(3) and far.sent == b""
+
+
+# The answer, as it comes from the site
+
+
+class Far:
+    """A site's side of a connection that hands out these pieces, one at each read. A read
+    beyond them is an error unless the site then closes."""
+
+    def __init__(self, pieces, closes=False, refuses=None):
+        self.pieces, self.closes, self.refuses = list(pieces), closes, refuses
+        self.sent, self.ended = b"", threading.Event()
+
+    def settimeout(self, _):
+        pass
+
+    def sendall(self, data):
+        if self.refuses:
+            raise self.refuses()
+        self.sent += data
+
+    def recv(self, _):
+        if self.pieces:
+            return self.pieces.pop(0)
+        assert self.closes, "read on past the answer"
+        return b""
+
+    def shutdown(self, _):
+        pass
+
+    def close(self):
+        self.ended.set()
+
+
+def answered(gate, far, request=None):
+    it = gate([Site("http", "a.example", 80)], names={"a.example": [PUBLIC]}, connect=lambda *_: far)
+    return it, it.ask(request or get("http://a.example/"))
+
+
+OK = b"HTTP/1.1 200 OK\r\n"
+CHUNKED = OK + b"Transfer-Encoding: chunked\r\n"
+
+
+@pytest.mark.parametrize("body", [
+    b"3\r\nwho\r\n2;x=y\r\nle\r\n0\r\n\r\n",
+    b"A\r\n0123456789\r\n0\r\n\r\n",
+    b"10\r\n0123456789abcdef\r\n0\r\n\r\n",
+    b"7\r\na\r\n\r\nbc\r\n0\r\nX-Sum: 1\r\n\r\n",
+    b"1\r\na\r\n0\r\n\n",
+])
+@pytest.mark.parametrize("step", [1, 7, 1000], ids=["byte by byte", "in sevens", "at once"])
+def test_a_chunked_answer_goes_on_whole_and_ends_with_its_last_chunk(gate, body, step):
+    pieces = [body[at : at + step] for at in range(0, len(body), step)]
+    _, reply = answered(gate, Far([CHUNKED + b"\r\n", *pieces]))
+    assert reply == CHUNKED + b"Connection: close\r\n\r\n" + body
+
+
+def test_a_chunk_size_that_is_no_number_passes_the_rest_on_to_the_end(gate):
+    _, reply = answered(gate, Far([CHUNKED + b"\r\n", b"zz\r\n", b"more", b" and more"], closes=True))
+    assert reply.endswith(b"\r\n\r\nzz\r\nmore and more")
+
+
+@pytest.mark.parametrize("pieces", [[b"3"], [b"0\r\n", b"X-Sum"], [b"1" * (site_gate.HEAD + 1), b"1"]],
+                         ids=["in a size", "in a trailer", "a line without end"])
+def test_a_chunked_answer_that_breaks_off_ends(gate, pieces):
+    _, reply = answered(gate, Far([CHUNKED + b"\r\n", *pieces], closes=True))
+    assert reply.startswith(CHUNKED)
+
+
+def test_the_connections_own_headers_of_an_answer_are_left_out(gate):
+    head = OK + b"Proxy-Connection: keep-alive\r\nKeep-Alive: t:1\r\nCONNECTION : a:b\r\nLocation: http://a/\r\nContent-Length: 2\r\n"
+    _, reply = answered(gate, Far([head + b"\r\nok"]))
+    assert reply == OK + b"Location: http://a/\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+
+
+@pytest.mark.parametrize("line", [b"HTTP/1.1  200 OK", b"HTTP/2 200 OK", b"HTTP/1.1 abc OK", b"HTTP/1.1", b"ICY 200 OK"])
+def test_a_status_line_that_is_none_counts_as_no_answer(gate, line):
+    it, reply = answered(gate, Far([line + b"\r\n\r\n"]))
+    assert status(reply) == 502 and it.notes == [("unreached", "a.example", "no answer")]
+
+
+def test_a_head_of_an_answer_without_end_counts_as_no_answer(gate):
+    it, reply = answered(gate, Far([OK, b"X" * site_gate.HEAD, b"more"]))
+    assert status(reply) == 502 and it.notes == [("unreached", "a.example", "no answer")]
+
+
+@pytest.mark.parametrize("refuses", [BrokenPipeError, ConnectionResetError])
+def test_a_site_that_answers_before_it_has_the_body_is_heard(gate, refuses):
+    far = Far([b"HTTP/1.1 413 Too Large\r\nContent-Length: 0\r\n\r\n"], refuses=refuses)
+    _, reply = answered(gate, far, get("http://a.example/", "Content-Length: 3", method="POST", body=b"abc"))
+    assert status(reply) == 413
+
+
+def test_a_browser_that_leaves_in_the_middle_of_its_body_ends_the_sites_connection(gate):
+    far = Far([])
+    it = gate([Site("http", "a.example", 80)], names={"a.example": [PUBLIC]}, connect=lambda *_: far)
+    with it.open() as client:
+        client.sendall(get("http://a.example/", "Content-Length: 9", method="POST", body=b"abc"))
+    assert far.ended.wait(3) and far.sent.endswith(b"\r\n\r\nabc")
+
+
+def test_a_browser_that_leaves_in_the_middle_of_an_answer_is_no_error(server, gate):
+    def pour(site, connection, got):
+        connection.recv(65536)
+        connection.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+        for _ in range(200):
+            connection.sendall(b"x" * 65536)
+
+    site = server(act=pour)
+    it = gate([local(site)])
+    for request in (get(f"http://127.0.0.1:{site.port}/"), f"CONNECT 127.0.0.1:{site.port} HTTP/1.1\r\n\r\nGO".encode()):
+        with it.open() as client:
+            client.sendall(request)
+            client.recv(10)
+    deadline = time.monotonic() + 5
+    while site.ended < 2 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert site.ended == 2
+
+
+def test_a_site_that_resets_a_tunnel_is_no_error(server, gate):
+    def reset(site, connection, got):
+        connection.recv(65536)
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        connection.close()
+
+    site = server(act=reset)
+    it = gate([local(site, "https")])
+    with it.open() as client:
+        client.sendall(f"CONNECT 127.0.0.1:{site.port} HTTP/1.1\r\n\r\nGO".encode())
+        assert status(read_all(client)) == 200
+
+
+def test_the_look_up_is_left_behind_when_its_time_is_over(gate, monkeypatch):
+    monkeypatch.setattr(site_gate, "CONNECT_SECONDS", 0)
+    go = threading.Event()
+    it = gate([Site("http", "a.example", 80)], names={"a.example": lambda: go.wait(5) and [PUBLIC]})
+    started = time.monotonic()
+    assert status(it.ask(get("http://a.example/"))) == 502
+    assert time.monotonic() - started < 0.5
+    go.set()
