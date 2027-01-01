@@ -50,9 +50,12 @@ sends you work starts you first. For an alert, that's Operator, once the page ha
    rows with `rig queue list --owned`, and the latest entry of the buildlog of each system your rows
    are about. Either way, run `rig workflow status` for any build of yours, because the brief shows
    a stuck build as active.
-5. Read in full what your next step and your ready rows rest on: your recap, the row itself
-   (`rig queue show <id> --full`), every decision the row names, its slice's `SPEC.md`,
-   `PROGRESS.md` and `PROOF.md`, and the latest entry of the buildlog it belongs to.
+5. Read what your next step rests on, and only that. Your recap, the row itself
+   (`rig queue show <id> --full`) and every decision that the row or the recap names are read in
+   full. Of every other file, such as a slice's `SPEC.md` or `PROOF.md`, the build manual or a
+   buildlog, list the headings with `grep -n '^#' <file>` and read the sections the step needs. Ask
+   `ask "<question>"` for a single fact. Read a whole file only when you are about to change it or
+   to judge it. The other ready rows wait until you reach them.
 6. Before you start on an item, search the system's note and its charter for it, by its item or
    issue number and by its main words, and read every decision that turns up in full. The charter's
    decisions bind you, and a title can hide a rule that binds the work. Then read the titles in

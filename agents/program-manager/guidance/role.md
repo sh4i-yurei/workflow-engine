@@ -43,9 +43,12 @@ when you hold none.
    charter's "Where it stands" and "Next" and your rows with `rig queue list --owned`. A charter has
    no buildlog. Either way, run `rig workflow status` for any build of yours, because the brief
    shows a stuck build as active.
-4. Read in full what your next step and your ready rows rest on: your recap, the row itself
-   (`rig queue show <id> --full`), every decision the row names, its slice's `SPEC.md`,
-   `PROGRESS.md` and `PROOF.md`, and the latest entry of the buildlog it belongs to.
+4. Read what your next step rests on, and only that. Your recap, the row itself
+   (`rig queue show <id> --full`) and every decision that the row or the recap names are read in
+   full. Of every other file, such as a slice's `SPEC.md` or `PROOF.md`, the build manual or a
+   buildlog, list the headings with `grep -n '^#' <file>` and read the sections the step needs. Ask
+   `ask "<question>"` for a single fact. Read a whole file only when you are about to change it or
+   to judge it. The other ready rows wait until you reach them.
 5. Before you start on an item, search your charter for it, by its item or issue number and by its
    main words, and read every decision that turns up in full. A title can hide a rule that binds the
    work. Then read the titles in `start-brief --part decisions` for rules that bind all work, such
