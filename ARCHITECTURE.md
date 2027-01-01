@@ -60,12 +60,14 @@ team decision 15). OpenRig's queue is the only record of open work between agent
 engine decision 31), and it lives in one SQLite file, `~/.openrig/openrig.sqlite`. Every hour a
 systemd user timer on the host runs `tools/openrig_backup.py`, which copies that file with
 SQLite's online backup while the daemon keeps writing, checks the copy, compresses it, and keeps
-48 hours of copies in `~/.openrig/backups/db/`. It runs on the host, not in a container, because
+48 hours of copies in `~/.openrig/backups/db/`. It syncs the compressed copy to the disk before
+renaming it into place, and the folder after, so that a power cut can't leave the newest copy
+empty or short once the old ones are gone. It runs on the host, not in a container, because
 nothing has to be installed for it there, and because a container would have to relabel the live
 OpenRig folder for SELinux. A copy of the script and its units is installed from a merged
 commit, so the timer never runs whatever branch a checkout happens to be on.
 
-This diagram follows one hourly run, including what happens when a copy fails its check.
+This diagram follows one hourly run, including what happens when a copy fails its check or a sync fails.
 
 ```mermaid
 flowchart TB
@@ -76,12 +78,16 @@ flowchart TB
   partial -->|"integrity check"| ok{{"Copy passes?"}}
   ok -->|"no"| fail["Delete its own<br/>unfinished files;<br/>exit 1, prune nothing"]
   ok -->|"yes"| xz["compress with xz"]
-  xz -->|"rename"| copy[("~/.openrig/backups/db/<br/>openrig-#lt;UTC#gt;.sqlite.xz")]
-  copy -->|"after a good copy"| prune["remove copies older than 48 hours"]
+  xz --> filesync["sync the compressed file"]
+  filesync -->|"fails"| fail
+  filesync -->|"rename"| copy[("~/.openrig/backups/db/<br/>openrig-#lt;UTC#gt;.sqlite.xz")]
+  copy --> foldersync["sync the folder"]
+  foldersync -->|"fails"| fail
+  foldersync -->|"succeeds"| prune["remove copies older than 48 hours"]
   classDef proc fill:#385723,stroke:#a9d18e,color:#ffffff
   classDef store fill:#7f4f00,stroke:#ffd966,color:#ffffff
   classDef bad fill:#7b2020,stroke:#f4b183,color:#ffffff
-  class timer,script,partial,xz,prune,ok proc
+  class timer,script,partial,xz,filesync,foldersync,prune,ok proc
   class db,copy store
   class fail bad
 ```
@@ -203,7 +209,7 @@ sequenceDiagram
 |---|---|---|---|---|---|
 | `rigs/*.yaml` | Define each team, its seats and each seat's herdr name | OpenRig RigSpec 0.2, checked with `rig spec validate` | `agents/` | `rig spec validate` names the bad field | hold secrets; name a seat outside herdr's rule `[a-z][a-z0-9_-]{0,31}` |
 | `agents/` | Define each kind of agent, its role text and its Claude settings file | OpenRig agent specs | OpenRig's shared agent spec | `rig up` refuses a missing or invalid spec | carry one project's details; those go in the team file's startup file |
-| `tools/openrig_backup.py` | Copy OpenRig's database, check the copy, compress it, keep it for 48 hours, and remove older copies after a good one | `openrig_backup.py [--db PATH] [--dest DIR] [--keep-hours N]`, run by `/usr/bin/python3` | Python's standard library only (`sqlite3`, `lzma`) | exit 1 with one line on standard error when the database can't be read or the copy fails its check, after deleting its own unfinished files; nothing is pruned after a failure; exit 2 on bad arguments | write to the live database, open it any way but read-only, or delete a file in the copies folder whose name isn't one of its own copies or unfinished files |
+| `tools/openrig_backup.py` | Copy OpenRig's database, check the copy, compress it, keep it for 48 hours, and remove older copies after a good one | `openrig_backup.py [--db PATH] [--dest DIR] [--keep-hours N]`, run by `/usr/bin/python3` | Python's standard library only (`sqlite3`, `lzma`) | exit 1 with one line on standard error when the database can't be read, the copy fails its check, or the copy or its folder can't be synced, after deleting its own unfinished files; nothing is pruned after a failure, and after a failed folder sync the new copy stays; exit 2 on bad arguments | write to the live database, open it any way but read-only, or delete a file in the copies folder whose name isn't one of its own copies or unfinished files |
 | `systemd/openrig-backup.service`, `.timer` | Run the backup hourly on the host, catching up on a missed hour | systemd user units, installed as copies under `~/.config/systemd/user/` | systemd's user manager, `/usr/bin/python3` | a failed run shows as a failed unit in `systemctl --user status` | run anything but the installed copy of the script |
 | `tools/rigs_up.py` | Bring every OpenRig team back after a reboot, then open herdr unless it is already running | `rigs-up [--wait-seconds N] [--poll-seconds N]`, installed as a copy at `~/.local/bin/rigs-up` and run by `/usr/bin/python3` on the host or in dev | the `rig`, `herdr`, `distrobox` and `codex` CLIs; Python's standard library | exit 1 with one line naming the step when the daemon doesn't answer or seats aren't up in time, before herdr starts, or when herdr can't be started; exit 2 on bad arguments | leave a seat OpenRig records as stopped on purpose running, attach another client to a running herdr, answer `rig up`'s fresh-session question, trust a hook, hold its own list of teams or seats, or change the team files |
 | `tools/rig_tiles.py`, `systemd/rig-tiles.service` | Keep one herdr pane for each declared seat in its pod tab, reattach running seats after an attach exits, and have the watch close job panes whose job is dead | `rig-tiles reconcile`, `rig-tiles watch`, `rig-tiles status`; the user service runs watch from the installed copy | `rig ps`, OpenRig's loopback `/nodes`, `/graph` and event endpoints, herdr's CLI and event socket; Python's standard library | a one-shot read or mutation failure exits nonzero; watch logs the error and retries on the next wake or poll | change Jobs tabs or job panes, except that the watch closes a dead job pane; close any other pane; start, stop or message seats; call `rig terminal open`; set tmux options |

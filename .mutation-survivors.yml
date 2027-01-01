@@ -164,12 +164,12 @@
   reason: >-
     False and None are both false in the only test of succeeded, the cleanup in
     the finally block, and succeeded is set to True before a good run returns.
-- mutant: tools.openrig_backup.x_main__mutmut_83
+- mutant: tools.openrig_backup.x_main__mutmut_88
   reason: >-
     After a good copy both unfinished files are already gone: the plain copy was
     deleted and the compressed one renamed. The cleanup's unlink(missing_ok=True)
     then removes nothing, so None and True give the same files and output.
-- mutant: tools.openrig_backup.x_main__mutmut_84
+- mutant: tools.openrig_backup.x_main__mutmut_89
   reason: >-
     After a good copy both unfinished files are already gone: the plain copy was
     deleted and the compressed one renamed. The cleanup's unlink(missing_ok=True)

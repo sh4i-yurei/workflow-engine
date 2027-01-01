@@ -50,7 +50,7 @@ after a reboot included, starts every recorded seat, even one stopped on purpose
 
 ## Database backup
 
-The systemd user timer runs an online backup of OpenRig's database every hour. It checks and compresses each copy, stores it in `~/.openrig/backups/db/`, and keeps copies for 48 hours.
+The systemd user timer runs an online backup of OpenRig's database every hour. It checks and compresses each copy, stores it in `~/.openrig/backups/db/`, and keeps copies for 48 hours. A new copy is synced to the disk before it gets its final name, and the folder is synced before old copies are deleted; if either sync fails, the run fails and no old copy is deleted.
 
 After the change has been merged, install a copy from the merged checkout on the host:
 
