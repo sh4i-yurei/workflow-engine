@@ -1,0 +1,118 @@
+# The build workflow with the review before CI. Use it for upstream work, for a repository whose CI
+# doesn't mutate the slice's code, and for a public repository without GitHub's secret scanning and
+# push protection. Every other build uses build.yaml, where CI runs first and an owner's step
+# before the merge gate makes the draft pull request ready.
+#
+# Start it for a project's pod, scoped to the slice, so every packet shows on the slice's queue:
+#   rig workflow instantiate workflows/build-review-first.yaml --rig <rig> --pod <pod> \
+#     --root-objective "<slice intent>" --created-by <pod>-owner@<rig> \
+#     --project <project> --mission <mission> --slice <slice> \
+#     --tags project:<project>,item:<item> \
+#     --operation-key <project>-<mission>-<slice>-1
+# The key makes OpenRig refuse a project it doesn't know. Without it the build starts with no tags.
+# A second start of the same slice needs a new number.
+# Each role resolves to a seat of that pod at instantiate, so one spec serves every project whose
+# pod has an owner, a builder and a reviewer.
+#
+# The builder role names a seat, not a model. That seat runs on Codex when Codex has usage and on
+# Claude when it doesn't, moved with `rig seat set-runtime`. A role that lists a seat always sends
+# work to the first one listed, running or not, and a seat with cold_start launches when work
+# arrives for it (OpenRig 0.7.27).
+#
+# Publishing belongs to the owner, not the builder. The git guard refuses a push from a builder seat,
+# on Codex or on Claude, and the owner already holds the slice's context to answer CI.
+workflow:
+  id: build-review-first
+  version: 1
+  objective: >
+    Build one slice from its SPEC.md, review it independently, fix what the review finds, publish
+    it as a pull request with green CI, hold the merge at the human gate, and clear the slice's
+    worktree and branch.
+  entry:
+    role: builder
+  coordination_terminal_turn_rule: hot_potato
+  exception_routing:
+    default: orchestrator
+    orchestrator_role: owner
+  roles:
+    owner:
+      preferred_targets: ["{pod}-owner@{rig}"]
+    builder:
+      preferred_targets: ["{pod}-builder@{rig}"]
+    reviewer:
+      preferred_targets: ["{pod}-reviewer@{rig}"]
+    # Operator holds the merge gate, because the human talks only to Operator.
+    operator:
+      preferred_targets: [main-lead@hq]
+  steps:
+    - id: build
+      actor_role: builder
+      objective: >
+        Build the slice in the worktree its packet names, tests first. Run the tests that cover
+        what changed while building. Before handing off, run the full suite once, and run
+        mutation on the changed code once only where the repository's CI doesn't mutate it
+        (codex-build-loop.md, Mutation); where CI mutates, its run is the only one. Commit to the
+        slice branch and record the evidence in the slice's PROOF.md. On a return from review or CI, fix what the packet names and nothing else.
+      allowed_exits: [handoff, waiting, failed]
+      next_hop:
+        on:
+          handoff: review
+    - id: review
+      actor_role: reviewer
+      objective: >
+        Review the slice's commit against its SPEC.md and the testing standard, without changing
+        anything. A passing review hands to publish; a failing review routes back to build with
+        each finding.
+      allowed_exits: [handoff, waiting, failed]
+      next_hop:
+        on:
+          handoff: publish
+          failed: build
+    - id: publish
+      actor_role: owner
+      objective: >
+        Push the reviewed branch, open its pull request, and wait for CI in a job pane. Green CI
+        hands to the merge gate; a red run routes back to build with the failing job's log.
+      allowed_exits: [handoff, waiting, failed]
+      next_hop:
+        on:
+          handoff: merge
+          failed: build
+    - id: merge
+      actor_role: owner
+      allowed_exits: [done, waiting, failed]
+      gate:
+        target: operator
+        summary: "Slice reviewed and CI green: merge the pull request"
+        evidence_ref: PROOF.md
+      next_hop:
+        on:
+          done: clean-up
+    - id: clean-up
+      actor_role: owner
+      objective: >
+        The pull request is merged. Remove the slice's worktree, then its local branch, by the
+        rule in the vault's 60_Operational_Manual/68_Dev_Workflow/codex-build-loop.md, After the
+        merge. The branch passes only if its last commit is exactly the merged pull request's
+        head commit, compared again as you delete. Remove the worktree only when its branch
+        passes, it holds nothing uncommitted, untracked or stashed, its ignored files are only
+        caches and build output, and nothing runs from it or points at it. Git refuses only for
+        uncommitted and untracked files, so check the rest yourself, and never use --force.
+        While anything remains, exit waiting
+        with what holds it, and give the held row a wake time (rig queue block <row> --on
+        external:<reason> --wake-after 24h). If the rule says something must stay, send Operator
+        a row with the reason and block on that row's id instead, so the answer wakes you. Also
+        bring the slice's own records up to date: the status and state in SPEC.md, PROGRESS.md
+        and PROOF.md name the pull request, its merge commit and what is still open. Exit done
+        only when that is done and both are gone, or Operator has answered that they stay. The
+        note lists each branch deleted with its commit and pull request, each worktree removed,
+        and what was kept and why.
+      allowed_exits: [done, waiting]
+      next_hop:
+        mode: forbid
+  # Each hop is one step handing to the next. A clean slice takes four (build, review, publish,
+  # merge, clean-up). A failed review adds two and red CI adds three, so eight stopped ordinary
+  # slices after one or two fix rounds. The limit is the twenty that left room for five fix rounds,
+  # plus one for the clean-up hop, and it still ends a runaway loop.
+  loop_guards:
+    max_hops: 21
