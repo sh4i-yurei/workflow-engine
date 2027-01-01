@@ -949,3 +949,77 @@ def test_the_reason_for_a_bad_pattern_is_cut_to_300_characters(world, server, mo
 def test_a_folder_with_a_secrets_name_is_refused_as_a_secret_when_read(world, server):
     world.write("credentials/how-to.md", "x\n")
     assert "may hold a secret" in refused(server(), "read", path="credentials")
+
+
+# A search that found nothing really looked (context-on-demand slice 09, s1 to s6)
+
+HINT = "; use [0-9], [[:space:]] or ignore_case"
+NO_FILE = "no file matches the filter"
+
+
+def test_s1_a_leading_ignore_case_flag_ignores_case(world, server):
+    path = world.write("shout.md", "the DECISION stands\n")
+    reader = server()
+    assert ok(reader, "search", pattern="(?i)decision") == f"{path}:1:the DECISION stands"
+    assert list(reader.searches.values()) == ["decision"]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "warning"),
+    [(r"\d+", "stray \\ before d"), ("(?<=a)b", "? at start of expression"), ("a(?i)b", "? at start of expression")],
+)
+def test_s2_a_pattern_grep_warns_about_is_refused_with_its_words(world, server, pattern, warning):
+    reader = server()
+    said = refused(reader, "search", pattern=pattern)
+    assert said.startswith("bad pattern: ") and warning in said and said.endswith(HINT)
+    assert reader.searches == {}
+
+
+@pytest.mark.parametrize("glob", ["*.{md,yaml}", "{one,two}.{md,yaml}", "*.{md,{yaml,yml}}"])
+def test_s3_a_filter_with_braces_looks_in_each_choice(world, server, glob):
+    world.write("set/one.md", "zebra\n")
+    world.write("set/two.yaml", "zebra\n")
+    world.write("set/three.py", "zebra\n")
+    said = ok(server(), "search", pattern="zebra", path=str(world.alpha / "set"), glob=glob)
+    assert sorted(said.split("\n")) == [
+        f"{world.alpha / 'set/one.md'}:1:zebra",
+        f"{world.alpha / 'set/two.yaml'}:1:zebra",
+    ]
+
+
+def test_s3_braces_with_one_choice_are_part_of_the_name(world, server):
+    path = world.write("{draft}.md", "zebra\n")
+    assert ok(server(), "search", pattern="zebra", glob="{draft}.md") == f"{path}:1:zebra"
+
+
+@pytest.mark.parametrize("glob", ["*.nothing", "*.{nothing,nowhere}"])
+def test_s4_a_filter_that_no_file_matches_is_said(world, server, glob):
+    reader = server()
+    assert ok(reader, "search", pattern="proxy", glob=glob) == NO_FILE
+    assert reader.searches == {}
+
+
+def test_s4_a_filter_that_matches_files_without_the_words_finds_no_match(world, server):
+    assert ok(server(), "search", pattern="zebra", glob="*.md") == "no match"
+
+
+def test_s5_not_found_is_not_accepted_when_one_of_three_searches_was_refused(world, server):
+    reader = server()
+    for pattern in ("zebra", "giraffe", r"\d+"):
+        reader.call("search", {"pattern": pattern})
+    said = refused(reader, "answer", **reply(found=False, answer="No file says."))
+    assert "2 different" in said
+
+
+@pytest.mark.parametrize("pattern", ["[0-9]+", r"a\.b", r"\bword\b", r"\w+"])
+def test_s6_the_patterns_grep_knows_work_as_before(world, server, pattern):
+    path = world.write("line.md", "a.b word 42\n")
+    reader = server()
+    assert f"{path}:1:a.b word 42" in ok(reader, "search", pattern=pattern).split("\n")
+    assert len(reader.searches) == 1
+
+
+def test_the_search_tool_says_which_patterns_work():
+    [search] = [tool for tool in reader_server.TOOLS if tool["name"] == "search"]
+    for words in ("[0-9]", "[[:space:]]", "(?i)", "{md,yaml}"):
+        assert words in search["description"]
