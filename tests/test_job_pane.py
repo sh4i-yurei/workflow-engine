@@ -2125,6 +2125,40 @@ def real_bwrap():
 needs_bwrap = pytest.mark.skipif(not real_bwrap(), reason="needs a bwrap that can make namespaces")
 
 
+# A bwrap that can make namespaces may still not do all that a case needs: Ubuntu's AppArmor
+# profile, as on CI's runner, lets no bwrap run inside one. So these try what the case does.
+
+
+def nests():
+    """Whether a job inside the limits can start a bwrap of its own."""
+    bwrap = shutil.which("bwrap")
+    inner = [bwrap, "--ro-bind", "/", "/", "true"]
+    return subprocess.run([bwrap, *box(), *inner], capture_output=True).returncode == 0
+
+
+def dies_with_parent():
+    """Whether a command inside the limits ends when the shell that started bwrap is killed.
+    An AppArmor profile that changes on exec can clear the signal that does it."""
+    with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+        mark = Path(folder) / "pid"
+        inner = ["sh", "-c", f"echo $$ > {mark}; exec sleep 30"]
+        # The second command keeps the shell from becoming bwrap.
+        shell = subprocess.Popen(["bash", "-c", f"{shlex.join([shutil.which('bwrap'), *box(), *inner])}; true"])
+        deadline = time.monotonic() + 10
+        while not (mark.exists() and mark.read_text().strip()) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        pid = int(mark.read_text())
+        shell.kill()
+        shell.wait()
+        deadline = time.monotonic() + 5
+        while running(pid) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if not running(pid):
+            return True
+        os.kill(pid, signal.SIGKILL)
+        return False
+
+
 def asked(fake):
     """The arguments of each bwrap that ran, in order."""
     path = fake / "boxes"
@@ -2485,6 +2519,8 @@ def test_j9_a_link_out_of_a_listed_folder_is_no_way_out(fake, request, sandbox):
 def test_j10_a_job_can_start_bwrap_and_reach_other_programs(fake, request, sandbox):
     if sandbox == "real":
         request.getfixturevalue("real")
+        if not nests():
+            pytest.skip("this bwrap lets no bwrap run inside it")
     tool = fake / "bin/rig"
     tool.write_text("#!/bin/sh\necho a row\n")
     tool.chmod(0o755)
@@ -2612,6 +2648,8 @@ def running(pid):
 
 @needs_bwrap
 def test_j24_the_job_ends_when_the_panes_shell_is_killed(fake, capsys, real):
+    if not dies_with_parent():
+        pytest.skip("this bwrap's command does not end with bwrap's parent")
     assert start(command=("sh", "-c", f"echo $$ > {real}/listed/pid; exec sleep 60")) == 0
     deadline = time.monotonic() + 20
     mark = real / "listed/pid"
