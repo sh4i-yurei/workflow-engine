@@ -52,7 +52,11 @@ def update(action):
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = json.loads((ROOT / "state.json").read_text())
         result = action(state)
-        (ROOT / "state.json").write_text(json.dumps(state))
+        # Tests read the state without the lock, while a pane's shell may be writing it.
+        # Replacing the file in one step means they never find it half written.
+        new = ROOT / "state.new"
+        new.write_text(json.dumps(state))
+        os.replace(new, ROOT / "state.json")
         return result
 
 
@@ -105,6 +109,14 @@ def record(state):
 
 def first(state, key, value):
     return next((part for part in state[key] if part[f"{key[:-1]}_id"] == value), None)
+
+
+def remove(state, pane):
+    state["panes"].remove(pane)
+    tab = first(state, "tabs", pane["tab_id"])
+    tab["pane_count"] -= 1
+    if tab["pane_count"] == 0:
+        state["tabs"].remove(tab)
 
 
 def run(state):
@@ -187,11 +199,7 @@ def run(state):
         elif WORDS == "pane get":
             emit({"id": "cli:pane:get", "result": {"type": "pane_info", "pane": pane}})
         elif WORDS == "pane close":
-            state["panes"].remove(pane)
-            tab = first(state, "tabs", pane["tab_id"])
-            tab["pane_count"] -= 1
-            if tab["pane_count"] == 0:
-                state["tabs"].remove(tab)
+            remove(state, pane)
             emit({"id": "cli:pane:close", "result": {"type": "ok"}})
             pid = state["pids"].get(pane["pane_id"])
             if pid:
@@ -202,10 +210,16 @@ def run(state):
                 state["lost"].append(pane["pane_id"])
             else:
                 env = os.environ.copy()
+                # A shell that isn't told to exit goes on to the next line and stays.
+                stayed = ROOT / f"stayed-{pane['pane_id'].replace(':', '-')}"
+                typed = (
+                    f"(\n{ARGS[3]}\n: > '{stayed}'\n)\n"
+                    f"[ -e '{stayed}' ] || herdr shell exited {pane['pane_id']}\n"
+                )
                 env["FAKE_PANE_ID"] = pane["pane_id"]
                 with open(screen(pane["pane_id"]), "a") as output:
                     process = subprocess.Popen(
-                        ["bash", "-c", ARGS[3]],
+                        ["bash", "-c", typed],
                         cwd=pane["cwd"],
                         env=env,
                         stdout=output,
@@ -283,8 +297,16 @@ def wait_output():
         time.sleep(0.05)
 
 
+def shell_exited(state):
+    pane = first(state, "panes", ARGS[2])
+    if pane is not None:
+        remove(state, pane)
+
+
 if WORDS == "pane wait-output":
     wait_output()
+elif WORDS == "shell exited":
+    update(shell_exited)
 else:
     process_group = update(run)
     if WORDS == "pane close" and process_group:

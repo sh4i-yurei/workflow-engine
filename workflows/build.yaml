@@ -21,11 +21,11 @@
 # on Codex or on Claude, and the owner already holds the slice's context to answer CI.
 workflow:
   id: build
-  version: 2
+  version: 3
   objective: >
-    Build one slice from its SPEC.md, review it independently, fix what the review finds, publish
-    it as a pull request with green CI, hold the merge at the human gate, and clear the slice's
-    worktree and branch.
+    Build one slice from its SPEC.md, publish it as a pull request, review it independently once CI
+    has finished, fix what CI and the review find, hold the merge at the human gate, and clear the
+    slice's worktree and branch.
   entry:
     role: builder
   coordination_terminal_turn_rule: hot_potato
@@ -50,27 +50,51 @@ workflow:
         what changed while building. Before handing off, run the full suite once, and run
         mutation on the changed code once only where the repository's CI doesn't mutate it
         (codex-build-loop.md, Mutation); where CI mutates, its run is the only one. Commit to the
-        slice branch and record the evidence in the slice's PROOF.md. On a return from review or CI, fix what the packet names and nothing else.
-      allowed_exits: [handoff, waiting, failed]
-      next_hop:
-        on:
-          handoff: review
-    - id: review
-      actor_role: reviewer
-      objective: >
-        Review the slice's commit against its SPEC.md and the testing standard, without changing
-        anything. A passing review hands to publish; a failing review routes back to build with
-        each finding.
+        slice branch and record the evidence in the slice's PROOF.md. On a return from review, CI or
+        release, fix what the packet names and nothing else.
       allowed_exits: [handoff, waiting, failed]
       next_hop:
         on:
           handoff: publish
-          failed: build
     - id: publish
       actor_role: owner
       objective: >
-        Push the reviewed branch, open its pull request, and wait for CI in a job pane. Green CI
-        hands to the merge gate; a red run routes back to build with the failing job's log.
+        If the slice's pull request is marked ready, turn it back into a draft first. Push the
+        builder's commit, open the pull request as a draft or update it, and wait in a job pane until
+        every CI job has finished, mutation included. The pull request stays a draft until its
+        review has passed. Green CI hands to the review. So does CI where every job but
+        the verdict job succeeded and the verdict's mutation step names mutants. Any other red run
+        routes back to build with the failing job's log. The note gives the commit, the links to the
+        pull request and the run, each job's conclusion, and the verdict's lines word for word.
+      allowed_exits: [handoff, waiting, failed]
+      next_hop:
+        on:
+          handoff: review
+          failed: build
+    - id: review
+      actor_role: reviewer
+      objective: >
+        Review the slice's commit against its SPEC.md and the testing standard, without changing
+        anything. Compare the commit in the note with the worktree's HEAD. If they differ, or the
+        note lacks the job conclusions or the verdict, hold the step with waiting and ask the owner
+        on a queue row. Judge each mutant that the
+        verdict names. CI names one kind of mutation problem at a time, so the list can be partial.
+        A verdict that names mutants always ends this step failed, because CI stays red until each
+        has a test or a reason, or its stale entry is gone. A failing review routes back to build
+        with the findings and the mutants together. A passing review needs green CI and hands to the
+        owner, and its note names the pull request and the commit.
+      allowed_exits: [handoff, waiting, failed]
+      next_hop:
+        on:
+          handoff: release
+          failed: build
+    - id: release
+      actor_role: owner
+      objective: >
+        The review has passed. Check that the pull request's head is still the reviewed commit, that
+        its CI is green and that it merges cleanly with main. Then mark it ready for review, which
+        lets it be merged, and hand to the merge gate. If the head or CI changed, or it conflicts,
+        leave it a draft and end failed with what you found.
       allowed_exits: [handoff, waiting, failed]
       next_hop:
         on:
@@ -99,16 +123,18 @@ workflow:
         While anything remains, exit waiting
         with what holds it, and give the held row a wake time (rig queue block <row> --on
         external:<reason> --wake-after 24h). If the rule says something must stay, send Operator
-        a row with the reason and block on that row's id instead, so the answer wakes you. Exit
-        done only when both are gone, or Operator has answered that they stay. The note lists
-        each branch deleted with its commit and pull request, each worktree removed, and what
-        was kept and why.
+        a row with the reason and block on that row's id instead, so the answer wakes you. Also
+        bring the slice's own records up to date: the status and state in SPEC.md, PROGRESS.md
+        and PROOF.md name the pull request, its merge commit and what is still open. Exit done
+        only when that is done and both are gone, or Operator has answered that they stay. The
+        note lists each branch deleted with its commit and pull request, each worktree removed,
+        and what was kept and why.
       allowed_exits: [done, waiting]
       next_hop:
         mode: forbid
-  # Each hop is one step handing to the next. A clean slice takes four (build, review, publish,
-  # merge, clean-up). A failed review adds two and red CI adds three, so eight stopped ordinary
-  # slices after one or two fix rounds. The limit is the twenty that left room for five fix rounds,
-  # plus one for the clean-up hop, and it still ends a runaway loop.
+  # Each hop is one step handing to the next. A clean slice takes five (build, publish, review,
+  # release, merge, clean-up: six steps). Red CI adds two and a failed review adds three, because
+  # the fix is published again. A failed release adds four. Twenty-one leaves room for five failed
+  # reviews, or for four and a failed release, and it still ends a runaway loop.
   loop_guards:
     max_hops: 21

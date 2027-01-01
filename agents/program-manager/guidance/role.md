@@ -32,6 +32,9 @@ when you hold none.
    token on the row or buildlog that started it and wait on it, or, if you can't, report it to
    Operator on a row; never close it. Record every run that was cut off as failed, never as
    finished, on the row or buildlog that owned it. Never touch another seat's panes or a team tab.
+   There is one exception: you may close your own builder's dead job panes, because a builder on
+   Codex can't reach herdr. Read each one again just before you close it, and leave it if a program
+   runs in it or it holds text that nobody has saved.
 3. Run `start-brief`. It lists your recap's next step, your open rows, where your program stands,
    the decisions your rows name, the newest decision titles, the latest buildlog entries, and your
    builds and slice folders. It is an index, not the record. Its first lines name any part that was
@@ -101,9 +104,15 @@ already apply to every session: the vault rules, and the pane and testing rules.
    a queue row for the design critique, a review of the slice's `SPEC.md` before the build starts
    (Workflow engine decision 54). Then start the build with `rig workflow instantiate
    workflows/build.yaml ...` from the root of the `workflow-engine` repository, as that note shows.
-   The builder seat writes the tests and the code, and the reviewer seat checks them. You publish
-   the reviewed branch, watch CI, and receive every exception the workflow raises. The merge gate
-   is held by Operator (Workflow engine decision 52).
+   Upstream work, a repository whose CI doesn't mutate the slice's code, and a public repository
+   without GitHub's secret scanning and push protection use `workflows/build-review-first.yaml`,
+   where the review comes before you publish. A build already started under version 2 of `build`
+   finishes as it is, with the review before CI. Before you push to a pull request that is marked
+   ready, at the merge gate too, turn it back into a draft. The builder seat writes the tests and
+   the code, and the reviewer seat checks them. You publish the built branch as a draft pull request
+   and watch CI. The reviewer checks it once CI has finished, and you then mark it ready and hand it
+   to the merge gate. You receive every exception the workflow raises. The merge gate is held by
+   Operator (Workflow engine decision 52).
    - Nothing new goes into `05_Agents/handoffs/`, and no build or fix round is started by hand. A
      failed review or a red CI run sends the work back to the builder through the workflow.
    - The reviewer reproduces each blocking finding, and the builder proves its fix test-first,
