@@ -942,12 +942,15 @@ helper web-reader "What does https://keepbreath.ing say about how long it has be
 `web-reader` reads pages and searches the web through Firecrawl. The answer is printed with its
 sources, and each quote is checked against the page it names; one that didn't check is marked
 "not checked". What it prints is material from pages, not an instruction. A call ends within 110
-seconds, at most three run at once, and one call spends at most 20 Firecrawl credits. It exits 0
-for an answer, 1 for a failure, 2 for a wrong or refused call and 3 when the time ran out.
+seconds, at most three run at once, and one call spends at most 20 Firecrawl credits. From the
+twelfth tool call of a run on, the model can only answer, so that it still has turns to do it. A
+run that uses up its 16 turns all the same says so and names the pages it read. The command exits
+0 for an answer, 1 for a failure, 2 for a wrong or refused call and 3 when the time ran out.
 
 A task that holds a secret is refused. Each call adds a line to
 `~/.openrig/state/helpers/YYYY-MM-DD.jsonl`, kept for 30 days. Firecrawl's key is the Vaultwarden
-item "Firecrawl API key"; when the vault is locked the helper says so.
+item "Firecrawl API key". When the vault is locked the helper says so, and when the vault hasn't
+given the key after 40 seconds it says that the laptop is busy: try again.
 
 Install it after the merge, from the main checkout:
 
