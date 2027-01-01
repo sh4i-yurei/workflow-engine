@@ -595,7 +595,7 @@ def sleeps(monkeypatch):
     return waited
 
 
-def test_p7_rate_limit_waits_and_timeout_is_150(scene, monkeypatch, sleeps):
+def test_p7_rate_limit_waits_and_timeout_is_1800(scene, monkeypatch, sleeps):
     source, model, rig = scene
     model.answers = [(429, {"Retry-After": "2"}, {"error": "busy"})] * 3 + ["yes"]
     timeouts = []
@@ -609,7 +609,7 @@ def test_p7_rate_limit_waits_and_timeout_is_150(scene, monkeypatch, sleeps):
     rig.rows["A"] = row("A", body("log", source, "one"))
     checker.run()
     assert sleeps == [2, 2, 2]
-    assert timeouts == [150] * 4
+    assert timeouts == [1800] * 4
     assert "\nNO FLAG 1: one\n" in rig.rows["A"]["resolution"]
 
 
@@ -657,6 +657,28 @@ def test_p7_service_error_leaves_row_and_continues(scene, sleeps, capsys):
     assert sleeps == [10, 10]
     assert capsys.readouterr().err == (
         "old: not checked, left in progress: HTTP 500: Internal Server Error\n"
+    )
+
+
+def test_p7_refused_connection_leaves_row_after_three_tries(
+    scene, monkeypatch, sleeps, capsys
+):
+    source, _model, rig = scene
+    attempts = []
+
+    def refused(_request, *, timeout):
+        attempts.append(timeout)
+        raise ConnectionRefusedError("connection refused")
+
+    monkeypatch.setattr(checker, "urlopen", refused)
+    rig.rows["A"] = row("A", body("log", source, "one"))
+    checker.run()
+    assert len(attempts) == 3
+    assert sleeps == [10, 10]
+    assert rig.rows["A"]["state"] == "in-progress"
+    assert "resolution" not in rig.rows["A"]
+    assert capsys.readouterr().err == (
+        "A: not checked, left in progress: connection refused\n"
     )
 
 

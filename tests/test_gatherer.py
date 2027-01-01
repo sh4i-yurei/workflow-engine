@@ -351,6 +351,15 @@ def test_p16_config_is_bounded_and_read_only():
     assert settings["defaultThinkingLevel"] == "low"
     assert settings["compaction"]["enabled"] is False
     assert settings["retry"]["provider"]["maxRetries"] >= 100000
+    assert settings == {
+        "defaultProvider": "llamaswap",
+        "defaultModel": "gen",
+        "defaultThinkingLevel": "low",
+        "defaultTools": ["read", "grep", "find", "ls"],
+        "compaction": {"enabled": False},
+        "httpIdleTimeoutMs": 1800000,
+        "retry": {"provider": {"maxRetries": 100000, "maxRetryDelayMs": 0}},
+    }
 
 
 def test_p16_instructions_say_why_searches_start_narrow():

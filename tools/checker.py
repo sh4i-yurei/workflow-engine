@@ -20,7 +20,8 @@ else:
 SOURCE_LIMIT = 24000
 CLAIMS_LIMIT = 20
 CLAIM_LENGTH = 500
-TIMEOUT = 150
+# One Bonsai answer may take 15 minutes, with one caller ahead in the queue.
+TIMEOUT = 1800
 ATTEMPTS = 3
 RETRY_WAIT = 10
 TOO_LONG = "the source is too long for the model's window; name a line range"
