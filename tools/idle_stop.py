@@ -458,7 +458,7 @@ def _launch(rig_name, node):
     return ["launch", rig_name, node["logicalId"], "--json"]
 
 
-def try_wake(rig_name, node, cause, running):
+def try_wake(rig_name, node, cause, running=False):
     """One try at waking a seat: launch it unless it runs, then tell it why.
 
     Returns None, or the command that failed and what it came back with.
@@ -613,7 +613,7 @@ def act(api, rigs, history, options, now):
         return
     failed = []
     for rig_id, rig_name, node, cause in wakes:
-        first = try_wake(rig_name, node, cause, running=False)
+        first = try_wake(rig_name, node, cause)
         if first is not None:
             failed.append((rig_id, rig_name, node, cause, time.monotonic(), first))
     stopped = 0

@@ -2560,7 +2560,7 @@ def test_r1_a_launch_that_fails_once_is_tried_again_after_20_seconds(world, caps
 
     assert woken(world) == [launch_of("x"), launch_of("x"), send_of("x")]
     first, second = world.times_of("launch")
-    assert second - first >= 20
+    assert second - first == 20
     assert world.creates() == []
     assert capsys.readouterr().out == "wake failed x@a: refused\nwoke x@a\n"
 
@@ -2673,10 +2673,25 @@ def test_a_pass_already_20_seconds_on_does_not_wait(world):
 
 def test_a_seat_gone_at_the_second_look_is_left_without_a_row(world, capsys):
     seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
-    world.fail("launch")
+    world.add_stopped("a", "y", "idle-stop: idle 31 min")
+    world.fail("launch", "a", "pod.x")
+    world.fail_once("launch", "a", "pod.y")
     world.on_reread["a"] = lambda: world.rigs["a"].remove(seat)
 
     assert world.main("pass") == 0
 
     assert "left x@a: no longer listed\n" in capsys.readouterr().out
-    assert world.creates() == [] and len(world.launches()) == 1
+    # The next failed wake still has its second try.
+    assert [call[2] for call in world.launches()] == ["pod.x", "pod.y", "pod.y"]
+    assert world.creates() == []
+
+
+def test_the_second_try_comes_also_after_the_most_stops_of_a_pass(world):
+    world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.add("a", "y")
+    world.add("a", "z")
+    world.fail_once("launch")
+
+    assert world.main("pass", "--max-stops", "1") == 0
+
+    assert len(world.stops()) == 1 and len(world.launches()) == 2
