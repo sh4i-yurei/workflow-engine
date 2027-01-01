@@ -50,6 +50,7 @@ TIMER_WAKE_MESSAGE = (
     "stopped, and OpenRig will deliver it within 5 minutes."
 )
 API_TIMEOUT_SECONDS = 10
+RIG_TIMEOUT_SECONDS = 180
 NEEDED_COLUMNS = {
     "events": {"seq", "node_id", "type", "payload", "created_at"},
     "seat_runtime_switches": {"canonical_session", "phase"},
@@ -89,13 +90,24 @@ ORDER BY q.qitem_id
 
 
 def rig(*args):
-    return subprocess.run(
-        ["rig", *args],
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    """Run ``rig``. A call with no answer in time is ended and comes back as failed."""
+    try:
+        return subprocess.run(
+            ["rig", *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=RIG_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as expired:
+        return subprocess.CompletedProcess(
+            expired.cmd,
+            124,
+            "",
+            f"rig {args[0]} gave no answer in {RIG_TIMEOUT_SECONDS} seconds; "
+            "it may have worked all the same",
+        )
 
 
 def _inside_dev():
