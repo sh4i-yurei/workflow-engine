@@ -374,7 +374,7 @@ def _log_rc(handle):
         # A job's output can be any bytes.
         with open(handle["log"], encoding="utf-8", errors="replace") as file:
             for line in file:
-                match = pattern.search(line.rstrip("\n"))
+                match = pattern.search(line)
                 if match:
                     return int(match.group(1))
     except (OSError, ValueError):

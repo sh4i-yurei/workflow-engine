@@ -145,6 +145,12 @@ def start(extra=(), command=("true",)):
 
 
 def run_limited(command, timeout=8, extra=()):
+    return main_limited(
+        ["run", *extra, "oq8", "checks", "job.log", "--", *command], timeout
+    )
+
+
+def main_limited(args, timeout=8):
     from tools import job_pane
 
     stdout = io.StringIO()
@@ -153,14 +159,12 @@ def run_limited(command, timeout=8, extra=()):
 
     def invoke():
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            result["code"] = job_pane.main(
-                ["run", *extra, "oq8", "checks", "job.log", "--", *command]
-            )
+            result["code"] = job_pane.main(args)
 
     thread = threading.Thread(target=invoke, daemon=True)
     thread.start()
     thread.join(timeout)
-    assert not thread.is_alive(), "job-pane run exceeded the test deadline"
+    assert not thread.is_alive(), f"job-pane {args[0]} exceeded the test deadline"
     return SimpleNamespace(
         returncode=result["code"], stdout=stdout.getvalue(), stderr=stderr.getvalue()
     )
@@ -2062,8 +2066,6 @@ def test_wait_reads_the_code_of_a_closed_pane_whatever_the_job_printed(
 
 @pytest.mark.parametrize("pane", ["still open", "closed"])
 def test_wait_takes_the_number_after_its_own_end_line(fake, capsys, pane):
-    from tools import job_pane
-
     # A log that can't take the end line keeps the pane. /dev/full fails only after tee has
     # shown the line, so nothing comes between the job's last words and it.
     logged = "echo started; until [ -s job.log ]; do sleep 0.01; done; "
@@ -2072,6 +2074,7 @@ def test_wait_takes_the_number_after_its_own_end_line(fake, capsys, pane):
     result = handle(capsys)
     if pane == "closed":
         assert closes(fake, result)
-    assert job_pane.main(["wait", json.dumps(result)]) == 0
-    assert json.loads(capsys.readouterr().out) == {"outcome": "finished", "rc": 4}
+    waited = main_limited(["wait", json.dumps(result)])
+    assert waited.returncode == 0
+    assert json.loads(waited.stdout) == {"outcome": "finished", "rc": 4}
     assert is_open(fake, result) is (pane == "still open")
