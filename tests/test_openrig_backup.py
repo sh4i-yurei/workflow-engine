@@ -1,10 +1,12 @@
 import datetime as dt
+import errno
 import lzma
 import os
 from pathlib import Path
 import re
 import runpy
 import sqlite3
+import stat
 import sys
 import time
 
@@ -358,3 +360,120 @@ def test_destination_regular_file_is_preserved(tmp_path, capsys):
         f"openrig-backup: backup failed: cannot write to {dest}: File exists\n",
     )
     assert dest.read_text() == "keep me"
+
+
+def large_database(folder):
+    """Random text, so the compressed copy is larger than one write buffer."""
+    path = folder / "large.sqlite"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE t (x)")
+    db.executemany(
+        "INSERT INTO t VALUES (?)", [(os.urandom(500).hex(),) for _ in range(800)]
+    )
+    db.commit()
+    db.close()
+    return path
+
+
+def whole_rows(blob, tmp_path):
+    unpacked = tmp_path / "synced.sqlite"
+    unpacked.write_bytes(lzma.decompress(blob))
+    db = sqlite3.connect(unpacked)
+    try:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        return db.execute("SELECT count(*) FROM t").fetchone()[0]
+    finally:
+        db.close()
+
+
+@pytest.fixture
+def disk(monkeypatch):
+    """Record what each os.fsync would have kept through a power cut, or fail it."""
+    seen, fail, real = [], {}, os.fsync
+
+    def fsync(fd):
+        path = Path(os.readlink(f"/proc/self/fd/{fd}"))
+        kind = "folder" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"
+        folder = path if kind == "folder" else path.parent
+        seen.append(
+            {
+                "kind": kind,
+                "path": path,
+                "names": sorted(p.name for p in folder.iterdir()),
+                "bytes": path.read_bytes() if kind == "file" else None,
+            }
+        )
+        if kind in fail:
+            raise OSError(fail[kind], os.strerror(fail[kind]))
+        real(fd)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    return seen, fail
+
+
+def test_copy_and_folder_are_synced_before_old_copies_go(tmp_path, disk):
+    seen, _ = disk
+    dest = tmp_path / "copies"
+    old = old_copy(dest, 72, dt.datetime.now(UTC))
+    assert run(large_database(tmp_path), dest) == 0
+    assert [s["kind"] for s in seen] == ["file", "folder"]
+    file, folder = seen
+    assert file["path"].name.endswith(".sqlite.xz.partial")
+    assert [n for n in file["names"] if COPY_NAME.fullmatch(n)] == [old.name]
+    assert whole_rows(file["bytes"], tmp_path) == 800
+    assert folder["path"] == dest
+    assert len([n for n in folder["names"] if COPY_NAME.fullmatch(n)]) == 2
+    assert old.name in folder["names"]
+    assert [n for n in folder["names"] if n.endswith(".partial")] == []
+    assert not old.exists()
+
+
+def test_failed_file_sync_leaves_no_new_copy(tmp_path, disk, capsys):
+    _, fail = disk
+    fail["file"] = errno.EIO
+    dest = tmp_path / "copies"
+    old = old_copy(dest, 72, dt.datetime.now(UTC))
+    assert run(large_database(tmp_path), dest) == 1
+    assert capsys.readouterr() == (
+        "",
+        f"openrig-backup: backup failed: cannot write to {dest}: Input/output error\n",
+    )
+    assert list(dest.iterdir()) == [old]
+
+
+def test_failed_folder_sync_keeps_new_and_old_copies(tmp_path, disk, capsys):
+    _, fail = disk
+    fail["folder"] = errno.EINVAL
+    dest = tmp_path / "copies"
+    old = old_copy(dest, 72, dt.datetime.now(UTC))
+    assert run(large_database(tmp_path), dest) == 1
+    assert capsys.readouterr() == (
+        "",
+        f"openrig-backup: backup failed: cannot write to {dest}: Invalid argument\n",
+    )
+    new = [p for p in copies(dest) if p != old]
+    assert sorted(dest.iterdir()) == sorted([old, *new])
+    assert len(new) == 1
+    assert whole_rows(new[0].read_bytes(), tmp_path) == 800
+
+
+def open_in(folder):
+    """What the process holds open that is the folder or lies in it, deleted or not."""
+    held = []
+    for number in os.listdir("/proc/self/fd"):
+        try:
+            target = Path(os.readlink(f"/proc/self/fd/{number}"))
+        except FileNotFoundError:  # the listing's own handle, closed by now
+            continue
+        if target == folder or folder in target.parents:
+            held.append(target)
+    return held
+
+
+@pytest.mark.parametrize("failing, result", [(None, 0), ("file", 1), ("folder", 1)])
+def test_no_file_stays_open(tmp_path, disk, failing, result):
+    _, fail = disk
+    if failing:
+        fail[failing] = errno.EIO
+    assert run(large_database(tmp_path), tmp_path / "copies") == result
+    assert open_in(tmp_path.resolve()) == []  # the source database too
