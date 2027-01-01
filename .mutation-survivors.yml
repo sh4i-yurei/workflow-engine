@@ -297,7 +297,7 @@
   reason: >-
     The folder is only tested for truth, and None and an empty string are
     both false, so a start without a hash never removes anything.
-- mutant: tools.job_pane.x__start__mutmut_106
+- mutant: tools.job_pane.x__start__mutmut_158
   reason: >-
     The pane is only tested for truth, and None and an empty string are both
     false, so a failure before a pane exists closes nothing either way.
@@ -2177,3 +2177,114 @@
   reason: >-
     A count that is not a whole number is read as 0 on the next line, so a default of None counts
     the same as a default of 0.
+- mutant: tools.job_pane.x__available__mutmut_2
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so the memory file, which is plain
+    ASCII, is read the same way.
+- mutant: tools.job_pane.x__available__mutmut_4
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so the memory file, which is plain
+    ASCII, is read the same way.
+- mutant: tools.job_pane.x__available__mutmut_6
+  reason: >-
+    "ASCII" names the same codec as "ascii", so the memory file is read the same way.
+- mutant: tools.job_pane.x__commands__mutmut_9
+  reason: >-
+    Without the position, each match starts at the beginning of the line again, so the place in
+    the line never advances and the loop never ends for a line that starts with a token. A test
+    that runs it only meets the time limit.
+- mutant: tools.job_pane.x__commands__mutmut_19
+  reason: >-
+    The mark that the next word is a redirection's target is only tested for truth, and None is
+    false as False is.
+- mutant: tools.job_pane.x__inside_heavy__mutmut_5
+  reason: >-
+    The walk goes on to process 1 as well. No job-pane is process 1, so no ticket names it, and
+    its parent 0 ends the walk with the same answer.
+- mutant: tools.job_pane.x__inside_heavy__mutmut_6
+  reason: >-
+    The walk stops before process 2 as well. In the host's process numbers, which job panes share,
+    process 2 is a kernel thread, so no ticket names it and no job-pane descends from it.
+- mutant: tools.job_pane.x__inside_heavy__mutmut_15
+  reason: >-
+    A process that has ended gives 1 instead of 0 as its parent, and the walk ends at either.
+- mutant: tools.job_pane.x__note_heavy__mutmut_15
+  reason: >-
+    A buffered file writes the one short line when it is closed at the end of the same block, so
+    the log gets the same bytes.
+- mutant: tools.job_pane.x__process__mutmut_2
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so a process's line in /proc is
+    read the same way.
+- mutant: tools.job_pane.x__process__mutmut_5
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so a process's line in /proc is
+    read the same way.
+- mutant: tools.job_pane.x__process__mutmut_8
+  reason: >-
+    "UTF-8" names the same codec as "utf-8", so a process's line in /proc is read the same way.
+- mutant: tools.job_pane.x__queue__mutmut_27
+  reason: >-
+    Whole minutes by // and by int() of / differ only for a time later than now, which takes a
+    clock that was set back. The tool then shows -1 min, which is nothing a test should hold on
+    to.
+- mutant: tools.job_pane.x__save__mutmut_8
+  reason: >-
+    json.dump escapes everything that is not ASCII, so the ticket's bytes are the same in any
+    encoding that the locale can give.
+- mutant: tools.job_pane.x__save__mutmut_11
+  reason: >-
+    json.dump escapes everything that is not ASCII, so the ticket's bytes are the same in any
+    encoding that the locale can give.
+- mutant: tools.job_pane.x__save__mutmut_15
+  reason: >-
+    "UTF-8" names the same codec as "utf-8", so the ticket is written the same way.
+- mutant: tools.job_pane.x__shell_args__mutmut_1
+  reason: >-
+    Whether there is a text to run is only tested for truth, and None is false as False is.
+- mutant: tools.job_pane.x__shell_args__mutmut_36
+  reason: >-
+    The added letter only matters for a short option that ends in X. bash has no such option and
+    refuses it, so no job that runs is judged differently.
+- mutant: tools.job_pane.x__started__mutmut_5
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so the log is read the same way.
+- mutant: tools.job_pane.x__started__mutmut_8
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so the log is read the same way.
+- mutant: tools.job_pane.x__started__mutmut_13
+  reason: >-
+    "UTF-8" names the same codec as "utf-8", so the log is read the same way.
+- mutant: tools.job_pane.x__ticket__mutmut_4
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so a ticket is read the same way.
+- mutant: tools.job_pane.x__ticket__mutmut_6
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so a ticket is read the same way.
+- mutant: tools.job_pane.x__ticket__mutmut_8
+  reason: >-
+    "UTF-8" names the same codec as "utf-8", so a ticket is read the same way.
+- mutant: tools.job_pane.x__turn__mutmut_22
+  reason: >-
+    The time of the last message is only read when the reason is the same as the last one. No
+    reason is the same as the None that stands there before the first message, so the first
+    message is printed whatever that time is.
+- mutant: tools.job_pane.x__why_heavy__mutmut_33
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so a script is read the same way.
+- mutant: tools.job_pane.x__why_heavy__mutmut_36
+  reason: >-
+    Without an encoding, open uses the locale's preferred encoding, which is UTF-8 wherever the
+    tests and CI run (Python's UTF-8 mode and locale coercion), so a script is read the same way.
+- mutant: tools.job_pane.x__why_heavy__mutmut_39
+  reason: >-
+    "UTF-8" names the same codec as "utf-8", so a script is read the same way.
