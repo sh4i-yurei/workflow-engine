@@ -779,3 +779,19 @@ def test_the_real_sandbox_has_only_the_gate(tmp_path):
         "No space left on device",
     ], done.stderr
     assert "home" not in lines[0] and "'gate'" in lines[0]
+
+
+# A server that is started again, as Claude Code does when its server was killed
+
+
+def test_a_second_server_of_a_run_starts_no_browser_and_keeps_what_the_run_came_to(world):
+    world.playwright(pictures=[[image(png())]])
+    world.talk(call(1, "browser_navigate", url="http://fonts.example/"), call(2, "browser_take_screenshot"))
+    first = world.state()
+
+    listed, clicked = world.talk({"id": 1, "method": "tools/list"}, call(2, "browser_click"))
+
+    assert listed["result"] == {"tools": []}
+    assert clicked["result"] == {"content": [{"type": "text", "text": "the browser has ended"}], "isError": True}
+    assert len(world.boxes) == 1
+    assert world.state() == {**first, "ended": True}

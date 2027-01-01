@@ -247,7 +247,17 @@ class Run:
         self.lock = threading.Lock()
         self.refused, self.refusals, self.unreached = {}, 0, {}
         self.kept, self.opened, self.ended, self.fatal = [], False, False, None
+        if (self.run / "state.json").exists():
+            self.take_up(json.loads((self.run / "state.json").read_text()))
         self.write()
+
+    def take_up(self, before):
+        """Go on from what an earlier server of this run left. Claude Code starts the server
+        again when it was killed; its browser and that browser's pages are gone."""
+        self.refused, self.refusals = dict.fromkeys(before["refused"], True), before["refusals"]
+        self.unreached = dict.fromkeys(map(tuple, before["unreached"]), True)
+        self.kept, self.opened, self.fatal = before["pictures"], before["opened"], before["fatal"]
+        self.ended = True
 
     def write(self):
         state = {
@@ -276,6 +286,8 @@ class Run:
     def start(self, installed, sites):
         """Start the gate and the sandbox. Returns the gate, or None when nothing was started."""
         gate = None
+        if self.ended:
+            return None
         try:
             gate = site_gate.Gate(
                 str(self.run / "gate"),
