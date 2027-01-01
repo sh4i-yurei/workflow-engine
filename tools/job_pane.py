@@ -287,6 +287,9 @@ def _start(args, command):
             f"{{ {body}; }} 2>&1 | tee {quoted_log}; "
             f'echo "AGENT-EXIT-{token} rc=${{PIPESTATUS[0]}}" | tee -a {quoted_log}'
         )
+    # The shell ends, so herdr closes the pane whether or not anyone is waiting. A log that
+    # didn't take the end line keeps it: the screen then holds the only copy.
+    typed += " && exit"
     pane = None
     try:
         workspace = _workspace(rig)
@@ -360,12 +363,18 @@ def _handle(value):
         _fail("bad handle; expected the JSON line job-pane start printed", 2)
 
 
+def _end_line(handle):
+    """Match this job's end line, which may follow the job's last words on one line."""
+    return rf"AGENT-EXIT-{re.escape(handle['token'])} rc=([0-9]+)"
+
+
 def _log_rc(handle):
-    pattern = re.compile(rf"AGENT-EXIT-{re.escape(handle['token'])} rc=([0-9]+)")
+    pattern = re.compile(_end_line(handle) + "$")
     try:
-        with open(handle["log"], encoding="utf-8") as file:
+        # A job's output can be any bytes.
+        with open(handle["log"], encoding="utf-8", errors="replace") as file:
             for line in file:
-                match = pattern.fullmatch(line.rstrip("\n"))
+                match = pattern.search(line)
                 if match:
                     return int(match.group(1))
     except (OSError, ValueError):
@@ -388,7 +397,7 @@ def _wait(handle, timeout):
     try:
         reply = _herdr(*args, answer=True)
         line = _field(reply, ("result", "matched_line"), "pane wait-output")
-        match = re.search(r"rc=([0-9]+)", line)
+        match = re.search(_end_line(handle), line)
         if not match:
             _fail("herdr pane wait-output answered in a shape job-pane doesn't know")
         outcome = {"outcome": "finished", "rc": int(match.group(1))}

@@ -374,8 +374,10 @@ installed. To undo it, revert that change first, then `rm ~/.local/bin/start-bri
 
 A seat runs each job with one line, `job-pane run <item> <job> <log> -- <command>`, from its own
 session. It opens a labelled pane in the team's jobs tab, runs the command there, waits for it to
-end, closes the pane, and exits with the command's exit code; the log keeps the whole output.
-`job-pane start` returns at once with a handle for `job-pane wait` and `job-pane close`. A plain job
+end and exits with the command's exit code; the log keeps the whole output. The pane closes itself
+when the job ends, even if nothing is waiting for it any more. If the log can't take the end line,
+the pane stays, and `run` or `job-pane close` closes it.
+`job-pane start` returns at once with a handle for `job-pane wait`, and needs no `close`. A plain job
 acts as the seat that started it, so tools such as `rig whoami` work in it, and a job run with
 `--agent` doesn't. Install a copy from the merged checkout:
 

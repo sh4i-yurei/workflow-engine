@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 import uuid
 
@@ -103,7 +104,10 @@ def state(fake):
 
 
 def seed(fake, value):
-    (fake / "state.json").write_text(json.dumps(value))
+    # In one step, as the stand-in does: a pane's shell may be reading it.
+    new = fake / "state.seed"
+    new.write_text(json.dumps(value))
+    os.replace(new, fake / "state.json")
 
 
 def marked(script, body):
@@ -141,6 +145,12 @@ def start(extra=(), command=("true",)):
 
 
 def run_limited(command, timeout=8, extra=()):
+    return main_limited(
+        ["run", *extra, "oq8", "checks", "job.log", "--", *command], timeout
+    )
+
+
+def main_limited(args, timeout=8):
     from tools import job_pane
 
     stdout = io.StringIO()
@@ -149,14 +159,12 @@ def run_limited(command, timeout=8, extra=()):
 
     def invoke():
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            result["code"] = job_pane.main(
-                ["run", *extra, "oq8", "checks", "job.log", "--", *command]
-            )
+            result["code"] = job_pane.main(args)
 
     thread = threading.Thread(target=invoke, daemon=True)
     thread.start()
     thread.join(timeout)
-    assert not thread.is_alive(), "job-pane run exceeded the test deadline"
+    assert not thread.is_alive(), f"job-pane {args[0]} exceeded the test deadline"
     return SimpleNamespace(
         returncode=result["code"], stdout=stdout.getvalue(), stderr=stderr.getvalue()
     )
@@ -991,7 +999,8 @@ def test_two_starts_share_the_lock(fake, monkeypatch):
             "checks",
             str(Path.cwd() / f"job{i}.log"),
             "--",
-            "true",
+            "sleep",
+            "30",
         ]
         for i in (1, 2)
     ]
@@ -1158,7 +1167,6 @@ def test_r1_codex_handle(fake, capsys, verb):
 @pytest.mark.parametrize(
     "contents",
     [
-        b"\xff\nAGENT-EXIT-ae3d183063e6 rc=5\n",
         b"AGENT-EXIT-ae3d183063e6 rc=5 \n",
         b"AGENT-EXIT-ae3d183063e6 rc=5X\n",
     ],
@@ -1168,6 +1176,13 @@ def test_r1_a4_log_lines(fake, contents):
     out = limited(["wait", json.dumps(seeded(pane_id="wK:gone"))])
     assert (out.returncode, out.stderr) == (0, "")
     assert json.loads(out.stdout) == {"outcome": "pane_gone"}
+
+
+def test_a_log_with_a_byte_that_is_not_utf8_still_gives_the_code(fake):
+    (Path.cwd() / "job.log").write_bytes(b"\xff\nAGENT-EXIT-ae3d183063e6 rc=5\n")
+    out = limited(["wait", json.dumps(seeded(pane_id="wK:gone"))])
+    assert (out.returncode, out.stderr) == (0, "")
+    assert json.loads(out.stdout) == {"outcome": "finished", "rc": 5}
 
 
 def test_r1_a1_a2_wait_calls(fake, capsys):
@@ -1573,7 +1588,11 @@ def test_r2_main_reads_sys_argv(monkeypatch, capsys):
 
 
 def test_r2_run_closes_as_the_named_seat(fake):
-    out = run_limited(["true"], extra=["--seat", "other-owner@workflow-engine"])
+    # A log that can't take the end line keeps the pane, so that run has to close it.
+    # tee and the job start at the same moment, so the job waits until the log is there.
+    logged = "echo started; until [ -s job.log ]; do sleep 0.01; done"
+    keeps = ["sh", "-c", f"{logged}; rm job.log; mkdir job.log"]
+    out = run_limited(keeps, extra=["--seat", "other-owner@workflow-engine"])
     assert (out.returncode, out.stderr) == (0, "")
     assert calls(fake)[-1]["args"][:2] == ["pane", "close"]
     assert len(state(fake)["panes"]) == 7
@@ -1937,3 +1956,125 @@ def test_case13d_control_character_for_other_seat_is_not_refused(pane_env, monke
         == 0
     )
     assert seen(pane_env) == {}
+
+
+# A pane that closes itself
+
+
+def is_open(fake, result):
+    return any(pane["pane_id"] == result["pane_id"] for pane in state(fake)["panes"])
+
+
+def closes(fake, result, seconds=8):
+    """Say whether the pane goes away by itself."""
+    until = time.monotonic() + seconds
+    while is_open(fake, result):
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+@pytest.mark.parametrize("rc", [0, 3, 143])
+def test_a_pane_nobody_waits_for_closes_when_its_job_ends(fake, capsys, rc):
+    assert start(command=("sh", "-c", f"echo out; exit {rc}")) == 0
+    result = handle(capsys)
+    assert closes(fake, result)
+    assert Path(result["log"]).read_text() == (
+        f"out\nAGENT-EXIT-{result['token']} rc={rc}\n"
+    )
+
+
+def test_a_pane_closes_when_the_command_that_waits_for_it_was_killed(fake):
+    go_on = fake / "go-on"
+    waits = f"until [ -e {go_on} ]; do sleep 0.05; done"
+    # Without -u the handle would only come through the pipe when the job has ended.
+    command = [sys.executable, "-u", "-m", "tools.job_pane", "run"]
+    command += ["--cwd", str(Path.cwd()), "oq8", "checks"]
+    # mutmut's code in the program needs the repository root as its folder.
+    running = subprocess.Popen(
+        [*command, str(fake / "job.log"), "--", "sh", "-c", waits],
+        stdout=subprocess.PIPE,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent)},
+        cwd=str(Path(__file__).parent.parent),
+    )
+    result = json.loads(running.stdout.readline())
+    running.kill()
+    running.wait()
+    assert is_open(fake, result)
+    go_on.touch()
+    assert closes(fake, result)
+
+
+def test_wait_and_close_work_after_the_pane_closed_itself(fake, capsys):
+    from tools import job_pane
+
+    assert start(["--agent", "claude"], command=("sh", "-c", "exit 4")) == 0
+    result = handle(capsys)
+    assert closes(fake, result)
+    assert job_pane.main(["wait", json.dumps(result)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"outcome": "finished", "rc": 4}
+    assert job_pane.main(["close", json.dumps(result)]) == 0
+    assert capsys.readouterr() == ("", "")
+
+
+def test_a_pane_stays_when_its_log_cannot_take_the_end_line(fake, capsys):
+    logs = fake / "logs"
+    logs.mkdir()
+    from tools import job_pane
+
+    log = str(logs / "job.log")
+    logged = f"echo started; until [ -s {log} ]; do sleep 0.01; done"
+    gone = ("sh", "-c", f"{logged}; rm -rf {logs}; exit 5")
+    assert job_pane.main(["start", "oq8", "checks", log, "--", *gone]) == 0
+    result = handle(capsys)
+    assert wait_limited(result) == {"outcome": "finished", "rc": 5}
+    assert not closes(fake, result, seconds=1)
+
+
+def test_a_checked_script_leaves_neither_pane_nor_copy(fake, capsys):
+    script = marked(fake / "apply.sh", "echo applying\n")
+    digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    assert start(["--expect-sha256", digest], command=(str(script),)) == 0
+    result = handle(capsys)
+    assert closes(fake, result)
+    assert copies(script) == set()
+
+
+def test_only_its_own_pane_closes(fake, capsys):
+    before = [pane["pane_id"] for pane in state(fake)["panes"]]
+    assert start() == 0
+    assert closes(fake, handle(capsys))
+    assert [pane["pane_id"] for pane in state(fake)["panes"]] == before
+
+
+@pytest.mark.parametrize(
+    "printed", ["out", r"caf\351\n"], ids=["no final newline", "a byte that is not UTF-8"]
+)
+def test_wait_reads_the_code_of_a_closed_pane_whatever_the_job_printed(
+    fake, capsys, printed
+):
+    from tools import job_pane
+
+    assert start(command=("sh", "-c", f"printf '{printed}'; exit 4")) == 0
+    result = handle(capsys)
+    assert closes(fake, result)
+    assert job_pane.main(["wait", json.dumps(result)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"outcome": "finished", "rc": 4}
+
+
+@pytest.mark.parametrize("pane", ["still open", "closed"])
+def test_wait_takes_the_number_after_its_own_end_line(fake, capsys, pane):
+    # A log that can't take the end line keeps the pane. /dev/full fails only after tee has
+    # shown the line, so nothing comes between the job's last words and it.
+    logged = "echo started; until [ -s job.log ]; do sleep 0.01; done; "
+    keeps = f"{logged}ln -sf /dev/full job.log; " if pane == "still open" else ""
+    assert start(command=("sh", "-c", f"{keeps}printf rc=9; exit 4")) == 0
+    result = handle(capsys)
+    if pane == "closed":
+        assert closes(fake, result)
+    waited = main_limited(["wait", json.dumps(result)])
+    assert waited.returncode == 0
+    assert json.loads(waited.stdout) == {"outcome": "finished", "rc": 4}
+    assert is_open(fake, result) is (pane == "still open")
