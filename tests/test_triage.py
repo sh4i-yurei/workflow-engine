@@ -353,6 +353,20 @@ def test_links_are_skipped_for_page_and_requests(triage, tmp_path, scanner):
     assert answer == ("### outside.py\nNot found in the repository at this commit.", [])
 
 
+def test_a_link_to_a_file_inside_the_tree_is_not_a_requested_file(
+    triage, tmp_path, scanner
+):
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    (tree / "real.py").write_text("value = 1\n")
+    (tree / "alias.py").symlink_to("real.py")
+
+    assert triage.added("NEED: alias.py", tree, "") == (
+        "### alias.py\nNot found in the repository at this commit.",
+        [],
+    )
+
+
 def test_log_code_and_change_are_masked_before_page(triage, tmp_path, scanner):
     token = "sk-" + "Q7m4B9n2" * 6
     (tmp_path / "sample.py").write_text(f"TOKEN = '{token}'\n")
@@ -743,6 +757,15 @@ def test_excerpt_keeps_the_first_lines_when_failing_cases_stand_between(triage):
     assert triage.log_excerpt(lines, 10000) == shown(lines, range(5))
 
 
+def test_excerpt_keeps_a_failing_test_at_the_end_of_the_first_output(triage):
+    lines = numbered(
+        ["##[group]Run pytest", "##[endgroup]"]
+        + [f"output {i}" for i in range(13)]
+        + ["FAILED path::test", "##[error]failed"]
+    )
+    assert triage.log_excerpt(lines, 0) == shown(lines, range(17))
+
+
 def test_excerpt_end_reaches_back_sixty_lines_and_no_further(triage):
     lines = log_of(100, {i: f"FAILED a::t{i}" for i in range(39, 90)})
     assert triage.log_excerpt(lines, 10000) == shown(lines, range(16), range(90, 100))
@@ -933,6 +956,24 @@ def test_the_failed_step_is_shown_from_its_own_job(triage):
     long = ["jobs:", "  build:"] + ["    x: 1"] * 60
     found = triage.failed_commands("- Job `build` failed\n", {path: long})
     assert list(found) == [(path, 2, 47, "the start of job build")]
+
+
+def test_a_missing_failed_job_does_not_hide_the_next_job(triage):
+    path = ".github/workflows/ci.yml"
+    workflow = [
+        "jobs:",
+        "  build:",
+        "    steps:",
+        "      - run: make test",
+    ]
+    packet = (
+        "- Job `missing` failed at step: x\n"
+        "- Job `build` failed at step: test\n"
+        "##[group]Run make test\n"
+    )
+    assert list(triage.failed_commands(packet, {path: workflow})) == [
+        (path, 2, 4, "the failed step of job build")
+    ]
 
 
 def test_the_code_part_holds_ten_thousand_characters(triage):

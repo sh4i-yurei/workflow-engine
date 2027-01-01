@@ -2143,6 +2143,9 @@
 - mutant: tools.triage.x_default_branch__mutmut_38
   reason: >-
     check=None, or no check at all, is the same to subprocess.run as check=False.
+- mutant: tools.triage.x_default_branch__mutmut_49
+  reason: >-
+    With a ref that exists, git rev-parse --verify exits 0 with either --quiet or --QUIET and prints the same hash. With a missing ref, --quiet exits 1 and --QUIET exits 128. This function only checks whether the exit code is 0 and captures the output, so both choose the same branch.
 - mutant: tools.triage.x_gh__mutmut_4
   reason: >-
     check=None, or no check at all, is the same to subprocess.run as check=False.
@@ -2170,9 +2173,6 @@
 - mutant: tools.triage.x_change_base__mutmut_19
   reason: >-
     git merge-base --is-ancestor prints nothing, and only its exit code is read, so capturing its output changes nothing.
-- mutant: tools.triage.x_page_for_run__mutmut_154
-  reason: >-
-    The command takes OWNER/REPO, which holds one slash, and every such way of splitting it gives the same last part.
 - mutant: tools.triage.x_page_for_run__mutmut_156
   reason: >-
     The command takes OWNER/REPO, which holds one slash, and every such way of splitting it gives the same last part.
