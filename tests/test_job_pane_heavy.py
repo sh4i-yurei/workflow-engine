@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import time
+import warnings
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -582,6 +583,7 @@ TESTS_ALONE = "pytest without a file"
         ("nice -n 5 pytest", TESTS_ALONE),
         ("timeout -s KILL -k 5 60 pytest", TESTS_ALONE),
         ("flock --verbose -w 5 /run/x.lock pytest", TESTS_ALONE),
+        ("flock -- -my.lock pytest", TESTS_ALONE),  # a lock file with a dash
         ("flock /run/x.lock -c 'cd a && mutmut run'", "mutmut run"),
         ("flock /run/x.lock --command 'mutmut run'", "mutmut run"),
         ("vault-run --env TOKEN --stdin item -- pytest", TESTS_ALONE),
@@ -686,6 +688,7 @@ def test_the_words_as_the_shell_reads_them(tmp_path, text, why):
         (["bash", "-o", "pipefail", "do.sh"], TESTS_ALONE),
         (["bash", "-O", "extglob", "do.sh"], TESTS_ALONE),
         (["bash", "far.sh"], TESTS_ALONE),
+        (["bash", "--", "-e.sh"], TESTS_ALONE),  # a script's name, not an option
     ],
 )
 def test_the_script_that_is_run(tmp_path, command, why):
@@ -699,6 +702,7 @@ def test_the_script_that_is_run(tmp_path, command, why):
         ("bare.sh", "pytest\n"),
         ("late.sh", "#" * 1024**2 + "\npytest\n"),
         ("far.sh", "#" * 3000 + "\npytest\n"),
+        ("-e.sh", "#!/bin/sh\npytest\n"),
     ]:
         (tmp_path / name).write_text(text)
     (tmp_path / "bytes.sh").write_bytes(b"echo \xff\npytest\n")
@@ -1038,3 +1042,39 @@ def test_turn_needs_all_it_is_told(laptop, monkeypatch, missing):
 def test_the_help_names_the_reason(capsys):
     assert main("start", "--help") == 0
     assert "--light REASON" in capsys.readouterr().out
+
+
+TRACED = """
+import ctypes, os, signal, sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.ptrace(0, 0, None, None):  # PTRACE_TRACEME: the parent traces this process
+    sys.exit(os.strerror(ctypes.get_errno()))
+os.kill(os.getpid(), signal.SIGSTOP)
+"""
+
+
+def test_a_traced_waiting_job_holds_up_nobody(laptop, monkeypatch):
+    """A job that a debugger has halted is halted as much as one after Ctrl-Z."""
+    child = subprocess.Popen(
+        [sys.executable, "-c", TRACED], stderr=subprocess.PIPE, text=True
+    )
+    laptop.others.append(child)  # the fixture ends it and waits for it
+    status = os.waitpid(child.pid, os.WUNTRACED)[1]
+    if not os.WIFSTOPPED(status):
+        pytest.skip(f"ptrace isn't allowed here: {child.stderr.read().strip()}")
+    child.stderr.close()
+    stat = Path(f"/proc/{child.pid}/stat").read_text()
+    assert stat.rpartition(")")[2].split()[0] == "t"
+    folder = Path(os.environ["XDG_RUNTIME_DIR"]) / "job-pane"
+    folder.mkdir(parents=True)
+    ticket = {**GOOD, "pid": child.pid, "born": born(child.pid), "asked": 900}
+    (folder / f"{900 * 10**9:020d}-{child.pid}.json").write_text(json.dumps(ticket))
+    assert turn(laptop, monkeypatch) == 0
+
+
+def test_a_heavy_start_warns_of_nothing(laptop, monkeypatch):
+    """A warning would stand in the job's log, among the job's own lines."""
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        turn(laptop, monkeypatch)
+    assert [str(w.message) for w in seen if w.category is RuntimeWarning] == []
