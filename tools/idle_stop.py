@@ -494,6 +494,7 @@ def wake_again(api, history, failed):
     for rig_id, rig_name, node, cause, failed_at, first in failed:
         time.sleep(max(0, failed_at + RETRY_SECONDS - time.monotonic()))
         seat = node["canonicalSessionName"]
+        launch = _launch(rig_name, node)
         current = next(
             (entry for entry in api.nodes(rig_id) if entry["nodeId"] == node["nodeId"]),
             None,
@@ -506,7 +507,7 @@ def wake_again(api, history, failed):
         if running and ended in STUCK_STARTS:
             # A message would go to whatever holds the seat up, and could look delivered.
             print(f"left {seat}: its start ended as {ended}")
-            raise_row(seat, _launch(rig_name, node), (first,), cause, ended)
+            raise_row(seat, launch, (first,), cause, ended)
             continue
         if not running:
             # Not wake_cause: a failed launch can leave a seat without the mark of a stop.
@@ -516,7 +517,7 @@ def wake_again(api, history, failed):
                 continue
         second = try_wake(rig_name, node, cause, running)
         if second is not None:
-            raise_row(seat, _launch(rig_name, node), (first, second), cause)
+            raise_row(seat, launch, (first, second), cause)
 
 
 def _open_row_exists(seat):
