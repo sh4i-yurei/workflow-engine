@@ -124,7 +124,8 @@ for line in sys.stdin:
         if name == "browser_navigate" and "url" in args:
             content = [{"type": "text", "text": through_gate(args["url"])}]
         if name == "browser_take_screenshot":
-            content += steps.get("pictures", [[]]).pop(0)
+            queued = steps.get("pictures") or []
+            content += queued.pop(0) if queued else []
         if steps.get("fails") == name:
             send({"id": message["id"], "error": {"code": -32000, "message": "it broke"}})
         else:
@@ -388,7 +389,7 @@ def test_only_good_pictures_are_kept_at_most_ten_with_the_programs_names(world):
     bad = [
         image(b"\xff\xd8\xff\xe0 jpeg", "image/jpeg"),
         image(b"I am a PNG, says this text"),
-        image(png(extra=10_000_000)),
+        image(png(extra=10 * 1024 * 1024)),
         image(b"\x89PNG\r\n\x1a\n"),
         {"type": "image", "data": "!!!", "mimeType": "image/png"},
     ]
@@ -452,9 +453,7 @@ def test_what_the_page_asked_for_and_did_not_get_is_written_down(world):
         "http://fonts.example/again",
         "http://127.0.0.1:1/",
     ]
-    replies = world.talk(
-        *(call(n, "browser_navigate", url=url) for n, url in enumerate(urls))
-    )
+    replies = world.talk(*(call(n, "browser_navigate", url=url) for n, url in enumerate(urls)), sites=("http://127.0.0.1:1",))
     assert "403" in text(replies[0]) and "502" in text(replies[3])
     state = world.state()
     assert (

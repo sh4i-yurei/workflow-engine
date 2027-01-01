@@ -67,7 +67,7 @@ def rpc(method, params=None):
 for step in steps:
     if step[0] == "call":
         got = rpc("tools/call", {"name": step[1], "arguments": step[2]})
-        seen["results"].append([got["isError"], got["content"][0]["text"]])
+        seen["results"].append([got.get("isError", False), got["content"][0]["text"]])
     elif step[0] == "start":
         rpc("ping")
     elif step[0] == "spawn":
@@ -921,8 +921,8 @@ def test_a_browser_call_prints_the_answer_the_pictures_and_what_was_refused(brow
 
 
 def test_a_browser_call_with_nothing_to_list_and_a_site_that_was_not_reached(browser, run):
-    browser.world.plays(visit("http://127.0.0.1:8000/"), said("Nothing there."))
-    code, out, _ = run("browser", "x", *SITE)
+    browser.world.plays(visit("http://127.0.0.1:1/"), said("Nothing there."))
+    code, out, _ = run("browser", "x", "--site", "http://127.0.0.1:1")
     assert code == 0
     assert out.split("\n", 1)[1] == f"Nothing there.\n\nCould not be reached: 127.0.0.1 (nothing answers)\n\n{SHOWN}\n"
     assert list(browser.pictures.iterdir()) == []
