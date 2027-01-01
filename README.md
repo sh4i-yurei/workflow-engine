@@ -956,16 +956,17 @@ that the lines support them.
 The search compares bytes. A `.` doesn't match an accented letter, and ignoring case works for
 plain letters only, so a `NOT FOUND` about a word such as "grün" deserves a second look.
 
-The workers are set in `agents/reader/workers.toml`. The default is Kimi K3.2 Flash, and
-Haiku answers when Kimi can't start. `--worker NAME` picks one. Each ask adds a line to
+The workers are set in `agents/reader/workers.toml`. Haiku answers. Kimi K3.2 Flash is
+set up as well, but its plan is for interactive use only, so it answers only when `--worker kimi`
+asks for it. `--worker NAME` picks one. Each ask adds a line to
 `~/.openrig/state/reader/asks.jsonl`, and its record is kept for 14 days.
 The question reaches the Claude worker as text: an `@` before a path in it doesn't bring that
 file to the model.
 
 Kimi runs in a sandbox with a network of its own and one way out. The way out passes on a
 question to the model, the list of models and the renewal of the sign-in, and nothing else. A
-Kimi that hasn't asked the reader for anything after 30 seconds is ended, Haiku answers, and
-`ask` says what went wrong. A new version of Kimi that needs another address or path shows up
+Kimi that hasn't asked the reader for anything after 30 seconds is ended, and `ask` says what
+went wrong. A new version of Kimi that needs another address or path shows up
 this way. Haiku runs without a sandbox, with only the reader's four tools, as every Claude
 session on the computer does.
 
