@@ -1,7 +1,9 @@
 # The workers that `ask` can send a question to. Changing the worker changes no code.
-# `default` answers; `fallback` answers when the default can't start.
+# `default` answers; `fallback` answers when the default can't start. With the same name in both
+# there is no fallback. Kimi stays out of both until it is settled whether its plan, which is for
+# interactive use only, covers a command that agents call. `--worker kimi` still picks it.
 # A worker may set `seconds`, its time limit, when the usual 110 is wrong for it.
-default = "kimi"
+default = "haiku"
 fallback = "haiku"
 
 # Kimi Code's own command line, itself in a sandbox.
