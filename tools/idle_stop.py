@@ -16,7 +16,9 @@ five minutes of the wake. OpenRig never wakes a seat another tool stopped, so
 the wake belongs here as much as the stop does.
 
 A wake that fails is tried once more at the end of the pass, and Operator gets
-a row only when that fails too: a busy daemon often misses once.
+a row only when that fails too: a busy daemon often misses once. The second look
+writes the row at once for a seat stuck at its start, and leaves a seat that
+somebody else has stopped since.
 
 A Pi seat with parked rows is never stopped, because Pi can take its
 reminders on the queue instead of its pane, so a timer that fires at a stopped
@@ -56,6 +58,8 @@ TIMER_WAKE_MESSAGE = (
 API_TIMEOUT_SECONDS = 10
 # How long after a failed wake the second try comes, at the earliest.
 RETRY_SECONDS = 20
+# How a start that a running seat never finished is recorded.
+STUCK_STARTS = ("attention_required", "failed")
 RIG_TIMEOUT_SECONDS = 180
 NEEDED_COLUMNS = {
     "events": {"seq", "node_id", "type", "payload", "created_at"},
@@ -479,11 +483,13 @@ def try_wake(rig_name, node, cause, running=False):
     return None
 
 
-def wake_again(api, failed):
+def wake_again(api, history, failed):
     """A second try for each failed wake, and a row for Operator when that fails too.
 
     The seat is read again first, since a launch that reported a failure may have worked.
-    An ``ApiError`` from that read ends the pass: the next one tries again.
+    A seat that runs but is stuck at its start gets its row at once, and one that somebody
+    else has stopped since is left alone. An ``ApiError`` from that read ends the pass: the
+    next one tries again.
     """
     for rig_id, rig_name, node, cause, failed_at, first in failed:
         time.sleep(max(0, failed_at + RETRY_SECONDS - time.monotonic()))
@@ -496,6 +502,18 @@ def wake_again(api, failed):
             print(f"left {seat}: no longer listed")
             continue
         running = current.get("sessionStatus") == "running"
+        ended = current.get("startupStatus")
+        if running and ended in STUCK_STARTS:
+            # A message would go to whatever holds the seat up, and could look delivered.
+            print(f"left {seat}: its start ended as {ended}")
+            raise_row(seat, _launch(rig_name, node), (first,), cause, ended)
+            continue
+        if not running:
+            # Not wake_cause: a failed launch can leave a seat without the mark of a stop.
+            reason = history.deciding_stop_reason(node["nodeId"])
+            if reason is not None and not reason.startswith(REASON_PREFIX):
+                print(f"left {seat}: stopped since by someone else")
+                continue
         second = try_wake(rig_name, node, cause, running)
         if second is not None:
             raise_row(seat, _launch(rig_name, node), (first, second), cause)
@@ -524,32 +542,54 @@ def _open_row_exists(seat):
     )
 
 
-def raise_row(seat, launch, tries, cause):
-    """Tell Operator a wake failed twice, once while an earlier row about it is open."""
+def raise_row(seat, launch, tries, cause, stuck_as=None):
+    """Tell Operator a wake failed, once while an earlier row about it is open.
+
+    ``tries`` holds each failed command with its result. ``stuck_as`` is how the start of
+    a seat ended that runs all the same, so that no second try was made.
+    """
     if _open_row_exists(seat):
         return
     kind, detail = cause
+    by_hand = f"`{shlex.join(['rig', *launch])}`"
+    look = f"Operator can look at it with `rig capture {seat}` first."
     if kind == "timer":
+        then = (
+            look
+            if stuck_as
+            else "If the seat is still stopped, Operator can start it by hand with "
+            f"{by_hand}. OpenRig then delivers the reminder within 5 minutes."
+        )
         advice = (
             f"The wake was for the wake timer of {detail}, which fired while the seat "
-            "was stopped, and OpenRig still owes the seat its reminder. If the seat is "
-            "still stopped, Operator can start it by hand with "
-            f"`{shlex.join(['rig', *launch])}`. OpenRig then delivers the reminder within 5 "
-            "minutes.\n"
+            f"was stopped, and OpenRig still owes the seat its reminder. {then}\n"
         )
     else:
-        advice = (
-            "The seat holds queue rows. If it is still stopped, Operator can start it "
-            f"by hand with `{shlex.join(['rig', *launch])}`. Either way, tell it to check its "
-            "queue.\n"
+        then = (
+            f"{look} Once it takes input, tell it to check its queue."
+            if stuck_as
+            else f"If it is still stopped, Operator can start it by hand with {by_hand}. "
+            "Either way, tell it to check its queue."
         )
+        advice = f"The seat holds queue rows. {then}\n"
+    if stuck_as:
+        headline = f"idle-stop could not wake {seat}."
+        labels = ("The command was:",)
+        looked = (
+            "At the second look the seat was running, but its start had ended as "
+            f"{stuck_as}, so it got no message.\n\n"
+        )
+    else:
+        headline = f"idle-stop could not wake {seat}, in two tries."
+        labels = ("The first try's command was:", "The second try's command was:")
+        looked = ""
     told = "".join(
-        f"The {which} try's command was:\n\n    {shlex.join(['rig', *command])}\n\n"
+        f"{label}\n\n    {shlex.join(['rig', *command])}\n\n"
         f"It failed with exit code {result.returncode}. Its error output:\n\n"
         f"{(result.stderr or result.stdout or '').strip()}\n\n"
-        for which, (command, result) in zip(("first", "second"), tries)
+        for label, (command, result) in zip(labels, tries)
     )
-    body = f"idle-stop could not wake {seat}, in two tries.\n\n{told}{advice}"
+    body = f"{headline}\n\n{told}{looked}{advice}"
     with tempfile.TemporaryDirectory(prefix="idle-stop-") as folder:
         path = Path(folder) / "body.md"
         path.write_text(body, encoding="utf-8")
@@ -622,7 +662,7 @@ def act(api, rigs, history, options, now):
             break
         if stop_one(api, history, options, now, rig_id, node):
             stopped += 1
-    wake_again(api, failed)
+    wake_again(api, history, failed)
 
 
 def _count(text):
