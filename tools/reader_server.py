@@ -44,6 +44,12 @@ ESCAPE_IN_BRACKETS = (
     "bad pattern: inside [ ] a backslash is a plain character, so \\w there is a backslash "
     "or a w; write [[:alnum:]_.-], [0-9] or [[:space:]]"
 )
+# Outside brackets, GNU grep documents \\w, \\s, \\b and their capitals. Another letter there is
+# warned about by some builds of grep and not by others, so it is refused here.
+ESCAPED_LETTER = (
+    "bad pattern: after a backslash outside [ ] only w, W, s, S, b and B are letters grep is "
+    "sure to know, so \\d may be searched as a d; write [0-9] for a digit and [[:space:]] for a blank"
+)
 # The most file filters one with braces may stand for.
 FILTER_CHOICES = 64
 
@@ -136,6 +142,8 @@ class Reader:
             pattern, ignore_case = pattern.removeprefix("(?i)"), True
         flags = ["-E", "-i"] if ignore_case else ["-E"]
         where = [self.locate(path, folder=True)[1]] if path else self.roots
+        if escapes_a_letter(pattern):
+            raise gatherer.Refused(ESCAPED_LETTER)
         probe = grep([*flags, "-e", pattern, "--", os.devnull], deadline)
         if probe.returncode > 1:
             raise gatherer.Refused(f"bad pattern: {probe.stderr.strip()[:300]}")
@@ -406,6 +414,14 @@ def escapes_in_brackets(pattern):
     """Whether a letter or digit follows a backslash inside square brackets."""
     return any(
         found[0].startswith("[") and re.search(r"\\[a-zA-Z0-9]", found[0])
+        for found in ESCAPE_OR_BRACKETS.finditer(pattern)
+    )
+
+
+def escapes_a_letter(pattern):
+    """Whether a backslash outside square brackets stands before a letter grep may not know."""
+    return any(
+        re.fullmatch(r"\\[a-zA-Z]", found[0]) and found[0][1] not in "wWsSbB"
         for found in ESCAPE_OR_BRACKETS.finditer(pattern)
     )
 

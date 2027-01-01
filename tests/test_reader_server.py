@@ -1110,7 +1110,7 @@ def test_s9_a_filter_of_up_to_64_choices_is_searched(world, server, glob):
 
 
 @pytest.mark.parametrize("grep_warns", [True, False], ids=["with grep's warnings", "with none"])
-@pytest.mark.parametrize("pattern", [r"\d+", r"\D", r"a\[\d", r"\z", r"x\\\d"])
+@pytest.mark.parametrize("pattern", [r"\d+", r"\D", r"a\[\d", r"\z", r"\X", r"x\\\d"])
 def test_s10_an_unknown_letter_after_a_backslash_is_refused_before_grep_is_asked(
     world, server, monkeypatch, pattern, grep_warns
 ):
