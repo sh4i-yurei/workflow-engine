@@ -32,7 +32,7 @@ for line in sys.stdin:
         print(json.dumps(dict(jsonrpc="2.0", method="notifications/other")), flush=True)
         print(json.dumps(dict(jsonrpc="2.0", id=m["id"], result=dict())), flush=True); continue
     if how.get("stops"): sys.exit(0)
-    if m["params"]["name"] == how.get("late"): time.sleep(8)
+    if "late" in how and m["params"]["name"] == how["late"]: time.sleep(8)
     if how.get("junk"): print("not an answer", flush=True)
     if how.get("number"): print(5, flush=True)
     print("a line of Lumen's log", file=sys.stderr, flush=True)
@@ -508,3 +508,57 @@ def test_a_database_without_its_files(place):
     c.close()
     assert place.seek("x") == (
         0, "tools/b.py:135-175  _place\na.py:1-9  main\n\nIndex of 2026-12-30 15:19. Files added since then aren't in it. It couldn't be compared with the files here, so check the lines.\n", "")
+
+
+def test_what_real_lumen_requires_of_each_message(place):
+    """The stand-in takes anything, and Lumen 0.0.42 refuses a message without these."""
+    place.seek("x")
+    sent = [json.loads(line) for line in place.log.read_text().splitlines()][1:]
+    assert {message["jsonrpc"] for message in sent} == {"2.0"}
+    assert sent[0]["method"] == "initialize" and isinstance(sent[0]["params"], dict)
+    assert sent[1]["method"] == "notifications/initialized"
+
+
+def test_lumen_starts_in_the_main_checkout(place):
+    place.seek("x", cwd=place.repo / "tools")
+    assert place.asked()[0]["cwd"] == str(place.repo)
+
+
+@pytest.mark.parametrize("name", ["repo ", "repoX"])
+def test_a_folder_name_with_an_odd_last_character(place, name):
+    place.repo = place.repo.rename(place.tmp / name)
+    place.index(place.repo, "a.py", "tools/b.py", "tools/c.py")
+    assert place.seek("x")[:2] == (
+        0,
+        "tools/b.py:135-175  _place\na.py:1-9  main\n\nIndex of 2026-12-30 15:19. Files added since then aren't in it.\n",
+    )
+
+
+def test_an_answer_in_several_parts(place):
+    head, block = answer(("a.py", [(1, 9, "main")]))["says"]["result"]["content"][0]["text"].split("<result:file", 1)
+    parts = [{"type": "text", "text": head}, {"type": "other"}, {"type": "text", "text": "<result:file" + block}]
+    place.says({"says": {"result": {"content": parts}}})
+    assert place.seek("x")[:2] == (
+        0,
+        "a.py:1-9  main\n\nIndex of 2026-12-30 15:19. Files added since then aren't in it.\n",
+    )
+
+
+def test_a_part_without_text_adds_nothing(place):
+    place.says({"says": {"result": {"content": [{"type": "other"}, {"type": "text", "text": "Nothing"}]}}})
+    assert place.seek("x") == (4, "", "seek: Lumen's answer can't be read: Nothing. Use grep for now.\n")
+
+
+def test_a_warning_inside_a_result_is_not_lumens(place):
+    text = answer(("a.py", [(1, 9, "main")]), ("tools/b.py", [(1, 2, "f")]))["says"]["result"]["content"][0]["text"]
+    place.says(says(text.replace("  </result:chunk>", "Warning: a line of the file\n  </result:chunk>")))
+    assert place.seek("x")[1].endswith("\n\nIndex of 2026-12-30 15:19. Files added since then aren't in it.\n")
+
+
+@pytest.mark.parametrize("result", [None, {"content": None}, {"content": ["a"]}, {"content": [{"text": 5}]}])
+def test_a_reply_of_another_shape(place, result):
+    place.says({"says": {"result": result}})
+    code, out, err = place.seek("x")
+    assert (code, out) == (4, "")
+    assert err.startswith("seek: Lumen's answer can't be read: {")
+    assert err.endswith(f'"result": {json.dumps(result)}}}. Use grep for now.\n')

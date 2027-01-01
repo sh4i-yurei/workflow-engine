@@ -179,26 +179,29 @@ class Lumen:
 
     def tool(self, name, **given):
         said = self.ask("tools/call", {"name": name, "arguments": given})
-        result = said.get("result", {})
-        text = "\n".join(c.get("text", "") for c in result.get("content", []))
+        try:
+            result = said.get("result", {})
+            text = "\n".join(c.get("text", "") for c in result.get("content", []))
+        except (AttributeError, TypeError):
+            raise unreadable(json.dumps(said)) from None
         if "error" in said or result.get("isError"):
             why = " ".join((text or str(said.get("error"))).split())[:200]
             raise Trouble(f"the search failed: {why}.")
         return text
 
     def state(self):
-        """The date of the index, None when there is no finished one, and whether files changed since."""
+        """The date of the index, None when there is no finished one."""
         text = self.tool("index_status", path=str(self.root), cwd=str(self.root))
-        said = re.search(r"^Last indexed: (\S+) \| Stale: (yes|no)$", text, re.M)
+        said = re.search(r"^Last indexed: (\S+) \| Stale: (?:yes|no)$", text, re.M)
         if not said:
             raise unreadable(text)
         if said[1] == "never":
-            return None, said[2] == "yes"
+            return None
         try:
             datetime.fromisoformat(said[1])
         except ValueError:
             raise unreadable(text) from None
-        return said[1], said[2] == "yes"
+        return said[1]
 
 
 def results(text):
@@ -222,7 +225,7 @@ def search(root, here, query):
     lumen = Lumen(root, SECONDS)
     try:
         # Asked first, because Lumen starts an index of its own when it is asked to search without one.
-        made, _ = lumen.state()
+        made = lumen.state()
         if not made:
             stop(3, f"seek: {root.name} has no index yet, so it can't be searched by meaning. Use grep.")
         other = differing(here, root, made)

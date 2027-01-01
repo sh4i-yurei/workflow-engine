@@ -1111,6 +1111,118 @@
 - mutant: tools.start_brief.x_rig__mutmut_42
   reason: >-
     UTF-8 and utf-8 are names of one codec.
+- mutant: tools.seek.x_git__mutmut_10
+  reason: >-
+    Both git commands asked print nothing on standard output when they fail.
+- mutant: tools.seek.x_database__mutmut_10
+  reason: >-
+    SQL words and names are written in another letter case, and SQLite ignores case in them.
+- mutant: tools.seek.x_differing__mutmut_14
+  reason: >-
+    SQL words and names are written in another letter case, and SQLite ignores case in them.
+- mutant: tools.seek.x_differing__mutmut_16
+  reason: >-
+    SQL words and names are written in another letter case, and SQLite ignores case in them.
+- mutant: tools.seek.x_footer__mutmut_33
+  reason: >-
+    Only the first piece of the split is used, and it is the same for any limit on the splits.
+- mutant: tools.seek.x_footer__mutmut_37
+  reason: >-
+    Only the first piece of the split is used, and it is the same for any limit on the splits.
+- mutant: tools.seek.x_read__mutmut_3
+  reason: >-
+    The mutant drops or turns off uri=True. It survives CI's Ubuntu run, where a file: name is
+    evidently opened as a URI anyway, so the database is still opened read-only. A build of
+    SQLite without that default can't open the file, and there a test fails.
+- mutant: tools.seek.x_read__mutmut_5
+  reason: >-
+    The mutant drops or turns off uri=True. It survives CI's Ubuntu run, where a file: name is
+    evidently opened as a URI anyway, so the database is still opened read-only. A build of
+    SQLite without that default can't open the file, and there a test fails.
+- mutant: tools.seek.x_read__mutmut_6
+  reason: >-
+    The mutant drops or turns off uri=True. It survives CI's Ubuntu run, where a file: name is
+    evidently opened as a URI anyway, so the database is still opened read-only. A build of
+    SQLite without that default can't open the file, and there a test fails.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_8
+  reason: >-
+    late is only tested for truth, and None is as false as False.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_11
+  reason: >-
+    An id only has to match its own reply, and only one question is open at a time.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_44
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_45
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_46
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_47
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_48
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_49
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_50
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_51
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_52
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_53
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_54
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_55
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_56
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_57
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_58
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁ__init____mutmut_59
+  reason: >-
+    Lumen 0.0.42 answers index_status with this key or value of the greeting changed or
+    missing, so a test would only pin the text.
+- mutant: tools.seek.xǁLumenǁask__mutmut_1
+  reason: >-
+    An id only has to match its own reply, and only one question is open at a time.
+- mutant: tools.seek.xǁLumenǁask__mutmut_2
+  reason: >-
+    An id only has to match its own reply, and only one question is open at a time.
+- mutant: tools.seek.xǁLumenǁask__mutmut_3
+  reason: >-
+    An id only has to match its own reply, and only one question is open at a time.
 - mutant: tools.seat_handover.x_marker_path__mutmut_2
   reason: >-
     The extra character it keeps, X, is an ASCII letter, which is kept anyway,
