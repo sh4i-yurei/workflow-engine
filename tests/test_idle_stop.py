@@ -2695,3 +2695,107 @@ def test_the_second_try_comes_also_after_the_most_stops_of_a_pass(world):
     assert world.main("pass", "--max-stops", "1") == 0
 
     assert len(world.stops()) == 1 and len(world.launches()) == 2
+
+
+# The second look at a seat that is stuck, or that somebody has stopped (r9 to r13)
+
+
+def at_the_second_look(world, seat, **fields):
+    world.on_reread["a"] = lambda: seat.update(fields)
+
+
+LOOKED = "At the second look the seat was running, but its start had ended as {}, so it got no message."
+
+
+@pytest.mark.parametrize("ended", ["attention_required", "failed"])
+@pytest.mark.parametrize("word", ["launch", "send"])
+def test_r9_a_seat_stuck_at_its_start_gets_no_message_and_a_row(world, capsys, word, ended):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once(word, stderr="attention_required: trust this folder?")
+    at_the_second_look(world, seat, sessionStatus="running", startupStatus=ended)
+
+    assert world.main("pass") == 0
+
+    tried = [launch_of("x")] if word == "launch" else [launch_of("x"), send_of("x")]
+    assert woken(world) == tried
+    command = shlex.join(["rig", *tried[-1]])
+    assert world.bodies == [
+        "idle-stop could not wake x@a.\n"
+        "\n"
+        "The command was:\n"
+        "\n"
+        f"    {command}\n"
+        "\n"
+        "It failed with exit code 1. Its error output:\n"
+        "\n"
+        "attention_required: trust this folder?\n"
+        "\n"
+        f"{LOOKED.format(ended)}\n"
+        "\n"
+        "The seat holds queue rows. Operator can look at it with `rig capture x@a` first. "
+        "Once it takes input, tell it to check its queue.\n"
+    ]
+    out = capsys.readouterr().out
+    assert f"left x@a: its start ended as {ended}\n" in out and "woke" not in out
+
+
+def test_r9_the_row_for_a_stuck_seat_names_the_timer(world):
+    seat = stopped_parked_seat(world)
+    world.park(seat, "q1", history=[("failed", 10)])
+    world.fail_once("launch")
+    at_the_second_look(world, seat, sessionStatus="running", startupStatus="failed")
+
+    assert world.main("pass") == 0
+
+    [body] = world.bodies
+    assert body.endswith(
+        "The wake was for the wake timer of q1, which fired while the seat was stopped, and OpenRig "
+        "still owes the seat its reminder. Operator can look at it with `rig capture x@a` first.\n"
+    )
+    assert world.sends() == []
+
+
+@pytest.mark.parametrize("fields", [{"startupStatus": "pending"}, {"startupStatus": "ready"}, {"startupStatus": None}, {}])
+def test_r10_a_seat_that_runs_with_another_start_gets_the_message(world, fields):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    if not fields:
+        del seat["startupStatus"]
+    world.fail_once("launch")
+    at_the_second_look(world, seat, sessionStatus="running", **fields)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), send_of("x")]
+    assert world.creates() == []
+
+
+def test_r11_a_seat_somebody_else_stopped_since_is_left(world, capsys):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail("launch")
+    world.on_reread["a"] = lambda: world.stopped(seat, "stopped by hand", 0)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x")]
+    assert world.creates() == []
+    assert "left x@a: stopped since by someone else\n" in capsys.readouterr().out
+
+
+def test_r12_a_seat_down_without_the_mark_of_a_stop_is_tried_again(world):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once("launch")
+    at_the_second_look(world, seat, intentionallyStopped=False)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), launch_of("x"), send_of("x")]
+
+
+def test_r13_the_stop_rigs_up_records_at_boot_is_not_somebody_elses(world):
+    seat = world.add_stopped("a", "x", "idle-stop: idle 31 min")
+    world.fail_once("launch")
+    world.on_reread["a"] = lambda: world.restore_stops(seat, 0)
+
+    assert world.main("pass") == 0
+
+    assert woken(world) == [launch_of("x"), launch_of("x"), send_of("x")]
