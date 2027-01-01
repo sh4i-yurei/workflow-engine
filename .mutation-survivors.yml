@@ -2177,3 +2177,7 @@
   reason: >-
     A count that is not a whole number is read as 0 on the next line, so a default of None counts
     the same as a default of 0.
+- mutant: tools.site_gate.xǁStreamǁline__mutmut_10
+  reason: >-
+    A line of an answer is given up on past 64 KiB. Giving up at exactly 64 KiB
+    differs by one byte of a limit that only bounds memory.
