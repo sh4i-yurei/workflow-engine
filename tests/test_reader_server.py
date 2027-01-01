@@ -11,6 +11,7 @@ import runpy
 import shutil
 import signal
 import subprocess
+import time
 
 import pytest
 
@@ -1036,3 +1037,54 @@ def test_the_words_of_a_long_warning_are_cut_to_300_characters(world, server, mo
 def test_without_a_filter_a_folder_with_nothing_in_it_has_no_match(world, server):
     (world.alpha / "bare").mkdir()
     assert ok(server(), "search", pattern="zebra", path=str(world.alpha / "bare")) == "no match"
+
+
+# A backslash inside square brackets, and a filter of many choices (s7 to s9)
+
+
+@pytest.mark.parametrize("pattern", [r"[\w.-]+", r"[^\d]x", r"[\s]", r"[]\d]", r"[[:alpha:]\w]", r"a\\[\d]"])
+def test_s7_a_letter_or_digit_after_a_backslash_in_brackets_is_refused(world, server, pattern):
+    reader = server()
+    said = refused(reader, "search", pattern=pattern)
+    assert said.startswith("bad pattern: ")
+    for words in ("[[:alnum:]_.-]", "[0-9]", "[[:space:]]"):
+        assert words in said
+    assert reader.searches == {}
+
+
+@pytest.mark.parametrize(("pattern", "line"), [(r"[\]x]", r"back\x] here"), (r"[[:space:]\.]z", "dot .z here")])
+def test_s8_another_backslash_in_brackets_is_searched_as_written(world, server, pattern, line):
+    path = world.write("slash.md", line + "\n")
+    reader = server()
+    assert ok(reader, "search", pattern=pattern) == f"{path}:1:{line}"
+    assert len(reader.searches) == 1
+
+
+def test_s8_an_escaped_bracket_opens_no_brackets_and_greps_warning_refuses(world, server):
+    said = refused(server(), "search", pattern=r"a\[\d")
+    assert "stray \\ before d" in said and said.endswith(HINT)
+
+
+TOO_MANY = "too many choices in the filter"
+
+
+@pytest.mark.parametrize(
+    "glob",
+    ["{a,b}" * 7, "{a,b}" * 16, "*.{" + ",".join(map(str, range(65))) + "}", "{a,b}" * 40],
+    ids=["128", "65536", "65 in one", "a million million"],
+)
+def test_s9_a_filter_that_opens_up_into_more_than_64_is_refused_at_once(world, server, glob):
+    reader = server()
+    started = time.monotonic()
+    assert refused(reader, "search", pattern="proxy", glob=glob) == TOO_MANY
+    assert time.monotonic() - started < 5
+    assert reader.searches == {}
+
+
+@pytest.mark.parametrize(
+    "glob",
+    ["*.{md,md}", "{g,g}{u,u}{i,i}{d,d}{e,e}{.,.}md", "{" + ",".join(["guide.md"] * 64) + "}"],
+    ids=["2", "64 from six groups", "64 in one"],
+)
+def test_s9_a_filter_of_up_to_64_choices_is_searched(world, server, glob):
+    assert "guide.md:2:" in ok(server(), "search", pattern="proxy", glob=glob)
