@@ -457,12 +457,24 @@ def test_failed_folder_sync_keeps_new_and_old_copies(tmp_path, disk, capsys):
     assert whole_rows(new[0].read_bytes(), tmp_path) == 800
 
 
+def open_in(folder):
+    """What the process holds open that is the folder or lies in it, deleted or not."""
+    held = []
+    for number in os.listdir("/proc/self/fd"):
+        try:
+            target = Path(os.readlink(f"/proc/self/fd/{number}"))
+        except FileNotFoundError:  # the listing's own handle, closed by now
+            continue
+        if target == folder or folder in target.parents:
+            held.append(target)
+    return held
+
+
 @pytest.mark.parametrize("failing, result", [(None, 0), ("file", 1), ("folder", 1)])
 def test_no_file_stays_open(tmp_path, disk, failing, result):
     _, fail = disk
     if failing:
         fail[failing] = errno.EIO
-    db = large_database(tmp_path)
-    before = set(os.listdir("/proc/self/fd"))
-    assert run(db, tmp_path / "copies") == result
-    assert set(os.listdir("/proc/self/fd")) == before
+    dest = tmp_path.resolve() / "copies"
+    assert run(large_database(tmp_path), dest) == result
+    assert open_in(dest) == []
