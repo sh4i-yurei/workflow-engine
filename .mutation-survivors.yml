@@ -2005,6 +2005,10 @@
   reason: >-
     urllib.request.Request writes every header name as "Content-type", whatever the case it
     was given, so the same bytes are sent.
+- mutant: tools.site_gate.xǁStreamǁline__mutmut_10
+  reason: >-
+    A line of an answer is given up on past 64 KiB. Giving up at exactly 64 KiB
+    differs by one byte of a limit that only bounds memory.
 - mutant: tools.way_out.x_connect_tcp__mutmut_2
   reason: >-
     The change is to the words of an error that is never shown: only the error's type is used.
@@ -2177,7 +2181,3 @@
   reason: >-
     A count that is not a whole number is read as 0 on the next line, so a default of None counts
     the same as a default of 0.
-- mutant: tools.site_gate.xǁStreamǁline__mutmut_10
-  reason: >-
-    A line of an answer is given up on past 64 KiB. Giving up at exactly 64 KiB
-    differs by one byte of a limit that only bounds memory.
