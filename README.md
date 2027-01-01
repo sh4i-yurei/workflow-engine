@@ -67,6 +67,16 @@ To restore a chosen copy, stop the daemon with `rig daemon stop`. Decompress the
 
 Type `rigs-up` in a Ghostty window on the host or in dev. It brings every OpenRig team back and then opens herdr. If herdr is already running, rigs-up leaves it as it is. Unlocking the vault with `vu` is a separate step. The vault reference note `openrig-restart` has the manual fallback.
 
+A Codex seat whose hooks are new or changed stops at a "Hooks need review" screen until a person
+has read them. When every seat still down is a Codex seat at that screen, rigs-up asks Codex which
+hooks are unreviewed. If there are any, it stops waiting, names each hook and each waiting seat,
+tells Operator the same and opens herdr. It never trusts a hook itself. Review the hooks on each
+named seat's screen. When no review screen is left, run the commands rigs-up printed, which for
+each seat are `rig seat continue <seat> || rig seat clear-attention <seat>`. The first clears a
+new seat, and the second clears one resumed after a reboot, which the first refuses. Hooks kept in
+a seat's own project folder aren't asked about, so a seat held only by those still fails at the
+deadline.
+
 On the host, rigs-up starts the dev container only through `dev-container.service`, tries the unit once more if it fails, and stops with a message instead of entering the container if it fails twice. The autostart window stays open after rigs-up ends, so press a key to close it.
 
 After the change has been merged, install a copy from the merged checkout:

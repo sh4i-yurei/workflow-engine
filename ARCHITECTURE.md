@@ -107,6 +107,12 @@ a running herdr is left alone rather than given another client. At login, the de
 entry `autostart/rigs-up.desktop` opens a Ghostty window that runs it, so after a power-off nothing
 has to be typed.
 
+When the only seats still down are Codex seats waiting at a hook review, rigs-up asks
+`codex app-server` once for the home folder's hooks (`hooks/list`, at most 30 seconds, writing
+nothing). If it names a new or changed hook, rigs-up finishes the restart without those seats and
+tells the person which hooks to review and what to run afterwards. If Codex can't tell, rigs-up
+waits and fails at the deadline as before.
+
 This diagram follows rigs-up from login to herdr, with each decision it makes from `rig ps`.
 
 ```mermaid
@@ -121,7 +127,10 @@ flowchart TB
   kernel -->|"no"| wait["Wait until every seat<br/>not stopped on purpose<br/>or never started<br/>is running and ready"]
   up --> wait
   wait -->|"time runs out"| fail["Exit 1, naming the step;<br/>herdr not started"]
-  wait -->|"rig queue create"| tell["Queue task to<br/>Operator's address<br/>from rig config"]
+  wait --> hooks{{"Only Codex seats at a<br/>hook review left, and<br/>Codex names an<br/>unreviewed hook?"}}
+  hooks -->|"no, not all up"| wait
+  hooks -->|"no, all up"| tell["Queue task to<br/>Operator's address<br/>from rig config"]
+  hooks -->|"yes: name the<br/>hooks and seats"| tell
   tell --> h{{"herdr already running?"}}
   h -->|"no"| exec["exec herdr"]
   h -->|"yes"| leave["Done; herdr<br/>left as it is"]
@@ -129,7 +138,7 @@ flowchart TB
   classDef bad fill:#7b2020,stroke:#f4b183,color:#ffffff
   classDef ext fill:#1f4e79,stroke:#9cc3e6,color:#ffffff
   class login,enter ext
-  class ps,other,start,kernel,up,wait,tell,h,exec,leave proc
+  class ps,other,start,kernel,up,wait,hooks,tell,h,exec,leave proc
   class fail bad
 ```
 
@@ -193,7 +202,7 @@ sequenceDiagram
 | `agents/` | Define each kind of agent, its role text and its Claude settings file | OpenRig agent specs | OpenRig's shared agent spec | `rig up` refuses a missing or invalid spec | carry one project's details; those go in the team file's startup file |
 | `tools/openrig_backup.py` | Copy OpenRig's database, check the copy, compress it, keep it for 48 hours, and remove older copies after a good one | `openrig_backup.py [--db PATH] [--dest DIR] [--keep-hours N]`, run by `/usr/bin/python3` | Python's standard library only (`sqlite3`, `lzma`) | exit 1 with one line on standard error when the database can't be read or the copy fails its check, after deleting its own unfinished files; nothing is pruned after a failure; exit 2 on bad arguments | write to the live database, open it any way but read-only, or delete a file in the copies folder whose name isn't one of its own copies or unfinished files |
 | `systemd/openrig-backup.service`, `.timer` | Run the backup hourly on the host, catching up on a missed hour | systemd user units, installed as copies under `~/.config/systemd/user/` | systemd's user manager, `/usr/bin/python3` | a failed run shows as a failed unit in `systemctl --user status` | run anything but the installed copy of the script |
-| `tools/rigs_up.py` | Bring every OpenRig team back after a reboot, then open herdr unless it is already running | `rigs-up [--wait-seconds N] [--poll-seconds N]`, installed as a copy at `~/.local/bin/rigs-up` and run by `/usr/bin/python3` on the host or in dev | the `rig`, `herdr` and `distrobox` CLIs; Python's standard library | exit 1 with one line naming the step when the daemon doesn't answer or seats aren't up in time, before herdr starts, or when herdr can't be started; exit 2 on bad arguments | leave a seat OpenRig records as stopped on purpose running, attach another client to a running herdr, answer `rig up`'s fresh-session question, hold its own list of teams or seats, or change the team files |
+| `tools/rigs_up.py` | Bring every OpenRig team back after a reboot, then open herdr unless it is already running | `rigs-up [--wait-seconds N] [--poll-seconds N]`, installed as a copy at `~/.local/bin/rigs-up` and run by `/usr/bin/python3` on the host or in dev | the `rig`, `herdr`, `distrobox` and `codex` CLIs; Python's standard library | exit 1 with one line naming the step when the daemon doesn't answer or seats aren't up in time, before herdr starts, or when herdr can't be started; exit 2 on bad arguments | leave a seat OpenRig records as stopped on purpose running, attach another client to a running herdr, answer `rig up`'s fresh-session question, trust a hook, hold its own list of teams or seats, or change the team files |
 | `tools/rig_tiles.py`, `systemd/rig-tiles.service` | Keep one herdr pane for each declared seat in its pod tab, reattach running seats after an attach exits, and have the watch close job panes whose job is dead | `rig-tiles reconcile`, `rig-tiles watch`, `rig-tiles status`; the user service runs watch from the installed copy | `rig ps`, OpenRig's loopback `/nodes`, `/graph` and event endpoints, herdr's CLI and event socket; Python's standard library | a one-shot read or mutation failure exits nonzero; watch logs the error and retries on the next wake or poll | change Jobs tabs or job panes, except that the watch closes a dead job pane; close any other pane; start, stop or message seats; call `rig terminal open`; set tmux options |
 | `tools/rig_converge.py`, `systemd/rig-converge.service`, `.timer` | Add missing seats to running pods from merged team files, and report other differences, such as a running seat whose permission mode or deny rules differ from what is declared (`rigs/claude-rules/builder.json` for a builder on Claude) | `rig-converge plan\|apply`; user timer runs apply every 15 minutes | `git`, `rig`, `tmux`, `/proc`, PyYAML | fetch or state-read failure exits 1; add and posture failures retain needs-action status for a later run | remove seats; change existing seats except the marked new seat's permission policy, stop, and fresh launch sequence, so mode and rule differences are only reported; start stopped unmarked seats; run `rig up` or `rig expand` |
 | `tools/seat_handover.py`, `systemd/seat-handover.service`, `.timer` | Tell a Claude seat it has reached 600,000 tokens, and replace it with a fresh occupant once it has ended its turn with a recap | `seat-handover notice` as a `PostToolUse` and `Stop` hook; `seat-handover pass [--dry-run]` from a user timer; one marker file per seat and session under `$XDG_RUNTIME_DIR/seat-handover/` | `rig` (seat list, seat status, handover, capture, send, queue), `systemctl` (is the timer running), Claude Code's transcript and session files; Python's standard library | the notice stays silent and exits 0 on any problem; a pass leaves a seat it can't read and says why, recovers a failed handover, and reports a stuck one to Operator once | replace a seat mid-turn, without a fresh recap, with work still running or with unsent text in its input box; print or store that text; replace a seat twice in an hour; tell a seat to stop when nothing will replace it |
